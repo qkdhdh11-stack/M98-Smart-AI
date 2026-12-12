@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = 'M98SmartAI'
-include ':app'
+include ':app', ':wear'
