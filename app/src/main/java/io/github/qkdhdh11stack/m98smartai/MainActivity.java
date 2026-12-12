@@ -522,10 +522,22 @@ public class MainActivity extends Activity {
             log("앱 내 API 키와 AI 대화 내역 삭제 완료");
         });
 
+        TextView promptLabel = new TextView(this);
+        promptLabel.setText("AI에게 질문 입력");
+        promptLabel.setTextSize(17f);
+        promptLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        promptLabel.setTextColor(Color.rgb(27, 42, 67));
+        promptLabel.setPadding(dp(6), dp(12), dp(6), dp(8));
+        root.addView(promptLabel);
         promptInput = new EditText(this);
-        promptInput.setHint("AI에게 질문 (음성인식이 안 되면 여기 입력)");
-        promptInput.setSingleLine(true);
-        root.addView(promptInput, new LinearLayout.LayoutParams(-1, 55));
+        promptInput.setHint("예: 오늘 기분 어때?");
+        promptInput.setSingleLine(false);
+        promptInput.setMinLines(2);
+        promptInput.setTextSize(17f);
+        promptInput.setGravity(Gravity.TOP | Gravity.START);
+        promptInput.setPadding(dp(14), dp(14), dp(14), dp(14));
+        promptInput.setBackground(rounded(Color.WHITE, dp(12)));
+        root.addView(promptInput, new LinearLayout.LayoutParams(-1, dp(100)));
 
         askButton = button("Gemini에게 질문하고 음성으로 답변 듣기", root);
         askButton.setOnClickListener(v -> {
