@@ -1044,6 +1044,7 @@ public class MainActivity extends Activity {
         if (promptInput != null) promptInput.setText(question);
         String compact = question.replaceAll("[\\s?!？！.,]", "");
         if (compact.contains("워치로보내") || compact.contains("시계로보내")) {
+            aiFollowUpEnabled = true;
             sendLastSpeechToWatch();
             return;
         }
@@ -1115,6 +1116,13 @@ public class MainActivity extends Activity {
                 @Override public void onReadyForSpeech(Bundle b) {}
                 @Override public void onBeginningOfSpeech() {
                     followUpIdleDeadline = android.os.SystemClock.elapsedRealtime() + FOLLOW_UP_TIMEOUT_MS;
+                    main.postDelayed(() -> {
+                        if (aiFollowUpEnabled && generation == followUpGeneration &&
+                                android.os.SystemClock.elapsedRealtime() >= followUpIdleDeadline) {
+                            stopAiFollowUp();
+                            log("20초 추가 발화 없음 · 대기 모드");
+                        }
+                    }, FOLLOW_UP_TIMEOUT_MS + 80L);
                 }
                 @Override public void onRmsChanged(float dB) {}
                 @Override public void onBufferReceived(byte[] b) {}
@@ -1129,7 +1137,7 @@ public class MainActivity extends Activity {
                     if (generation != followUpGeneration || !aiFollowUpEnabled) return;
                     if (matches != null && !matches.isEmpty() && !matches.get(0).trim().isEmpty()) {
                         String spoken = matches.get(0).trim();
-                        aiFollowUpEnabled = false; // Next turn rearms only after its answer.
+                        aiFollowUpEnabled = false; // Active recognition ended; next action sets its own continuation.
                         log("추가 질문 음성 인식: " + spoken);
                         handleRecognizedGlassesSpeech(spoken);
                     } else retryFollowUp(generation);
