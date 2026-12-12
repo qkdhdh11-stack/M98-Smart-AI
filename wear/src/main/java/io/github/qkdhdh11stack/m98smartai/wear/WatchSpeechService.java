@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.speech.tts.TextToSpeech;
 import android.media.AudioAttributes;
 import android.os.Handler;
+import android.os.Vibrator;
+import android.os.VibrationEffect;
 import android.os.Looper;
 import android.util.Log;
 import com.google.android.gms.wearable.MessageEvent;
@@ -20,6 +22,7 @@ public final class WatchSpeechService extends WearableListenerService {
     public static final String PREFS = "watch_translations";
     public static final String KEY_TEXT = "last_text";
     public static final String KEY_LANG = "last_language";
+    public static final String KEY_VIBRATE = "vibrate_on_receive";
     private static final String TAG = "AIWatchSpeech";
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static TextToSpeech tts;
@@ -55,6 +58,15 @@ public final class WatchSpeechService extends WearableListenerService {
             Intent update = new Intent(ACTION_TRANSLATION_UPDATED);
             update.setPackage(getPackageName());
             sendBroadcast(update);
+            if (getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_VIBRATE, false)) {
+                Vibrator motor = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                if (motor != null && motor.hasVibrator()) {
+                    if (android.os.Build.VERSION.SDK_INT >= 26)
+                        motor.vibrate(VibrationEffect.createOneShot(100,
+                                VibrationEffect.DEFAULT_AMPLITUDE));
+                    else motor.vibrate(100);
+                }
+            }
             // Display/store the translated text. Do not play speech on arrival.
         } catch (Exception e) {
             Log.w(TAG, "Invalid voice message", e);
