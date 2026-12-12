@@ -25,6 +25,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.graphics.Color;
+import android.graphics.Rect;
+import android.view.WindowManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
@@ -141,6 +143,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         gemini = new GeminiClient(this);
         visionClient = new GeminiVisionClient(this);
         watchNotifier = new WatchTranslationNotifier(this);
@@ -244,7 +247,17 @@ public class MainActivity extends Activity {
                         android.view.WindowInsets.Type.systemBars()
                         | android.view.WindowInsets.Type.displayCutout());
                 top = bars.top;
-                bottom = bars.bottom;
+                bottom = Math.max(bars.bottom, insets.getInsets(
+                        android.view.WindowInsets.Type.ime()).bottom);
+                if (insets.isVisible(android.view.WindowInsets.Type.ime())) {
+                    view.postDelayed(() -> {
+                        View focused = getCurrentFocus();
+                        if (focused instanceof EditText && focused.isAttachedToWindow()) {
+                            focused.requestRectangleOnScreen(new Rect(0, 0,
+                                    focused.getWidth(), focused.getHeight() + dp(20)), false);
+                        }
+                    }, 120L);
+                }
             } else {
                 top = insets.getSystemWindowInsetTop();
                 bottom = insets.getSystemWindowInsetBottom();
@@ -253,6 +266,7 @@ public class MainActivity extends Activity {
             return insets;
         });
         fullPage.setClipToPadding(false);
+        fullPage.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(18), dp(18), dp(24));
@@ -558,6 +572,16 @@ public class MainActivity extends Activity {
         promptInput.setPadding(dp(14), dp(14), dp(14), dp(14));
         promptInput.setBackground(rounded(Color.WHITE, dp(12)));
         root.addView(promptInput, new LinearLayout.LayoutParams(-1, dp(100)));
+        // Keep editable fields visible above Samsung / Google keyboard on focus.
+        View.OnFocusChangeListener scrollAboveKeyboard = (view, hasFocus) -> {
+            if (hasFocus) view.postDelayed(() -> {
+                if (view.hasFocus()) view.requestRectangleOnScreen(new Rect(
+                        0, 0, view.getWidth(), view.getHeight() + dp(24)), false);
+            }, 280L);
+        };
+        promptInput.setOnFocusChangeListener(scrollAboveKeyboard);
+        translationInput.setOnFocusChangeListener(scrollAboveKeyboard);
+        apiKeyInput.setOnFocusChangeListener(scrollAboveKeyboard);
 
         askButton = button("Gemini에게 질문하고 음성으로 답변 듣기", root);
         askButton.setOnClickListener(v -> {
