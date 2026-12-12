@@ -28,12 +28,28 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      # Optional: supply a persistent debug.keystore as the GitHub Actions secret
+      # M98_DEBUG_KEYSTORE_B64 to keep Android APK signing identity stable.
+      # Must contain a standard Android debug keystore (androiddebugkey/android).
+      # Never check a signing keystore or private credentials into this public repo.
+      - name: Restore persistent signing identity when configured
+        env:
+          M98_DEBUG_KEYSTORE_B64: ${{ secrets.M98_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$M98_DEBUG_KEYSTORE_B64" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$M98_DEBUG_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
+            chmod 600 "$HOME/.android/debug.keystore"
+            echo "Persistent debug signing identity loaded."
+          else
+            echo "Persistent debug signing not configured; CI uses an ephemeral signing key."
+          fi
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: M98-Smart-AI-v0.5-integrated-debug
+          name: M98-Smart-AI-v0.6-integrated-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
