@@ -13,8 +13,17 @@ import java.nio.charset.StandardCharsets;
 
 /** Explicit opt-in cloud transcription of one already-recorded glasses clip. */
 final class GeminiAudioTranscriber {
+    interface Progress { void onProgress(String stage); }
     static String transcribe(GeminiClient client, byte[] pcm, int rate, int channels)
             throws Exception {
+        return transcribe(client, pcm, rate, channels, stage -> {});
+    }
+    static String transcribe(GeminiClient client, byte[] pcm, int rate, int channels,
+                             Progress progress) throws Exception {
+        final long started = android.os.SystemClock.elapsedRealtime();
+        progress.onProgress("음성 데이터 " + (pcm == null ? 0 : pcm.length / 1024) + "KB · " +
+                rate + "Hz · " + channels + "채널");
+
         if (pcm == null || pcm.length == 0 || rate < 8000 || rate > 96000 ||
                 channels < 1 || channels > 2 || (pcm.length & 1) != 0)
             throw new IllegalArgumentException("음성 데이터 형식 오류");
@@ -26,6 +35,7 @@ final class GeminiAudioTranscriber {
             rate = 16000;
         }
         byte[] wav = wav(pcm, rate, channels);
+        progress.onProgress("Gemini 전송 준비: WAV " + (wav.length / 1024) + "KB");
         String key = client.getKeyForAudioRequest();
         if (key.isEmpty()) throw new IllegalStateException("Gemini API 키를 저장해 주세요.");
         JSONObject audio = new JSONObject().put("inlineData",
@@ -52,15 +62,18 @@ final class GeminiAudioTranscriber {
             conn.setRequestProperty("x-goog-api-key", key);
             conn.setDoOutput(true);
             stage = "음성 전송";
+            progress.onProgress(stage);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(request.toString().getBytes(StandardCharsets.UTF_8));
             }
             stage = "Gemini 응답 대기";
+            progress.onProgress(stage + " · 경과 " + (android.os.SystemClock.elapsedRealtime() - started) / 1000 + "초");
             int code = conn.getResponseCode();
             if (code == 429) throw new IllegalStateException("Gemini API 사용량 제한");
             if (code != 200) throw new IllegalStateException("음성 인식 HTTP " + code);
             ByteArrayOutputStream received = new ByteArrayOutputStream();
             stage = "Gemini 응답 수신";
+            progress.onProgress(stage);
             try (InputStream in = conn.getInputStream()) {
                 byte[] buf = new byte[4096];
                 int n;
@@ -80,9 +93,12 @@ final class GeminiAudioTranscriber {
             String text = answer.toString().trim();
             if (text.isEmpty() || text.contains("[인식 실패]"))
                 throw new IllegalStateException("인식된 한국어 음성이 없음");
+            progress.onProgress("음성 인식 완료 · 전체 " + (android.os.SystemClock.elapsedRealtime() - started) / 1000 + "초");
             return text;
         } catch (SocketTimeoutException timeout) {
-            throw new IllegalStateException(stage + " 시간 초과 (네트워크 또는 Gemini 응답 지연)", timeout);
+            throw new IllegalStateException(stage + " 시간 초과 · 경과 " +
+                    (android.os.SystemClock.elapsedRealtime() - started) / 1000 +
+                    "초 (네트워크 또는 Gemini 응답 지연)", timeout);
         } finally {
             conn.disconnect();
         }
