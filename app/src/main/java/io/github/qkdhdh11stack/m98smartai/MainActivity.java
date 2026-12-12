@@ -13,6 +13,12 @@ import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.content.pm.PackageManager;
 import android.content.Intent;
+import android.net.Uri;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.widget.ImageView;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
 import android.provider.Settings;
 import android.os.Build;
 import android.os.Bundle;
@@ -56,6 +62,15 @@ public class MainActivity extends Activity {
     private int audioPackets = 0;
     private final OpusFrameBuffer opusFrames = new OpusFrameBuffer();
     private int photoPackets = 0;
+    private final BleJpegAssembler photoAssembler = new BleJpegAssembler();
+    private volatile long captureEndElapsed;
+    private static final int PHOTO_PICK_REQUEST = 1901;
+    private ImageView photoPreview;
+    private TextView photoStatus;
+    private Button photoAnalyzeButton;
+    private volatile byte[] selectedJpeg;
+    private boolean visionInProgress;
+    private GeminiVisionClient visionClient;
     private long lastAudioUi = 0;
 
     private TextView statusView;
@@ -95,6 +110,7 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         gemini = new GeminiClient(this);
+        visionClient = new GeminiVisionClient(this);
         buildUi();
         speechOutput = new SpeechOutput(this, message -> main.post(() -> {
             if (!disposed) log(message);
@@ -109,7 +125,7 @@ public class MainActivity extends Activity {
         } else {
             listBondedDevices();
         }
-        log("v0.7 안경 미디어 출력 확인 및 대화 흐름 안정화");
+        log("v0.8 사진 썸네일 복원 실험 및 선택적 AI 사진 분석");
         log("API 키가 없다면 온라인 요청은 수행하지 않습니다.");
         log("개인 오디오/사진은 저장하지 않습니다. 임의 장치 초기화 명령을 사용하지 않습니다.");
     }
@@ -130,7 +146,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.rgb(248, 249, 251));
 
         TextView header = new TextView(this);
-        header.setText("M98 Smart AI · 통합 v0.7");
+        header.setText("M98 Smart AI · 통합 v0.8");
         header.setTextColor(Color.rgb(24, 36, 52));
         header.setTextSize(24f);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -218,8 +234,48 @@ public class MainActivity extends Activity {
             setControlsEnabled(isConnected);
             log("수신 종료: 보관된 " + opusFrames.queueSize() + "프레임을 재생 버튼으로 확인");
         });
-        photoButton = button("안경 사진 촬영", root);
-        photoButton.setOnClickListener(v -> sendCommand(new byte[]{0x22, 0x31}, "사진 촬영"));
+        photoButton = button("안경 사진 촬영 · 저해상도 수신 시험", root);
+        photoButton.setOnClickListener(v -> {
+            photoAssembler.reset();
+            photoPackets = 0;
+            selectedJpeg = null;
+            photoPreview.setImageDrawable(null);
+            photoStatus.setText("안경 촬영 후 BLE 사진 조각 수신 중 · 복원 성공 미검증");
+            captureEndElapsed = android.os.SystemClock.elapsedRealtime() + 20000L;
+            sendCommand(new byte[]{0x22, 0x31}, "사진 촬영");
+        });
+
+        Button galleryPick = button("사진첩에서 사진 고르기 (자동 업로드 안 함)", root);
+        galleryPick.setOnClickListener(v -> {
+            Intent picker = new Intent(Intent.ACTION_GET_CONTENT);
+            picker.setType("image/*");
+            picker.addCategory(Intent.CATEGORY_OPENABLE);
+            try { startActivityForResult(Intent.createChooser(picker, "분석할 사진 선택"), PHOTO_PICK_REQUEST); }
+            catch (Exception ex) { log("사진 선택 앱을 열 수 없음"); }
+        });
+
+        photoPreview = new ImageView(this);
+        photoPreview.setAdjustViewBounds(true);
+        photoPreview.setMaxHeight(400);
+        root.addView(photoPreview, new LinearLayout.LayoutParams(-1, -2));
+
+        photoStatus = new TextView(this);
+        photoStatus.setText("선택된 사진 없음 · BLE 사진 복원은 실기기 검증 전");
+        photoStatus.setTextColor(Color.rgb(38, 52, 77));
+        root.addView(photoStatus);
+
+        photoAnalyzeButton = button("이 사진을 Gemini로 전송해 설명 듣기 (명시적 동의)", root);
+        photoAnalyzeButton.setEnabled(false);
+        photoAnalyzeButton.setOnClickListener(v -> describeSelectedPhoto());
+
+        Button photoClear = button("선택한 사진 지우기", root);
+        photoClear.setOnClickListener(v -> {
+            selectedJpeg = null;
+            photoAssembler.reset();
+            photoPreview.setImageDrawable(null);
+            photoStatus.setText("선택한 사진을 메모리에서 지움");
+            if (photoAnalyzeButton != null) photoAnalyzeButton.setEnabled(false);
+        });
         TextView gainLabel = new TextView(this);
         gainLabel.setText("재생 음량 증폭 (자동 클리핑 방지)");
         gainLabel.setTextColor(Color.DKGRAY);
