@@ -31,7 +31,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * v0.1: Explicit user-initiated BLE test controls.
+ * v0.2: Explicit user-initiated BLE controls and offline speech playback test.
  * No firmware update, factory-reset commands, persistent microphone,
  * internet service or audio recording.
  */
@@ -62,6 +62,9 @@ public class MainActivity extends Activity {
     private Button startButton;
     private Button stopButton;
     private Button photoButton;
+    private Button playButton;
+    private boolean micActive = false;
+    private boolean playbackInProgress = false;
     private final StringBuilder messages = new StringBuilder();
 
     private static UUID uuid(String shortUuid) {
@@ -77,7 +80,7 @@ public class MainActivity extends Activity {
         } else {
             listBondedDevices();
         }
-        log("v0.1 테스트 앱: EYEVUE 연결 해제 후 시험해 주세요.");
+        log("v0.2 오프라인 음성 재생: EYEVUE 연결 해제 후 시험해 주세요.");
         log("개인 오디오/사진은 저장하지 않습니다. 임의 장치 초기화 명령을 사용하지 않습니다.");
     }
 
@@ -95,7 +98,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.rgb(248, 249, 251));
 
         TextView header = new TextView(this);
-        header.setText("M98 Smart AI · v0.1");
+        header.setText("M98 Smart AI · v0.2");
         header.setTextColor(Color.rgb(24, 36, 52));
         header.setTextSize(24f);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -119,11 +122,29 @@ public class MainActivity extends Activity {
         });
 
         startButton = button("안경 마이크 시작", root);
-        startButton.setOnClickListener(v -> sendCommand(new byte[]{0x57, 0x00}, "마이크 시작"));
+        startButton.setOnClickListener(v -> {
+            if (playbackInProgress) {
+                log("재생 중에는 마이크를 시작할 수 없습니다.");
+                return;
+            }
+            opusFrames.clear();
+            audioPackets = 0;
+            micActive = true;
+            setControlsEnabled(isConnected);
+            sendCommand(new byte[]{0x57, 0x00}, "마이크 시작");
+            log("최대 약 10초 음성만 RAM에 보관. 종료한 후 재생 가능");
+        });
         stopButton = button("안경 마이크 종료", root);
-        stopButton.setOnClickListener(v -> sendCommand(new byte[]{0x56, 0x00}, "마이크 종료"));
+        stopButton.setOnClickListener(v -> {
+            micActive = false;
+            sendCommand(new byte[]{0x56, 0x00}, "마이크 종료");
+            setControlsEnabled(isConnected);
+            log("수신 종료: 보관된 " + opusFrames.queueSize() + "프레임을 재생 버튼으로 확인");
+        });
         photoButton = button("안경 사진 촬영", root);
         photoButton.setOnClickListener(v -> sendCommand(new byte[]{0x22, 0x31}, "사진 촬영"));
+        playButton = button("녹음한 말 듣기 (휴대폰 출력)", root);
+        playButton.setOnClickListener(v -> playBufferedAudio());
         setControlsEnabled(false);
 
         TextView logTitle = new TextView(this);
@@ -145,6 +166,39 @@ public class MainActivity extends Activity {
             logView.setText("");
         });
         setContentView(root);
+    }
+
+    private void playBufferedAudio() {
+        if (micActive) {
+            log("먼저 안경 마이크 종료 버튼을 눌러 주세요.");
+            return;
+        }
+        if (playbackInProgress) return;
+        java.util.List<byte[]> frames = opusFrames.snapshot();
+        if (frames.isEmpty()) {
+            log("재생할 음성이 없습니다. 먼저 마이크로 말해 주세요.");
+            return;
+        }
+        playbackInProgress = true;
+        setControlsEnabled(isConnected);
+        log("오프라인 디코딩 시작: " + frames.size() + "프레임");
+        new Thread(() -> {
+            try {
+                OpusPcmDecoder.Result decoded = OpusPcmDecoder.decode(frames);
+                main.post(() -> log("Opus → PCM 성공: " + decoded.sampleRate + " Hz, "
+                        + decoded.channelCount + "채널, " + decoded.pcm.length + "바이트"));
+                OpusPcmDecoder.play(decoded);
+                main.post(() -> log("재생 완료"));
+            } catch (Exception error) {
+                String message = error.getClass().getSimpleName() + ": " + error.getMessage();
+                main.post(() -> log("디코딩/재생 실패: " + message));
+            } finally {
+                main.post(() -> {
+                    playbackInProgress = false;
+                    setControlsEnabled(isConnected);
+                });
+            }
+        }, "m98-offline-opus-player").start();
     }
 
     private boolean hasBluetoothPermission() {
@@ -417,6 +471,8 @@ public class MainActivity extends Activity {
         if (startButton != null) startButton.setEnabled(enabled);
         if (stopButton != null) stopButton.setEnabled(enabled);
         if (photoButton != null) photoButton.setEnabled(enabled);
+        if (playButton != null) playButton.setEnabled(enabled && !micActive && !playbackInProgress
+                && opusFrames.queueSize() > 0);
     }
 
     private void disconnect() {
@@ -426,6 +482,7 @@ public class MainActivity extends Activity {
         writeCharacteristic = null;
         pendingNotifications.clear();
         opusFrames.clear();
+        micActive = false;
         setControlsEnabled(false);
         if (old != null) {
             try {
