@@ -63,6 +63,8 @@ public class MainActivity extends Activity {
     private Button stopButton;
     private Button photoButton;
     private Button playButton;
+    private Spinner volumeSelector;
+    private static final float[] PLAYBACK_GAINS = {1f, 2f, 3f, 4f};
     private boolean micActive = false;
     private boolean playbackInProgress = false;
     private final StringBuilder messages = new StringBuilder();
@@ -80,7 +82,7 @@ public class MainActivity extends Activity {
         } else {
             listBondedDevices();
         }
-        log("v0.2 오프라인 음성 재생: EYEVUE 연결 해제 후 시험해 주세요.");
+        log("v0.3 음량 증폭 테스트: EYEVUE 연결 해제 후 시험해 주세요.");
         log("개인 오디오/사진은 저장하지 않습니다. 임의 장치 초기화 명령을 사용하지 않습니다.");
     }
 
@@ -98,7 +100,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.rgb(248, 249, 251));
 
         TextView header = new TextView(this);
-        header.setText("M98 Smart AI · v0.2");
+        header.setText("M98 Smart AI · v0.3");
         header.setTextColor(Color.rgb(24, 36, 52));
         header.setTextSize(24f);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -143,6 +145,18 @@ public class MainActivity extends Activity {
         });
         photoButton = button("안경 사진 촬영", root);
         photoButton.setOnClickListener(v -> sendCommand(new byte[]{0x22, 0x31}, "사진 촬영"));
+        TextView gainLabel = new TextView(this);
+        gainLabel.setText("재생 음량 증폭 (자동 클리핑 방지)");
+        gainLabel.setTextColor(Color.DKGRAY);
+        root.addView(gainLabel);
+        volumeSelector = new Spinner(this);
+        ArrayAdapter<String> volumeOptions = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"원본 1배", "음량 2배", "음량 3배", "음량 4배"});
+        volumeSelector.setAdapter(volumeOptions);
+        volumeSelector.setSelection(1);
+        root.addView(volumeSelector, new LinearLayout.LayoutParams(-1, 54));
+
         playButton = button("녹음한 말 듣기 (휴대폰 출력)", root);
         playButton.setOnClickListener(v -> playBufferedAudio());
         setControlsEnabled(false);
@@ -179,6 +193,8 @@ public class MainActivity extends Activity {
             log("재생할 음성이 없습니다. 먼저 마이크로 말해 주세요.");
             return;
         }
+        int volumeIndex = volumeSelector == null ? 0 : volumeSelector.getSelectedItemPosition();
+        final float gain = PLAYBACK_GAINS[Math.max(0, Math.min(volumeIndex, PLAYBACK_GAINS.length - 1))];
         playbackInProgress = true;
         setControlsEnabled(isConnected);
         log("오프라인 디코딩 시작: " + frames.size() + "프레임");
@@ -187,7 +203,9 @@ public class MainActivity extends Activity {
                 OpusPcmDecoder.Result decoded = OpusPcmDecoder.decode(frames);
                 main.post(() -> log("Opus → PCM 성공: " + decoded.sampleRate + " Hz, "
                         + decoded.channelCount + "채널, " + decoded.pcm.length + "바이트"));
-                OpusPcmDecoder.play(decoded);
+                OpusPcmDecoder.Result amplified = OpusPcmDecoder.withPlaybackGain(decoded, gain);
+                main.post(() -> log("선택한 재생 증폭: " + gain + "배 (큰 소리는 자동 제한)"));
+                OpusPcmDecoder.play(amplified);
                 main.post(() -> log("재생 완료"));
             } catch (Exception error) {
                 String message = error.getClass().getSimpleName() + ": " + error.getMessage();
