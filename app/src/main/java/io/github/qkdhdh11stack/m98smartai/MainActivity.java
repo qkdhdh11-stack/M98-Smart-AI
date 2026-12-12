@@ -121,6 +121,7 @@ public class MainActivity extends Activity {
     private Button translationButton;
     private Button outboundTranslationButton;
     private Button glassesToWatchButton;
+    private android.widget.CheckBox autoWatchSpeakCheck;
     private boolean glassesToWatchBusy;
     private Spinner outboundLanguageSelector;
     private EditText outboundInput;
@@ -385,7 +386,13 @@ public class MainActivity extends Activity {
                 talkButton.setText("🎙  야! 안경 · 말하기");
                 setControlsEnabled(isConnected);
                 main.postDelayed(() -> {
-                    if (!disposed && isConnected && !micActive) recognizeBufferedAudio();
+                    if (!disposed && isConnected && !micActive) {
+                        if (autoWatchSpeakCheck != null && autoWatchSpeakCheck.isChecked()) {
+                            speakRecordedGlassesOnWatch();
+                        } else {
+                            recognizeBufferedAudio();
+                        }
+                    }
                 }, 450L);
             }
         });
@@ -488,6 +495,11 @@ public class MainActivity extends Activity {
         outboundLanguageSelector.setAdapter(outboundChoices);
         outboundPanel.addView(outboundLanguageSelector,
                 new LinearLayout.LayoutParams(-1, dp(56)));
+        autoWatchSpeakCheck = new android.widget.CheckBox(this);
+        autoWatchSpeakCheck.setText("⌚ 자동 워치 통역 · 번역이 끝나면 워치7에서 현지어 말하기");
+        autoWatchSpeakCheck.setChecked(true);
+        autoWatchSpeakCheck.setTextColor(Color.rgb(25, 66, 100));
+        outboundPanel.addView(autoWatchSpeakCheck);
         outboundInput = new EditText(this);
         outboundInput.setHint("예: 가장 가까운 지하철역이 어디예요?");
         outboundInput.setSingleLine(false);
@@ -503,7 +515,7 @@ public class MainActivity extends Activity {
         glassesToWatchButton = button("🎤 안경 녹음 → AI 번역 → 워치7에서 현지어 말하기", outboundPanel);
         glassesToWatchButton.setOnClickListener(v -> speakRecordedGlassesOnWatch());
         TextView clipHelp = new TextView(this);
-        clipHelp.setText("안경 마이크 시작·종료로 먼저 말한 뒤 이 버튼을 눌러 줘. 녹음된 음성을 Gemini 서버로 전송해 한국어 받아쓰기와 현지어 번역을 수행해. 자동 상시 녹음은 하지 않아.");
+        clipHelp.setText("자동 워치 통역을 켜면 안경 녹음 종료 직후 Gemini가 받아쓰기·번역하고 워치7이 말해 줘. 자동 상시 녹음은 하지 않아. 수동 전송 버튼도 그대로 사용 가능해.");
         clipHelp.setTextColor(Color.rgb(85, 101, 118));
         outboundPanel.addView(clipHelp);
 
@@ -586,6 +598,11 @@ public class MainActivity extends Activity {
             sendCommand(new byte[]{0x56, 0x00}, "마이크 종료");
             setControlsEnabled(isConnected);
             log("수신 종료: 보관된 " + opusFrames.queueSize() + "프레임을 재생 버튼으로 확인");
+            if (autoWatchSpeakCheck != null && autoWatchSpeakCheck.isChecked()) {
+                main.postDelayed(() -> {
+                    if (!disposed && isConnected && !micActive) speakRecordedGlassesOnWatch();
+                }, 450L);
+            }
         });
         photoButton = button("안경 사진 촬영 · 저해상도 수신 시험", photosPanel);
         photoButton.setOnClickListener(v -> {
@@ -1122,7 +1139,12 @@ public class MainActivity extends Activity {
                     lastOutboundCode = code;
                     lastOutboundLocale = locale;
                     outboundResult.setText(result);
-                    if (speechOutput != null) speechOutput.speakInLanguage(result, locale);
+                    if (autoWatchSpeakCheck != null && autoWatchSpeakCheck.isChecked()) {
+                        watchSpeechSender.speak(result, code, (success, status) ->
+                                main.post(() -> { if (!disposed) log(status); }));
+                    } else if (speechOutput != null) {
+                        speechOutput.speakInLanguage(result, locale);
+                    }
                 });
             } catch (Exception error) {
                 String reason = error.getMessage() == null ?
