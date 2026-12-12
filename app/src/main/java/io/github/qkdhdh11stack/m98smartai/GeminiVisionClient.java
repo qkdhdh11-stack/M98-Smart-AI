@@ -18,7 +18,7 @@ import java.nio.charset.StandardCharsets;
  */
 final class GeminiVisionClient {
     private static final String URL_TEXT =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
     private final SecureKeyStore keyStore;
     GeminiVisionClient(Context context) { keyStore = new SecureKeyStore(context); }
 
