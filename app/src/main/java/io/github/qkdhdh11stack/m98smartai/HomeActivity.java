@@ -26,13 +26,12 @@ public final class HomeActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(Color.rgb(248, 250, 254));
-        getWindow().setNavigationBarColor(Color.rgb(248, 250, 254));
-        if (Build.VERSION.SDK_INT >= 23)
-            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        getWindow().setStatusBarColor(Color.rgb(9, 10, 13));
+        getWindow().setNavigationBarColor(Color.rgb(9, 10, 13));
+        // Dark system bars: use light status/navigation icons.
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Color.rgb(248, 250, 254));
+        scroll.setBackgroundColor(Color.rgb(9, 10, 13));
         scroll.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars = insets.getInsets(
@@ -50,7 +49,7 @@ public final class HomeActivity extends Activity {
 
         TextView eyebrow = new TextView(this);
         eyebrow.setText("AI GLASSES  |  SMART ASSISTANT");
-        eyebrow.setTextColor(Color.rgb(79, 111, 175));
+        eyebrow.setTextColor(Color.rgb(137, 159, 211));
         eyebrow.setTextSize(12);
         eyebrow.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         body.addView(eyebrow);
@@ -58,7 +57,7 @@ public final class HomeActivity extends Activity {
         TextView heading = new TextView(this);
         heading.setText("나만의 AI 안경");
         heading.setTextSize(30);
-        heading.setTextColor(Color.rgb(29, 44, 70));
+        heading.setTextColor(Color.rgb(235, 237, 243));
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setPadding(0, dp(8), 0, dp(8));
         body.addView(heading);
@@ -66,22 +65,22 @@ public final class HomeActivity extends Activity {
         TextView desc = new TextView(this);
         desc.setText("원하는 기능을 선택해 줘.\n필요할 때만 듣고, 말하고, 번역할게.");
         desc.setTextSize(14);
-        desc.setTextColor(Color.rgb(108, 121, 139));
+        desc.setTextColor(Color.rgb(160, 166, 181));
         desc.setLineSpacing(dp(3), 1f);
         body.addView(desc);
 
         addRow(body,
-                "🎙", "AI 대화", "야! 안경 · 질문과 답변", 0, 0xFFE7EDFF,
-                "🌐", "대화 통역", "원문·한국어 이력", 1, 0xFFE4F5EF);
+                "🎙", "AI 대화", "야! 안경 · 질문과 답변", 0, 0xFF1D2637,
+                "🌐", "대화 통역", "원문·한국어 이력", 1, 0xFF182B29);
         addRow(body,
-                "📺", "실시간 통역", "TV·주변 외국어를 한국어로", 2, 0xFFFFEFDF,
-                "⌚", "워치 전송", "직전 한국말을 현지어로", 3, 0xFFF0EAFB);
+                "📺", "실시간 통역", "TV·주변 외국어를 한국어로", 2, 0xFF32271E,
+                "⌚", "워치 전송", "직전 한국말을 현지어로", 3, 0xFF292337);
         addRow(body,
-                "📷", "사진 설명", "이게 뭐야? · 사물 알아보기", 4, 0xFFFFE8EF,
-                "🔗", "안경 연결", "연결 상태 · 블루투스", 5, 0xFFE5F3FB);
+                "📷", "사진 설명", "이게 뭐야? · 사물 알아보기", 4, 0xFF33232C,
+                "🔗", "안경 연결", "연결 상태 · 블루투스", 5, 0xFF1B2A33);
         TextView footer = new TextView(this);
         footer.setText("설정 및 도구");
-        footer.setTextColor(Color.rgb(35, 51, 79));
+        footer.setTextColor(Color.rgb(230, 232, 239));
         footer.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         footer.setTextSize(17);
         footer.setPadding(dp(4), dp(25), 0, dp(10));
@@ -90,13 +89,13 @@ public final class HomeActivity extends Activity {
         settings.setOrientation(LinearLayout.HORIZONTAL);
         settings.setGravity(Gravity.CENTER_VERTICAL);
         settings.setPadding(dp(18), dp(17), dp(18), dp(17));
-        settings.setBackground(round(Color.WHITE, 18));
+        settings.setBackground(round(Color.rgb(25, 27, 33), 18));
         settings.setOnClickListener(v -> openFeature(6));
         settings.setClickable(true);
         settings.setFocusable(true);
         TextView settingsLabel = new TextView(this);
         settingsLabel.setText("⚙  AI 설정 · 스피커 · 진단");
-        settingsLabel.setTextColor(Color.rgb(43, 58, 85));
+        settingsLabel.setTextColor(Color.rgb(218, 222, 233));
         settingsLabel.setTextSize(16);
         settings.addView(settingsLabel);
         body.addView(settings, new LinearLayout.LayoutParams(-1, -2));
@@ -132,7 +131,7 @@ public final class HomeActivity extends Activity {
         card.addView(symbol);
         TextView name = new TextView(this);
         name.setText(title);
-        name.setTextColor(Color.rgb(30, 45, 74));
+        name.setTextColor(Color.rgb(232, 235, 241));
         name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         name.setTextSize(16);
         name.setPadding(0, dp(10), 0, dp(4));
@@ -140,7 +139,7 @@ public final class HomeActivity extends Activity {
         TextView caption = new TextView(this);
         caption.setText(detail);
         caption.setTextSize(11);
-        caption.setTextColor(Color.rgb(87, 103, 126));
+        caption.setTextColor(Color.rgb(165, 171, 183));
         card.addView(caption);
     }
     private void openFeature(int feature) {
