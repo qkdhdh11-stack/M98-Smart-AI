@@ -137,6 +137,36 @@ final class OpusPcmDecoder {
         }
     }
 
+    /**
+     * Playback gain for a 16-bit little-endian PCM buffer.
+     * Uses automatic peak limiting so gain does not create hard digital clipping.
+     * This cannot restore words already lost by a weak/noisy microphone.
+     */
+    static Result withPlaybackGain(Result decoded, float requestedGain) {
+        if (requestedGain <= 1f) return decoded;
+        byte[] input = decoded.pcm;
+        if ((input.length & 1) != 0) throw new IllegalArgumentException("PCM bytes not aligned");
+        int peak = 0;
+        for (int i = 0; i < input.length; i += 2) {
+            int sample = (short)((input[i] & 255) | (input[i + 1] << 8));
+            peak = Math.max(peak, Math.abs(sample == Short.MIN_VALUE ? -32768 : sample));
+        }
+        // Prevent overflow even for speech already recorded at full scale.
+        float safeGain = peak == 0 ? 1f :
+                Math.min(requestedGain, 30000f / (float)peak);
+        if (safeGain <= 1f) return decoded;
+        byte[] amplified = new byte[input.length];
+        for (int i = 0; i < input.length; i += 2) {
+            int sample = (short)((input[i] & 255) | (input[i + 1] << 8));
+            int adjusted = Math.round(sample * safeGain);
+            adjusted = Math.max(-32768, Math.min(32767, adjusted));
+            amplified[i] = (byte)(adjusted & 255);
+            amplified[i + 1] = (byte)((adjusted >>> 8) & 255);
+        }
+        return new Result(amplified, decoded.sampleRate, decoded.channelCount,
+                decoded.decodedBuffers);
+    }
+
     static void play(Result decoded) throws Exception {
         int channelMask = decoded.channelCount == 1 ?
                 AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
