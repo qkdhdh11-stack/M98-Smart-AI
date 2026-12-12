@@ -37,6 +37,9 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.EditText;
 import android.widget.CheckBox;
+import android.content.ClipboardManager;
+import android.content.ClipData;
+import android.speech.SpeechRecognizer;
 import android.text.InputType;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -58,7 +61,7 @@ public class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayDeque<BluetoothGattDescriptor> pendingNotifications = new ArrayDeque<>();
     private final ArrayList<BluetoothDevice> pairedDevices = new ArrayList<>();
-    private BluetoothGatt gatt;
+    private volatile BluetoothGatt gatt;
     private BluetoothDevice lastSelectedDevice;
     private CheckBox reconnectToggle;
     private boolean userRequestedDisconnect = true;
@@ -98,6 +101,7 @@ public class MainActivity extends Activity {
     private Button recognizeButton;
     private Button talkButton;
     private LinearLayout diagnosticsPanel;
+    private TextView diagnosticsView;
     private LinearLayout photosPanel;
     private LinearLayout accountPanel;
     private LinearLayout audioPanel;
@@ -318,6 +322,25 @@ public class MainActivity extends Activity {
 
         photosPanel = collapsibleSection(root, "사진 · 사물 알아보기", false);
         diagnosticsPanel = collapsibleSection(root, "개발자 테스트 · 상세 기능", false);
+        Button inspectButton = button("통합 진단 실행 (개인정보 미포함)", diagnosticsPanel);
+        diagnosticsView = new TextView(this);
+        diagnosticsView.setText("통합 테스트 준비 상태를 확인할 수 있어.");
+        diagnosticsView.setTextColor(Color.rgb(28, 55, 84));
+        diagnosticsView.setTextIsSelectable(true);
+        diagnosticsView.setPadding(dp(10), dp(12), dp(10), dp(12));
+        diagnosticsPanel.addView(diagnosticsView);
+        inspectButton.setOnClickListener(v -> diagnosticsView.setText(makeDiagnosticReport()));
+        Button copyDiagnostics = button("진단 결과 복사하기", diagnosticsPanel);
+        copyDiagnostics.setOnClickListener(v -> {
+            String result = makeDiagnosticReport();
+            if (diagnosticsView != null) diagnosticsView.setText(result);
+            ClipboardManager cb = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cb != null) {
+                cb.setPrimaryClip(ClipData.newPlainText("재훈이안경 진단", result));
+                log("개인정보 제외한 진단 내용을 클립보드에 복사함");
+            }
+        });
+
         startButton = button("안경 마이크 시작", diagnosticsPanel);
         startButton.setOnClickListener(v -> {
             if (playbackInProgress) {
@@ -594,6 +617,46 @@ public class MainActivity extends Activity {
                 });
             }
         }, "m98-opt-in-vision").start();
+    }
+
+    /** User-triggered local health report. Never include raw audio, photos or API key. */
+    private String makeDiagnosticReport() {
+        StringBuilder report = new StringBuilder();
+        report.append("재훈이안경 0.10.0 통합 진단\n");
+        report.append("Android SDK: ").append(Build.VERSION.SDK_INT).append('\n');
+        report.append("Bluetooth 권한: ").append(hasBluetoothPermission() ? "허용" : "미허용").append('\n');
+        report.append("BLE GATT: ").append(gatt != null ? "객체 존재" : "연결 없음").append('\n');
+        report.append("안경 연결: ").append(isConnected ? "연결됨" : "미연결").append('\n');
+        report.append("제어 명령: ").append(writeCharacteristic != null ? "준비됨" : "미준비").append('\n');
+        report.append("안경 배터리: ").append(lastGlassesBattery < 0 ?
+                "미확인" : lastGlassesBattery + "%").append('\n');
+        report.append("오디오 패킷: ").append(audioPackets).append('\n');
+        report.append("Opus 검증/오류: ").append(opusFrames.acceptedCount()).append('/')
+                .append(opusFrames.rejectedCount()).append('\n');
+        report.append("마이크 상태: ").append(micActive ? "활성" : "중지").append('\n');
+        report.append("음성인식 권한: ").append(checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED ? "허용" : "미허용").append('\n');
+        report.append("오프라인 음성인식: ");
+        try {
+            report.append(Build.VERSION.SDK_INT >= 31 &&
+                    SpeechRecognizer.isOnDeviceRecognitionAvailable(this) ?
+                    "기기 엔진 확인됨(안경 PCM 인식 별도 검증 필요)" : "사용 불가 또는 미확인");
+        } catch (Exception ex) {
+            report.append("확인 실패");
+        }
+        report.append('\n');
+        report.append("한국어 TTS: ").append(speechOutput != null && speechOutput.isReady() ?
+                "준비됨" : "미준비").append('\n');
+        report.append("Gemini 키: ").append(gemini != null && gemini.hasKey() ?
+                "저장됨(값 표시 안 함)" : "없음/확인 불가").append('\n');
+        report.append("재연결 설정: ").append(reconnectToggle != null &&
+                reconnectToggle.isChecked() ? "ON" : "OFF").append('\n');
+        report.append("사진 RX 패킷: ").append(photoPackets).append('\n');
+        report.append("사진 선택: ").append(selectedJpeg != null ? "메모리에 있음" : "없음").append('\n');
+        report.append("소리 출력 기기:\n").append(routeMonitor == null ? "미확인" :
+                routeMonitor.describeOutputs());
+        report.append("\n※ 통합 신기능은 실기기 확인 전이며, 호출어는 안경 펌웨어 변경 아님.");
+        return report.toString();
     }
 
     private void playBufferedAudio() {
@@ -962,13 +1025,13 @@ public class MainActivity extends Activity {
 
         @Override public void onCharacteristicChanged(BluetoothGatt target,
                 BluetoothGattCharacteristic characteristic, byte[] value) {
-            processPacket(characteristic.getUuid(), value);
+            if (target == gatt && !disposed) processPacket(characteristic.getUuid(), value);
         }
 
         @SuppressWarnings("deprecation")
         @Override public void onCharacteristicChanged(BluetoothGatt target,
                 BluetoothGattCharacteristic characteristic) {
-            processPacket(characteristic.getUuid(), characteristic.getValue());
+            if (target == gatt && !disposed) processPacket(characteristic.getUuid(), characteristic.getValue());
         }
 
         @Override public void onCharacteristicWrite(BluetoothGatt target,
