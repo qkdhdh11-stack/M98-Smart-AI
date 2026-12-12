@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -52,6 +53,16 @@ public final class WatchActivity extends Activity {
             }
         });
         root.addView(repeat);
+
+        CheckBox vibrate = new CheckBox(this);
+        vibrate.setText("번역 도착 시 진동");
+        vibrate.setTextSize(11);
+        vibrate.setChecked(getSharedPreferences(WatchSpeechService.PREFS, MODE_PRIVATE)
+                .getBoolean(WatchSpeechService.KEY_VIBRATE, false));
+        vibrate.setOnCheckedChangeListener((button, checked) ->
+                getSharedPreferences(WatchSpeechService.PREFS, MODE_PRIVATE)
+                        .edit().putBoolean(WatchSpeechService.KEY_VIBRATE, checked).apply());
+        root.addView(vibrate);
         setContentView(root);
         showLatestTranslation();
     }

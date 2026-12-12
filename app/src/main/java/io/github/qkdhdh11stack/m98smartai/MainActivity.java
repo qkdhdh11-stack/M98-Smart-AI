@@ -2,6 +2,7 @@ package io.github.qkdhdh11stack.m98smartai;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
@@ -731,6 +732,10 @@ public class MainActivity extends Activity {
         photoPreview = new ImageView(this);
         photoPreview.setAdjustViewBounds(true);
         photoPreview.setMaxHeight(400);
+        photoPreview.setOnClickListener(v -> {
+            if (selectedJpeg == null) return;
+            showPhotoFullscreen(selectedJpeg);
+        });
         photosPanel.addView(photoPreview, new LinearLayout.LayoutParams(-1, -2));
 
         photoStatus = new TextView(this);
@@ -747,7 +752,7 @@ public class MainActivity extends Activity {
             selectedJpeg = null;
             photoAssembler.reset();
             photoPreview.setImageDrawable(null);
-            photoStatus.setText("선택한 사진을 메모리에서 지움");
+            photoStatus.setText("미리보기만 닫았어 · 보관함 원본 사진은 그대로 있어.");
             if (photoAnalyzeButton != null) photoAnalyzeButton.setEnabled(false);
         });
         TextView gainLabel = new TextView(this);
@@ -937,8 +942,54 @@ public class MainActivity extends Activity {
                 }, "glasses-photo-load").start();
             });
             item.addView(select, new LinearLayout.LayoutParams(0, dp(64), 1f));
+            Button remove = new Button(this);
+            remove.setText("삭제");
+            remove.setAllCaps(false);
+            remove.setTextSize(12f);
+            remove.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setTitle("사진 삭제")
+                    .setMessage("이 안경 사진 원본을 휴대폰 보관함에서 영구 삭제할까?")
+                    .setNegativeButton("취소", null)
+                    .setPositiveButton("삭제", (dialog, which) -> {
+                        new Thread(() -> {
+                            boolean success = photoLibrary.delete(file.getName());
+                            main.post(() -> {
+                                if (disposed) return;
+                                if (success) {
+                                    selectedJpeg = null;
+                                    photoPreview.setImageDrawable(null);
+                                    photoAnalyzeButton.setEnabled(false);
+                                    photoStatus.setText("선택한 사진을 삭제했어.");
+                                    refreshPhotoLibrary();
+                                } else log("사진 삭제 실패 · 다시 시도해 줘.");
+                            });
+                        }, "glasses-photo-delete").start();
+                    }).show());
+            item.addView(remove, new LinearLayout.LayoutParams(dp(75), dp(64)));
             photoLibraryList.addView(item);
         }
+    }
+
+    private void showPhotoFullscreen(byte[] original) {
+        if (original == null) return;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(original, 0, original.length, opts);
+        opts.inJustDecodeBounds = false;
+        opts.inSampleSize = Math.max(1, Math.max(opts.outWidth, opts.outHeight) / 1920);
+        Bitmap enlarged = BitmapFactory.decodeByteArray(original, 0, original.length, opts);
+        if (enlarged == null) {
+            log("사진 확대 표시 실패");
+            return;
+        }
+        ImageView viewer = new ImageView(this);
+        viewer.setImageBitmap(enlarged);
+        viewer.setAdjustViewBounds(true);
+        viewer.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        new AlertDialog.Builder(this)
+                .setTitle("안경 사진 확대")
+                .setView(viewer)
+                .setPositiveButton("닫기", null).show();
     }
 
     private void showRequestedFeature() {
@@ -1150,7 +1201,9 @@ public class MainActivity extends Activity {
             startConversationMode(false);
             return;
         }
-        if (compact.contains("방송통역") || compact.contains("티비통역") || compact.toLowerCase(java.util.Locale.ROOT).contains("tv통역")) {
+        if (compact.contains("실시간통역") || compact.contains("방송통역")
+                || compact.contains("티비통역")
+                || compact.toLowerCase(java.util.Locale.ROOT).contains("tv통역")) {
             startConversationMode(true);
             return;
         }
@@ -1219,7 +1272,9 @@ public class MainActivity extends Activity {
                 }
                 @Override public void onRmsChanged(float dB) {}
                 @Override public void onBufferReceived(byte[] b) {}
-                @Override public void onEndOfSpeech() {}
+                @Override public void onEndOfSpeech() {
+                    if (conversationInterpretMode) scheduleConversationIdle();
+                }
                 @Override public void onError(int error) {
                     releaseFollowUpRecognizer();
                     retryFollowUp(generation);
@@ -1742,13 +1797,15 @@ public class MainActivity extends Activity {
             incomingRecognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle params) { log("상대방 음성인식 준비됨: " + lang); }
                 @Override public void onBeginningOfSpeech() {
-                    if (conversationInterpretMode) scheduleConversationIdle();
+                    // Pause the inactivity deadline while the foreign speaker is talking.
+                    if (conversationInterpretMode) pauseConversationIdle();
                 }
                 @Override public void onRmsChanged(float rmsdB) {}
                 @Override public void onBufferReceived(byte[] buffer) {}
                 @Override public void onEndOfSpeech() {}
                 @Override public void onError(int error) {
                     releaseIncomingRecognizer();
+                    if (conversationInterpretMode) scheduleConversationIdle();
                     log("상대방 음성인식 오류 " + error + " · 언어팩 또는 마이크 경로를 확인해 줘.");
                     if (conversationInterpretMode && appForeground && !disposed)
                         main.postDelayed(() -> {
@@ -1760,6 +1817,7 @@ public class MainActivity extends Activity {
                     ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     releaseIncomingRecognizer();
                     if (matches == null || matches.isEmpty() || matches.get(0).trim().isEmpty()) {
+                        if (conversationInterpretMode) scheduleConversationIdle();
                         log("인식된 문장이 없어. 다시 듣기.");
                         if (conversationInterpretMode && appForeground)
                             main.postDelayed(() -> {
@@ -2062,7 +2120,7 @@ public class MainActivity extends Activity {
                 queueNotify(target, service.getCharacteristic(AUDIO_NOTIFY), "AA14");
                 queueNotify(target, service.getCharacteristic(PHOTO_NOTIFY), "AA15");
                 enableNextNotification();
-                status("M98 제어 준비됨");
+                status("안경 제어 준비됨");
             });
         }
 
