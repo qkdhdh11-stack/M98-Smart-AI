@@ -131,7 +131,8 @@ public class MainActivity extends Activity {
         } else {
             listBondedDevices();
         }
-        log("v0.8 사진 썸네일 복원 실험 및 선택적 AI 사진 분석");
+        log("재훈이안경 · 야! 안경 호출어 문장 처리 · UI 새 단장");
+        log("호출어는 앱 음성인식 중에만 처리됨. 안경 자체 펌웨어 호출어는 변경되지 않음.");
         log("API 키가 없다면 온라인 요청은 수행하지 않습니다.");
         log("개인 오디오/사진은 저장하지 않습니다. 임의 장치 초기화 명령을 사용하지 않습니다.");
     }
@@ -618,8 +619,19 @@ public class MainActivity extends Activity {
                                 new LocalSpeechTranscriber.Listener() {
                             @Override public void message(String message) { log(message); }
                             @Override public void recognized(String recognized) {
-                                if (promptInput != null) promptInput.setText(recognized);
-                                askGemini(recognized);
+                                WakePhrase.Result phrase = WakePhrase.parse(recognized);
+                                if (phrase.invoked) {
+                                    log("호출어 감지: 야! 안경");
+                                    if (phrase.command.isEmpty()) {
+                                        if (conversationView != null)
+                                            conversationView.setText("야! 안경 · 부른 것을 확인했어. 질문을 이어서 말해 줘.");
+                                        if (speechOutput != null) speechOutput.speak("응, 듣고 있어.");
+                                        return;
+                                    }
+                                }
+                                String question = phrase.invoked ? phrase.command : recognized;
+                                if (promptInput != null) promptInput.setText(question);
+                                askGemini(question);
                             }
                             @Override public void finished() {
                                 if (recognizeButton != null) recognizeButton.setEnabled(true);
