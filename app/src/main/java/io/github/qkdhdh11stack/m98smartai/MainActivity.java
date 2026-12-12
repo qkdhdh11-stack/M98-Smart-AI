@@ -372,11 +372,11 @@ public class MainActivity extends Activity {
         });
 
         TextView promptLabel = new TextView(this);
-        promptLabel.setText("AI에게 질문 입력");
+        promptLabel.setText("✏️ AI에게 질문 입력 · 이 아래 큰 칸을 눌러 주세요");
         promptLabel.setTextSize(17f);
         promptLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         promptLabel.setTextColor(Color.rgb(27, 42, 67));
-        promptLabel.setPadding(dp(6), dp(12), dp(6), dp(8));
+        promptLabel.setPadding(dp(10), dp(18), dp(6), dp(12));
         root.addView(promptLabel);
         promptInput = new EditText(this);
         promptInput.setHint("예: 오늘 기분 어때?");
@@ -385,8 +385,10 @@ public class MainActivity extends Activity {
         promptInput.setTextSize(17f);
         promptInput.setGravity(Gravity.TOP | Gravity.START);
         promptInput.setPadding(dp(14), dp(14), dp(14), dp(14));
-        promptInput.setBackground(rounded(Color.WHITE, dp(12)));
-        root.addView(promptInput, new LinearLayout.LayoutParams(-1, dp(100)));
+        GradientDrawable inputFrame = rounded(Color.WHITE, dp(12));
+        inputFrame.setStroke(dp(2), Color.rgb(54, 91, 168));
+        promptInput.setBackground(inputFrame);
+        root.addView(promptInput, new LinearLayout.LayoutParams(-1, dp(112)));
         // Keep editable fields visible above Samsung / Google keyboard on focus.
         View.OnFocusChangeListener scrollAboveKeyboard = (view, hasFocus) -> {
             if (hasFocus) view.postDelayed(() -> {
@@ -564,6 +566,7 @@ public class MainActivity extends Activity {
         apiKeyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         accountPanel.addView(apiKeyInput, new LinearLayout.LayoutParams(-1, dp(52)));
         apiKeyInput.setOnFocusChangeListener(scrollAboveKeyboard);
+        // API-key field is initialized below; assign its focus listener afterwards.
 
         Button saveKeyButton = button("API 키 저장 (GitHub에 업로드되지 않음)", accountPanel);
         saveKeyButton.setOnClickListener(v -> {
