@@ -1275,10 +1275,12 @@ public class MainActivity extends Activity {
         String prompt = promptInput == null ? "" : promptInput.getText().toString().trim();
         new Thread(() -> {
             try {
-                String answer = visionClient.describe(captured, prompt);
+                // Preserve the original JPEG. Analyze only a gently corrected in-memory copy.
+                byte[] analysisJpeg = PhotoEnhancer.prepareForAnalysis(captured);
+                String answer = visionClient.describe(analysisJpeg, prompt);
                 main.post(() -> {
                     if (disposed) return;
-                    photoStatus.setText("사진 분석 완료 · 원본 사진은 앱 저장소에 저장하지 않음");
+                    photoStatus.setText("사진 분석 완료 · 원본 보존 · 분석용 밝기·대비·선명도 보정 적용");
                     conversationView.setText("사진 분석: " + answer);
                     if (speechOutput != null) speechOutput.speak(answer);
                 });
