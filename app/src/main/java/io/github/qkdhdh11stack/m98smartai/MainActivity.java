@@ -515,6 +515,42 @@ public class MainActivity extends Activity {
         systemRecognizeButton = button("기본 음성인식 엔진으로 재시험 (인터넷 처리 가능)", diagnosticsPanel);
         systemRecognizeButton.setOnClickListener(v -> recognizeBufferedAudio(true));
 
+        TextView promptLabel = new TextView(this);
+        promptLabel.setText("AI에게 질문 입력");
+        promptLabel.setTextSize(17f);
+        promptLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        promptLabel.setTextColor(Color.rgb(27, 42, 67));
+        promptLabel.setPadding(dp(6), dp(12), dp(6), dp(8));
+        root.addView(promptLabel);
+        promptInput = new EditText(this);
+        promptInput.setHint("예: 오늘 기분 어때?");
+        promptInput.setSingleLine(false);
+        promptInput.setMinLines(2);
+        promptInput.setTextSize(17f);
+        promptInput.setGravity(Gravity.TOP | Gravity.START);
+        promptInput.setPadding(dp(14), dp(14), dp(14), dp(14));
+        promptInput.setBackground(rounded(Color.WHITE, dp(12)));
+        root.addView(promptInput, new LinearLayout.LayoutParams(-1, dp(100)));
+        // Keep editable fields visible above Samsung / Google keyboard on focus.
+        View.OnFocusChangeListener scrollAboveKeyboard = (view, hasFocus) -> {
+            if (hasFocus) view.postDelayed(() -> {
+                if (view.hasFocus()) view.requestRectangleOnScreen(new Rect(
+                        0, 0, view.getWidth(), view.getHeight() + dp(24)), false);
+            }, 280L);
+        };
+        promptInput.setOnFocusChangeListener(scrollAboveKeyboard);
+        translationInput.setOnFocusChangeListener(scrollAboveKeyboard);
+        apiKeyInput.setOnFocusChangeListener(scrollAboveKeyboard);
+
+        askButton = button("Gemini에게 질문하고 음성으로 답변 듣기", root);
+        askButton.setOnClickListener(v -> {
+            String prompt = promptInput.getText().toString().trim();
+            if (!prompt.isEmpty()) askGemini(prompt);
+            else log("질문을 입력하거나 안경 음성 인식을 사용해 줘.");
+        });
+
+
+        // Advanced API key settings come AFTER the clearly visible question field.
         TextView assistantTitle = new TextView(this);
         assistantTitle.setText("AI 대화 (Gemini 키는 휴대폰에만 저장)");
         assistantTitle.setTextColor(Color.rgb(24, 36, 52));
@@ -554,40 +590,6 @@ public class MainActivity extends Activity {
             }
             if (conversationView != null) conversationView.setText("로컬 키와 AI 대화 내역 삭제됨");
             log("앱 내 API 키와 AI 대화 내역 삭제 완료");
-        });
-
-        TextView promptLabel = new TextView(this);
-        promptLabel.setText("AI에게 질문 입력");
-        promptLabel.setTextSize(17f);
-        promptLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        promptLabel.setTextColor(Color.rgb(27, 42, 67));
-        promptLabel.setPadding(dp(6), dp(12), dp(6), dp(8));
-        root.addView(promptLabel);
-        promptInput = new EditText(this);
-        promptInput.setHint("예: 오늘 기분 어때?");
-        promptInput.setSingleLine(false);
-        promptInput.setMinLines(2);
-        promptInput.setTextSize(17f);
-        promptInput.setGravity(Gravity.TOP | Gravity.START);
-        promptInput.setPadding(dp(14), dp(14), dp(14), dp(14));
-        promptInput.setBackground(rounded(Color.WHITE, dp(12)));
-        root.addView(promptInput, new LinearLayout.LayoutParams(-1, dp(100)));
-        // Keep editable fields visible above Samsung / Google keyboard on focus.
-        View.OnFocusChangeListener scrollAboveKeyboard = (view, hasFocus) -> {
-            if (hasFocus) view.postDelayed(() -> {
-                if (view.hasFocus()) view.requestRectangleOnScreen(new Rect(
-                        0, 0, view.getWidth(), view.getHeight() + dp(24)), false);
-            }, 280L);
-        };
-        promptInput.setOnFocusChangeListener(scrollAboveKeyboard);
-        translationInput.setOnFocusChangeListener(scrollAboveKeyboard);
-        apiKeyInput.setOnFocusChangeListener(scrollAboveKeyboard);
-
-        askButton = button("Gemini에게 질문하고 음성으로 답변 듣기", root);
-        askButton.setOnClickListener(v -> {
-            String prompt = promptInput.getText().toString().trim();
-            if (!prompt.isEmpty()) askGemini(prompt);
-            else log("질문을 입력하거나 안경 음성 인식을 사용해 줘.");
         });
 
         audioRouteView = new TextView(this);
