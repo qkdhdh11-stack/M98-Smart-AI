@@ -91,6 +91,13 @@ public class MainActivity extends Activity {
     private volatile byte[] selectedJpeg;
     private boolean voicePhotoPending;
     private boolean conversationInterpretMode;
+    private boolean broadcastInterpretMode;
+    private Button broadcastModeButton;
+    private TextView conversationHistoryView;
+    private ScrollView conversationHistoryScroll;
+    private StringBuilder conversationHistory = new StringBuilder();
+    private String lastSpokenKorean = "";
+    private boolean voiceCommandBusy;
     private Button conversationModeButton;
     private boolean visionInProgress;
     private GeminiVisionClient visionClient;
@@ -170,6 +177,7 @@ public class MainActivity extends Activity {
         visionClient = new GeminiVisionClient(this);
         watchNotifier = new WatchTranslationNotifier(this);
         watchSpeechSender = new WatchSpeechSender(this);
+        conversationHistory.append(getPreferences(MODE_PRIVATE).getString("conversation_history", ""));
         buildUi();
         speechOutput = new SpeechOutput(this, message -> main.post(() -> {
             if (disposed) return;
@@ -397,11 +405,7 @@ public class MainActivity extends Activity {
                 setControlsEnabled(isConnected);
                 main.postDelayed(() -> {
                     if (!disposed && isConnected && !micActive) {
-                        if (autoWatchSpeakCheck != null && autoWatchSpeakCheck.isChecked()) {
-                            speakRecordedGlassesOnWatch();
-                        } else {
-                            recognizeBufferedAudio();
-                        }
+                        handleRecordedGlassesCommand();
                     }
                 }, 450L);
             }
@@ -468,7 +472,31 @@ public class MainActivity extends Activity {
         conversationModeButton = button("🗣 대화 통역 시작 (외국어 → 안경으로 한국어)", translationPanel);
         conversationModeButton.setOnClickListener(v -> {
             if (conversationInterpretMode) stopConversationMode();
-            else startConversationMode();
+            else startConversationMode(false);
+        });
+        broadcastModeButton = button("📺 TV·방송 통역 시작 (주변 소리)", translationPanel);
+        broadcastModeButton.setOnClickListener(v -> {
+            if (conversationInterpretMode) stopConversationMode();
+            else startConversationMode(true);
+        });
+        TextView historyLabel = new TextView(this);
+        historyLabel.setText("대화 통역 기록 · 원문 / 한국어 · 앱 화면에서 계속 확인");
+        historyLabel.setTextSize(13f);
+        translationPanel.addView(historyLabel);
+        conversationHistoryScroll = new ScrollView(this);
+        conversationHistoryView = new TextView(this);
+        conversationHistoryView.setTextSize(17f);
+        conversationHistoryView.setPadding(dp(12), dp(12), dp(12), dp(12));
+        conversationHistoryView.setTextColor(Color.rgb(28, 43, 62));
+        conversationHistoryView.setText(conversationHistory.length() == 0
+                ? "대화 통역을 시작하면 원문과 한국어가 여기에 순서대로 표시돼." : conversationHistory.toString());
+        conversationHistoryScroll.addView(conversationHistoryView);
+        translationPanel.addView(conversationHistoryScroll, new LinearLayout.LayoutParams(-1, dp(300)));
+        Button clearHistory = button("🗑 통역 이력 지우기", translationPanel);
+        clearHistory.setOnClickListener(v -> {
+            conversationHistory.setLength(0);
+            getPreferences(MODE_PRIVATE).edit().remove("conversation_history").apply();
+            conversationHistoryView.setText("대화 이력을 지웠어.");
         });
         translationButton = button("한국어로 번역하고 읽기", translationPanel);
         translationButton.setOnClickListener(v -> translateText());
@@ -879,22 +907,153 @@ public class MainActivity extends Activity {
         }, 20500L);
     }
 
-    private void startConversationMode() {
+    private void startConversationMode(boolean broadcast) {
         if (conversationInterpretMode || disposed) return;
         if (!gemini.hasKey()) {
-            log("대화 통역에는 Gemini API 키가 필요해.");
+            log("통역에는 Gemini API 키가 필요해.");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23 &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 111);
+            log("마이크 권한을 허용하고 통역 시작을 다시 눌러 줘.");
             return;
         }
         conversationInterpretMode = true;
-        if (conversationModeButton != null) conversationModeButton.setText("■ 대화 통역 종료");
-        log("대화 통역 활성화 · 한 문장씩 자동 반복. 안경 음성 출력은 휴대폰 블루투스 미디어 설정에 따름.");
+        broadcastInterpretMode = broadcast;
+        if (conversationModeButton != null)
+            conversationModeButton.setText(broadcast ? "🗣 대화 통역 시작 (외국어 → 안경으로 한국어)" : "■ 대화 통역 종료");
+        if (broadcastModeButton != null)
+            broadcastModeButton.setText(broadcast ? "■ TV·방송 통역 종료" : "📺 TV·방송 통역 시작 (주변 소리)");
+        log((broadcast ? "TV·방송" : "대화") + " 통역 시작 · 전면 화면에서 한 문장씩 계속 듣기 · 한국어 TTS 출력");
         if (incomingRecognizer == null && !translationInProgress) startIncomingRecognition();
     }
 
     private void stopConversationMode() {
         conversationInterpretMode = false;
+        broadcastInterpretMode = false;
         if (conversationModeButton != null) conversationModeButton.setText("🗣 대화 통역 시작 (외국어 → 안경으로 한국어)");
+        if (broadcastModeButton != null) broadcastModeButton.setText("📺 TV·방송 통역 시작 (주변 소리)");
         if (incomingRecognizer != null) releaseIncomingRecognizer();
+    }
+
+    private void appendConversationHistory(String foreign, String korean) {
+        if (foreign == null || korean == null || !conversationInterpretMode) return;
+        String time = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.KOREA)
+                .format(new java.util.Date());
+        conversationHistory.append("[").append(time).append("] ")
+                .append(broadcastInterpretMode ? "방송" : "상대방").append("\\n")
+                .append(foreign.trim()).append("\\n")
+                .append("🇰🇷 ").append(korean.trim()).append("\\n\\n");
+        if (conversationHistory.length() > 22000) {
+            int trimAt = conversationHistory.indexOf("\\n\\n", 4000);
+            if (trimAt > 0) conversationHistory.delete(0, trimAt + 4);
+        }
+        getPreferences(MODE_PRIVATE).edit().putString("conversation_history", conversationHistory.toString()).apply();
+        if (conversationHistoryView != null) {
+            conversationHistoryView.setText(conversationHistory.toString());
+            conversationHistoryScroll.post(() -> conversationHistoryScroll.fullScroll(View.FOCUS_DOWN));
+        }
+    }
+
+    private void handleRecognizedGlassesSpeech(String recognized) {
+        if (recognized == null || recognized.trim().isEmpty()) return;
+        WakePhrase.Result wake = WakePhrase.parse(recognized);
+        String question = wake.invoked ? wake.command : recognized.trim();
+        if (question.isEmpty()) {
+            if (speechOutput != null) speechOutput.speak("응, 듣고 있어.");
+            return;
+        }
+        if (promptInput != null) promptInput.setText(question);
+        String compact = question.replaceAll("[\\s?!？！.,]", "");
+        if (compact.contains("워치로보내") || compact.contains("시계로보내")) {
+            sendLastSpeechToWatch();
+            return;
+        }
+        if (isConversationStopRequest(question)) {
+            stopConversationMode();
+            if (speechOutput != null) speechOutput.speak("통역을 종료했어.");
+            return;
+        }
+        if (isConversationRequest(question)) {
+            startConversationMode(false);
+            return;
+        }
+        if (compact.contains("방송통역") || compact.contains("티비통역") || compact.contains("TV통역")) {
+            startConversationMode(true);
+            return;
+        }
+        if (autoWatchSpeakCheck != null && autoWatchSpeakCheck.isChecked()) {
+            lastSpokenKorean = question;
+            sendLastSpeechToWatch();
+            return;
+        }
+        if (!isVisualQuestion(question)) lastSpokenKorean = question;
+        if (isVisualQuestion(question)) captureForVoiceQuestion(question);
+        else askGemini(question);
+    }
+
+    private void sendLastSpeechToWatch() {
+        String korean = lastSpokenKorean.trim();
+        if (korean.isEmpty()) {
+            log("보낼 이전 한국말이 없어. 먼저 한국어로 말해 줘.");
+            if (speechOutput != null) speechOutput.speak("먼저 보낼 말을 해 줘.");
+            return;
+        }
+        if (!gemini.hasKey() || outboundInProgress) {
+            log("워치 번역 요청 불가 · API 키 또는 다른 번역 진행 중");
+            return;
+        }
+        final String[] codes = {"ja", "en", "zh", "vi", "th"};
+        int index = outboundLanguageSelector.getSelectedItemPosition();
+        if (index < 0 || index >= codes.length) return;
+        String code = codes[index];
+        outboundInProgress = true;
+        outboundResult.setText("직전 한국말 번역 중: " + korean);
+        new Thread(() -> {
+            try {
+                String translated = gemini.translateForSpeaking(korean, code);
+                main.post(() -> {
+                    if (disposed) return;
+                    lastOutboundText = translated;
+                    lastOutboundCode = code;
+                    outboundInput.setText(korean);
+                    outboundResult.setText(translated);
+                    watchSpeechSender.speak(translated, code, (success, status) ->
+                            main.post(() -> { if (!disposed) log(status); }));
+                });
+            } catch (Exception e) {
+                main.post(() -> { if (!disposed) log("워치 번역 실패: " + e.getMessage()); });
+            } finally {
+                main.post(() -> { outboundInProgress = false; });
+            }
+        }, "m98-send-last-speech").start();
+    }
+
+    private void handleRecordedGlassesCommand() {
+        if (voiceCommandBusy || micActive || playbackInProgress) return;
+        if (!gemini.hasKey()) { recognizeBufferedAudio(); return; }
+        java.util.List<byte[]> frames = opusFrames.snapshot();
+        if (frames.isEmpty()) { log("안경에서 받은 녹음이 없어."); return; }
+        voiceCommandBusy = true;
+        new Thread(() -> {
+            try {
+                OpusPcmDecoder.Result audio = OpusPcmDecoder.decode(frames);
+                String recognized = GeminiAudioTranscriber.transcribe(
+                        gemini, audio.pcm, audio.sampleRate, audio.channelCount,
+                        stage -> main.post(() -> { if (!disposed) log("AI 음성인식 · " + stage); }));
+                main.post(() -> {
+                    if (!disposed) {
+                        log("내 음성: " + recognized);
+                        handleRecognizedGlassesSpeech(recognized);
+                    }
+                });
+            } catch (Exception e) {
+                main.post(() -> { if (!disposed) log("안경 음성인식 실패: " + e.getMessage()); });
+            } finally {
+                main.post(() -> voiceCommandBusy = false);
+            }
+        }, "m98-voice-command").start();
     }
 
     private void describeSelectedPhoto() {
@@ -1114,11 +1273,7 @@ public class MainActivity extends Activity {
                                     }
                                 }
                                 String question = phrase.invoked ? phrase.command : recognized;
-                                if (promptInput != null) promptInput.setText(question);
-                                if (isVisualQuestion(question)) captureForVoiceQuestion(question);
-                                else if (isConversationRequest(question)) startConversationMode();
-                                else if (isConversationStopRequest(question)) stopConversationMode();
-                                else askGemini(question);
+                                handleRecognizedGlassesSpeech(question);
                             }
                             @Override public void finished() {
                                 if (recognizeButton != null) recognizeButton.setEnabled(true);
@@ -1300,7 +1455,12 @@ public class MainActivity extends Activity {
                     ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     releaseIncomingRecognizer();
                     if (matches == null || matches.isEmpty() || matches.get(0).trim().isEmpty()) {
-                        log("인식된 문장이 없어. 다시 눌러 줘.");
+                        log("인식된 문장이 없어. 다시 듣기.");
+                        if (conversationInterpretMode && appForeground)
+                            main.postDelayed(() -> {
+                                if (conversationInterpretMode && incomingRecognizer == null && !translationInProgress)
+                                    startIncomingRecognition();
+                            }, 1200L);
                         return;
                     }
                     String spoken = matches.get(0).trim();
@@ -1357,6 +1517,7 @@ public class MainActivity extends Activity {
                     if (disposed) return;
                     translationResult.setText(translated);
                     lastKoreanTranslation = translated;
+                    appendConversationHistory(input, translated);
                     if (shareTranslationButton != null) shareTranslationButton.setEnabled(true);
                     if (speechOutput != null) speechOutput.speak(translated);
                 });
