@@ -123,6 +123,11 @@ public class MainActivity extends Activity {
     private LinearLayout accountPanel;
     private LinearLayout audioPanel;
     private LinearLayout translationPanel;
+    private LinearLayout outboundPanelRoot;
+    private LinearLayout screenRoot;
+    private Button screenBackButton;
+    private TextView screenTitle;
+    private int featureScreen;
     private EditText translationInput;
     private Spinner incomingLanguageSelector;
     private Button incomingMicButton;
@@ -178,6 +183,7 @@ public class MainActivity extends Activity {
         watchNotifier = new WatchTranslationNotifier(this);
         watchSpeechSender = new WatchSpeechSender(this);
         conversationHistory.append(getPreferences(MODE_PRIVATE).getString("conversation_history", ""));
+        featureScreen = getIntent().getIntExtra("feature", 0);
         buildUi();
         speechOutput = new SpeechOutput(this, message -> main.post(() -> {
             if (disposed) return;
@@ -306,10 +312,20 @@ public class MainActivity extends Activity {
         fullPage.setClipToPadding(false);
         fullPage.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         LinearLayout root = new LinearLayout(this);
+        screenRoot = root;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(18), dp(18), dp(24));
         root.setBackgroundColor(Color.rgb(247, 250, 253));
 
+        screenBackButton = button("‹  전체 메뉴", root);
+        screenBackButton.setAllCaps(false);
+        screenBackButton.setOnClickListener(v -> finish());
+        screenTitle = new TextView(this);
+        screenTitle.setTextSize(25);
+        screenTitle.setTextColor(Color.rgb(32, 48, 77));
+        screenTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        screenTitle.setPadding(dp(4), dp(12), dp(4), dp(20));
+        root.addView(screenTitle);
         TextView header = new TextView(this);
         header.setText("AI안경");
         header.setTextColor(Color.rgb(24, 36, 52));
@@ -526,6 +542,7 @@ public class MainActivity extends Activity {
         // Wear OS integration; this phone UI does not claim to detect watch gestures.
         LinearLayout outboundPanel = collapsibleSection(root,
                 "현지어로 대신 말하기 · Gemini", false);
+        outboundPanelRoot = outboundPanel;
         TextView outboundInfo = new TextView(this);
         outboundInfo.setText("한국어 문장을 입력하면 Gemini가 현지어로 번역하고 안경 스피커로 말해줘. " +
                 "실제 음성 출력은 휴대폰 블루투스 미디어 설정을 따라가.");
@@ -815,6 +832,50 @@ public class MainActivity extends Activity {
         });
         fullPage.addView(root);
         setContentView(fullPage);
+        showRequestedFeature();
+    }
+
+    private void showRequestedFeature() {
+        String[] labels = {"AI 대화", "대화 통역", "TV·방송 통역",
+                "워치로 말하기", "사진 설명", "안경 연결", "AI 설정 · 소리 · 진단"};
+        int screen = Math.max(0, Math.min(featureScreen, labels.length - 1));
+        screenTitle.setText(labels[screen]);
+        LinearLayout selectedPanel = null;
+        if (screen == 1 || screen == 2) selectedPanel = translationPanel;
+        else if (screen == 3) selectedPanel = outboundPanelRoot;
+        else if (screen == 4) selectedPanel = photosPanel;
+        int firstSectionIndex = screenRoot.indexOfChild(translationPanel) - 1;
+        int talkIndex = screenRoot.indexOfChild(talkButton);
+        for (int i = 0; i < screenRoot.getChildCount(); ++i) {
+            View child = screenRoot.getChildAt(i);
+            boolean visible = (child == screenBackButton || child == screenTitle || child == statusView);
+            if (screen == 0 && i > 1 && i < firstSectionIndex) visible = true;
+            if (screen == 5 && i > 1 && i < talkIndex - 1) visible = true;
+            if (screen == 3 && child == talkButton) visible = true;
+            if (screen == 0 && child == conversationView) visible = true;
+            if (selectedPanel != null) {
+                int index = screenRoot.indexOfChild(selectedPanel);
+                if (i == index || i == index - 1) visible = true;
+            }
+            if (screen == 6) {
+                for (LinearLayout panel : new LinearLayout[] {accountPanel, audioPanel, diagnosticsPanel}) {
+                    int index = screenRoot.indexOfChild(panel);
+                    if (i == index || i == index - 1) visible = true;
+                }
+            }
+            child.setVisibility(visible ? View.VISIBLE : View.GONE);
+        }
+        if (selectedPanel != null) {
+            selectedPanel.setVisibility(View.VISIBLE);
+            View toggle = screenRoot.getChildAt(screenRoot.indexOfChild(selectedPanel) - 1);
+            toggle.setVisibility(View.GONE);
+        }
+        if (screen == 6) {
+            for (LinearLayout panel : new LinearLayout[] {accountPanel, audioPanel, diagnosticsPanel}) {
+                panel.setVisibility(View.VISIBLE);
+                screenRoot.getChildAt(screenRoot.indexOfChild(panel) - 1).setVisibility(View.GONE);
+            }
+        }
     }
 
     @Override @SuppressWarnings("deprecation")
