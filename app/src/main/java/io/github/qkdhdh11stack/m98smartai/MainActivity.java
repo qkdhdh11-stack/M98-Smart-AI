@@ -90,6 +90,11 @@ public class MainActivity extends Activity {
     private LinearLayout photosPanel;
     private LinearLayout accountPanel;
     private LinearLayout audioPanel;
+    private LinearLayout translationPanel;
+    private EditText translationInput;
+    private TextView translationResult;
+    private Button translationButton;
+    private boolean translationInProgress;
     private boolean oneButtonTalkActive;
     private Button askButton;
     private EditText promptInput;
@@ -131,7 +136,7 @@ public class MainActivity extends Activity {
         } else {
             listBondedDevices();
         }
-        log("재훈이안경 · 야! 안경 호출어 문장 처리 · UI 새 단장");
+        log("재훈이안경 · 야! 안경 호출어 문장 처리 · 한국어 번역 메뉴");
         log("호출어는 앱 음성인식 중에만 처리됨. 안경 자체 펌웨어 호출어는 변경되지 않음.");
         log("API 키가 없다면 온라인 요청은 수행하지 않습니다.");
         log("개인 오디오/사진은 저장하지 않습니다. 임의 장치 초기화 명령을 사용하지 않습니다.");
@@ -268,6 +273,24 @@ public class MainActivity extends Activity {
                 }, 450L);
             }
         });
+
+        translationPanel = collapsibleSection(root, "여행 번역 · 한국어로 듣기", false);
+        TextView translationInfo = new TextView(this);
+        translationInfo.setText("번역할 문장을 입력하면 한국어로 번역해 읽어줘. 번역 API는 인터넷 연결과 Gemini 키가 필요해. 자동으로 외국어 답장을 하지 않아.");
+        translationInfo.setTextColor(Color.rgb(85, 101, 118));
+        translationPanel.addView(translationInfo);
+        translationInput = new EditText(this);
+        translationInput.setHint("예: Where is the nearest station?");
+        translationInput.setSingleLine(false);
+        translationInput.setMinLines(2);
+        translationPanel.addView(translationInput, new LinearLayout.LayoutParams(-1, dp(96)));
+        translationButton = button("한국어로 번역하고 읽기", translationPanel);
+        translationButton.setOnClickListener(v -> translateText());
+        translationResult = new TextView(this);
+        translationResult.setText("한국어 번역 결과가 여기에 표시돼.");
+        translationResult.setTextColor(Color.rgb(25, 66, 100));
+        translationResult.setPadding(dp(8), dp(8), dp(8), dp(8));
+        translationPanel.addView(translationResult);
 
         photosPanel = collapsibleSection(root, "사진 · 사물 알아보기", false);
         diagnosticsPanel = collapsibleSection(root, "개발자 테스트 · 상세 기능", false);
@@ -647,6 +670,43 @@ public class MainActivity extends Activity {
                 });
             }
         }, "m98-stt-decode").start();
+    }
+
+    private void translateText() {
+        if (translationInProgress) return;
+        String input = translationInput.getText().toString().trim();
+        if (input.isEmpty()) {
+            translationResult.setText("먼저 외국어 문장을 입력해 줘.");
+            return;
+        }
+        if (!gemini.hasKey()) {
+            translationResult.setText("번역은 실행되지 않았어. 설정에서 Gemini API 키를 입력해 줘.");
+            return;
+        }
+        translationInProgress = true;
+        translationButton.setEnabled(false);
+        translationResult.setText("한국어 번역 요청 중...");
+        new Thread(() -> {
+            try {
+                String translated = gemini.translateToKorean(input);
+                main.post(() -> {
+                    if (disposed) return;
+                    translationResult.setText(translated);
+                    if (speechOutput != null) speechOutput.speak(translated);
+                });
+            } catch (Exception error) {
+                String reason = error.getMessage() == null ?
+                        error.getClass().getSimpleName() : error.getMessage();
+                main.post(() -> {
+                    if (!disposed) translationResult.setText("번역 실패: " + reason);
+                });
+            } finally {
+                main.post(() -> {
+                    translationInProgress = false;
+                    if (translationButton != null) translationButton.setEnabled(true);
+                });
+            }
+        }, "m98-translation").start();
     }
 
     private void askGemini(String question) {
