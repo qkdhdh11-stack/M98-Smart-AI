@@ -49,7 +49,7 @@ public final class HomeActivity extends Activity {
         scroll.addView(body);
 
         TextView eyebrow = new TextView(this);
-        eyebrow.setText("M98  |  SMART ASSISTANT");
+        eyebrow.setText("AI GLASSES  |  SMART ASSISTANT");
         eyebrow.setTextColor(Color.rgb(79, 111, 175));
         eyebrow.setTextSize(12);
         eyebrow.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
