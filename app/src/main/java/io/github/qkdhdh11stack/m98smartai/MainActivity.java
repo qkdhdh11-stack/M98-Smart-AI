@@ -1,0 +1,455 @@
+package io.github.qkdhdh11stack.m98smartai;
+
+import android.Manifest;
+import android.app.Activity;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.graphics.Color;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * v0.1: Explicit user-initiated BLE test controls.
+ * No firmware update, factory-reset commands, persistent microphone,
+ * internet service or audio recording.
+ */
+public class MainActivity extends Activity {
+    private static final UUID CONTROL_SERVICE = uuid("AA12");
+    private static final UUID WRITE_CHAR = uuid("AA13");
+    private static final UUID AUDIO_NOTIFY = uuid("AA14");
+    private static final UUID PHOTO_NOTIFY = uuid("AA15");
+    private static final UUID CCCD = uuid("2902");
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ArrayDeque<BluetoothGattDescriptor> pendingNotifications = new ArrayDeque<>();
+    private final ArrayList<BluetoothDevice> pairedDevices = new ArrayList<>();
+    private BluetoothGatt gatt;
+    private BluetoothGattCharacteristic writeCharacteristic;
+    private boolean isConnected;
+    private boolean disposed = false;
+    private int audioPackets = 0;
+    private int photoPackets = 0;
+    private long lastAudioUi = 0;
+
+    private TextView statusView;
+    private TextView logView;
+    private Spinner deviceSelector;
+    private ScrollView logScroll;
+    private Button connectButton;
+    private Button startButton;
+    private Button stopButton;
+    private Button photoButton;
+    private final StringBuilder messages = new StringBuilder();
+
+    private static UUID uuid(String shortUuid) {
+        return UUID.fromString("0000" + shortUuid.toLowerCase() + "-0000-1000-8000-00805f9b34fb");
+    }
+
+    @Override public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        buildUi();
+        if (Build.VERSION.SDK_INT >= 31 &&
+                checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 110);
+        } else {
+            listBondedDevices();
+        }
+        log("v0.1 테스트 앱: EYEVUE 연결 해제 후 시험해 주세요.");
+        log("개인 오디오/사진은 저장하지 않습니다. 임의 장치 초기화 명령을 사용하지 않습니다.");
+    }
+
+    private Button button(String name, LinearLayout parent) {
+        Button b = new Button(this);
+        b.setText(name);
+        parent.addView(b, new LinearLayout.LayoutParams(-1, -2));
+        return b;
+    }
+
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(24, 18, 24, 18);
+        root.setBackgroundColor(Color.rgb(248, 249, 251));
+
+        TextView header = new TextView(this);
+        header.setText("M98 Smart AI · v0.1");
+        header.setTextColor(Color.rgb(24, 36, 52));
+        header.setTextSize(24f);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        root.addView(header, new LinearLayout.LayoutParams(-1, 70));
+
+        statusView = new TextView(this);
+        statusView.setText("연결되지 않음");
+        statusView.setTextSize(16f);
+        root.addView(statusView);
+
+        deviceSelector = new Spinner(this);
+        root.addView(deviceSelector, new LinearLayout.LayoutParams(-1, 60));
+
+        Button reloadButton = button("페어링된 기기 새로고침", root);
+        reloadButton.setOnClickListener(v -> listBondedDevices());
+
+        connectButton = button("안경 연결", root);
+        connectButton.setOnClickListener(v -> {
+            if (isConnected || gatt != null) disconnect();
+            else connectSelected();
+        });
+
+        startButton = button("안경 마이크 시작", root);
+        startButton.setOnClickListener(v -> sendCommand(new byte[]{0x57, 0x00}, "마이크 시작"));
+        stopButton = button("안경 마이크 종료", root);
+        stopButton.setOnClickListener(v -> sendCommand(new byte[]{0x56, 0x00}, "마이크 종료"));
+        photoButton = button("안경 사진 촬영", root);
+        photoButton.setOnClickListener(v -> sendCommand(new byte[]{0x22, 0x31}, "사진 촬영"));
+        setControlsEnabled(false);
+
+        TextView logTitle = new TextView(this);
+        logTitle.setText("BLE 통신 로그 (오디오 원본 미저장)");
+        logTitle.setTextColor(Color.DKGRAY);
+        root.addView(logTitle);
+
+        logScroll = new ScrollView(this);
+        logView = new TextView(this);
+        logView.setTextColor(Color.rgb(30, 44, 59));
+        logView.setTextSize(12);
+        logView.setPadding(6, 6, 6, 6);
+        logScroll.addView(logView);
+        root.addView(logScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        Button clearButton = button("로그 지우기", root);
+        clearButton.setOnClickListener(v -> {
+            messages.setLength(0);
+            logView.setText("");
+        });
+        setContentView(root);
+    }
+
+    private boolean hasBluetoothPermission() {
+        return Build.VERSION.SDK_INT < 31 ||
+                checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(requestCode, permissions, grants);
+        if (requestCode == 110) {
+            if (grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) listBondedDevices();
+            else log("Bluetooth 연결 권한이 필요합니다.");
+        }
+    }
+
+    private void listBondedDevices() {
+        if (!hasBluetoothPermission()) {
+            log("블루투스 연결 권한이 없습니다.");
+            return;
+        }
+        BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        if (adapter == null || !adapter.isEnabled()) {
+            log("휴대폰 블루투스를 먼저 켜 주세요.");
+            return;
+        }
+        pairedDevices.clear();
+        ArrayList<String> names = new ArrayList<>();
+        Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+        for (BluetoothDevice device : bonded) {
+            String name = device.getName();
+            if (name != null && (name.toUpperCase().contains("M98") ||
+                    name.toUpperCase().contains("EYEVUE"))) {
+                pairedDevices.add(device);
+                names.add(name + " (등록됨)");
+            }
+        }
+        // The tested device is named M98-2249. Never auto-connect to an unknown device.
+        if (pairedDevices.isEmpty()) names.add("M98 기기가 없습니다. Bluetooth 설정에서 페어링 확인");
+        ArrayAdapter<String> items = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, names);
+        deviceSelector.setAdapter(items);
+        log("발견된 M98/EYEVUE 페어링 장치: " + pairedDevices.size());
+    }
+
+    private void connectSelected() {
+        if (!hasBluetoothPermission()) return;
+        int selected = deviceSelector.getSelectedItemPosition();
+        if (selected < 0 || selected >= pairedDevices.size()) {
+            log("페어링된 M98 안경을 선택해 주세요.");
+            return;
+        }
+        disconnect();
+        BluetoothDevice device = pairedDevices.get(selected);
+        log("BLE 연결 시도: " + device.getName());
+        status("연결 중...");
+        try {
+            gatt = device.connectGatt(this, false, callback, BluetoothDevice.TRANSPORT_LE);
+            if (gatt == null) log("connectGatt 실패");
+        } catch (SecurityException e) {
+            log("권한 오류: " + e.getMessage());
+        }
+    }
+
+    private final BluetoothGattCallback callback = new BluetoothGattCallback() {
+        @Override public void onConnectionStateChange(BluetoothGatt target, int status, int newState) {
+            main.post(() -> {
+                if (disposed || target != gatt) return;
+                if (status == BluetoothGatt.GATT_SUCCESS &&
+                        newState == BluetoothProfile.STATE_CONNECTED) {
+                    isConnected = true;
+                    status("BLE 연결됨 · 서비스 탐색 중");
+                    log("연결 성공. 서비스 검색...");
+                    try {
+                        if (!target.discoverServices()) log("서비스 검색 시작 실패");
+                    } catch (SecurityException e) {
+                        log("서비스 검색 권한 오류");
+                    }
+                } else {
+                    log("연결 종료: GATT status=" + status + ", state=" + newState);
+                    status("연결되지 않음");
+                    closeGatt(target);
+                }
+            });
+        }
+
+        @Override public void onServicesDiscovered(BluetoothGatt target, int status) {
+            main.post(() -> {
+                if (disposed || target != gatt) return;
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    log("서비스 탐색 실패: " + status);
+                    return;
+                }
+                BluetoothGattService service = target.getService(CONTROL_SERVICE);
+                if (service == null) {
+                    log("AA12 서비스가 없습니다. 다른 기기/펌웨어 가능성");
+                    return;
+                }
+                writeCharacteristic = service.getCharacteristic(WRITE_CHAR);
+                if (writeCharacteristic == null) {
+                    log("AA13 쓰기 특성이 없습니다.");
+                    return;
+                }
+                setControlsEnabled(true);
+                log("AA12/AA13 준비 완료");
+                queueNotify(target, service.getCharacteristic(AUDIO_NOTIFY), "AA14");
+                queueNotify(target, service.getCharacteristic(PHOTO_NOTIFY), "AA15");
+                enableNextNotification();
+                status("M98 제어 준비됨");
+            });
+        }
+
+        @Override public void onDescriptorWrite(BluetoothGatt target, BluetoothGattDescriptor desc, int status) {
+            main.post(() -> {
+                if (disposed || target != gatt) return;
+                log("알림 구독 " + (status == BluetoothGatt.GATT_SUCCESS ? "성공" : "실패: " + status));
+                enableNextNotification();
+            });
+        }
+
+        @Override public void onCharacteristicChanged(BluetoothGatt target,
+                BluetoothGattCharacteristic characteristic, byte[] value) {
+            processPacket(characteristic.getUuid(), value);
+        }
+
+        @SuppressWarnings("deprecation")
+        @Override public void onCharacteristicChanged(BluetoothGatt target,
+                BluetoothGattCharacteristic characteristic) {
+            processPacket(characteristic.getUuid(), characteristic.getValue());
+        }
+
+        @Override public void onCharacteristicWrite(BluetoothGatt target,
+                BluetoothGattCharacteristic characteristic, int status) {
+            main.post(() -> {
+                if (target != gatt || disposed) return;
+                if (status != BluetoothGatt.GATT_SUCCESS) log("쓰기 실패: " + status);
+                else log("명령 전송 완료");
+            });
+        }
+    };
+
+    private void queueNotify(BluetoothGatt target,
+            BluetoothGattCharacteristic characteristic, String label) {
+        if (characteristic == null) {
+            log(label + " 없음");
+            return;
+        }
+        if (!hasBluetoothPermission()) return;
+        try {
+            if (!target.setCharacteristicNotification(characteristic, true)) {
+                log(label + " 로컬 알림 등록 실패");
+                return;
+            }
+            BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CCCD);
+            if (descriptor != null) pendingNotifications.add(descriptor);
+            else log(label + " CCCD 없음");
+        } catch (SecurityException e) {
+            log(label + " 권한 문제");
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void enableNextNotification() {
+        if (gatt == null || pendingNotifications.isEmpty() || !hasBluetoothPermission()) return;
+        BluetoothGattDescriptor desc = pendingNotifications.removeFirst();
+        try {
+            boolean started;
+            if (Build.VERSION.SDK_INT >= 33) {
+                started = gatt.writeDescriptor(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                        == BluetoothGatt.GATT_SUCCESS;
+            } else {
+                desc.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                started = gatt.writeDescriptor(desc);
+            }
+            if (!started) {
+                log("알림 활성화 요청 실패");
+                enableNextNotification();
+            }
+        } catch (SecurityException e) {
+            log("알림 권한 오류");
+        }
+    }
+
+    private void processPacket(UUID source, byte[] bytes) {
+        if (bytes == null) return;
+        // Throttle high-frequency audio logs; keep packet counts only.
+        if (source.equals(AUDIO_NOTIFY) && bytes.length > 6 &&
+                (bytes[4] & 0xff) == 0x46) {
+            audioPackets++;
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now - lastAudioUi > 1250) {
+                lastAudioUi = now;
+                main.post(() -> status("BLE 오디오 수신: " + audioPackets + "패킷 (저장 안 함)"));
+            }
+            return;
+        }
+        if (source.equals(PHOTO_NOTIFY) && bytes.length > 6 && bytes[0] == 0x52 &&
+                bytes[1] == 0x58 && (bytes[2] & 0xff) == 0x01) {
+            photoPackets++;
+            if (photoPackets % 10 == 1) {
+                main.post(() -> log("저해상도 JPEG 조각 수신: " + photoPackets +
+                        " (이미지 복원 미구현)"));
+            }
+            return;
+        }
+        // For safety, UI shows only a short prefix of non-audio metadata.
+        String preview = hex(bytes, Math.min(bytes.length, 28));
+        main.post(() -> {
+            log((source.equals(AUDIO_NOTIFY) ? "AA14" : "AA15") +
+                    ": " + preview);
+            if (source.equals(AUDIO_NOTIFY) && bytes.length >= 8 &&
+                    (bytes[0] & 0xff) == 0xAC && (bytes[1] & 0xff) == 0x55 &&
+                    (bytes[4] & 0xff) == 0x53 && (bytes[5] & 0xff) == 0x00) {
+                status("안경 배터리 " + (bytes[6] & 0xff) + "%");
+            }
+        });
+    }
+
+    private static String hex(byte[] data, int length) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < length; i++) {
+            if (i > 0) out.append(' ');
+            out.append(String.format(java.util.Locale.US, "%02X", data[i] & 0xff));
+        }
+        if (data.length > length) out.append(" ...");
+        return out.toString();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void sendCommand(byte[] payload, String label) {
+        if (gatt == null || writeCharacteristic == null || !isConnected || !hasBluetoothPermission()) {
+            log("먼저 안경 BLE 연결을 완료해 주세요.");
+            return;
+        }
+        byte[] packet = new byte[5 + payload.length];
+        packet[0] = (byte) 0xAB;
+        packet[1] = 0x55;
+        packet[2] = 0;
+        packet[3] = (byte)(payload.length + 1);
+        int checksum = 0;
+        for (byte b : payload) checksum = (checksum + (b & 0xff)) & 0xff;
+        System.arraycopy(payload, 0, packet, 4, payload.length);
+        packet[packet.length - 1] = (byte)checksum;
+
+        // Verified payload format: AB 55 [16-bit length] [command+args] [checksum].
+        // Three known commands ONLY.
+        log(label + " → " + hex(packet, packet.length));
+        try {
+            boolean ok;
+            if (Build.VERSION.SDK_INT >= 33) {
+                ok = gatt.writeCharacteristic(writeCharacteristic, packet,
+                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS;
+            } else {
+                writeCharacteristic.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                writeCharacteristic.setValue(packet);
+                ok = gatt.writeCharacteristic(writeCharacteristic);
+            }
+            if (!ok) log("전송 시작 실패. 잠시 후 재시도해 주세요.");
+        } catch (SecurityException e) {
+            log("전송 권한 오류");
+        }
+    }
+
+    private void setControlsEnabled(boolean enabled) {
+        if (startButton != null) startButton.setEnabled(enabled);
+        if (stopButton != null) stopButton.setEnabled(enabled);
+        if (photoButton != null) photoButton.setEnabled(enabled);
+    }
+
+    private void disconnect() {
+        BluetoothGatt old = gatt;
+        gatt = null;
+        isConnected = false;
+        writeCharacteristic = null;
+        pendingNotifications.clear();
+        setControlsEnabled(false);
+        if (old != null) {
+            try {
+                if (hasBluetoothPermission()) old.disconnect();
+            } catch (SecurityException ignored) { }
+            old.close();
+        }
+        if (connectButton != null) connectButton.setText("안경 연결");
+        status("연결되지 않음");
+    }
+
+    private void closeGatt(BluetoothGatt target) {
+        if (target == gatt) disconnect();
+        else target.close();
+    }
+
+    private void status(String msg) {
+        statusView.setText(msg);
+        if (connectButton != null) connectButton.setText(isConnected ? "안경 연결 해제" : "안경 연결");
+    }
+
+    private void log(String msg) {
+        if (messages.length() > 18000) messages.delete(0, 9000);
+        messages.append(msg).append('\n');
+        logView.setText(messages.toString());
+        logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    @Override protected void onDestroy() {
+        disposed = true;
+        disconnect();
+        super.onDestroy();
+    }
+}
