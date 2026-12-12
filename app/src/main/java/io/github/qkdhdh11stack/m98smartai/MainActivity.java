@@ -129,6 +129,8 @@ public class MainActivity extends Activity {
     private Spinner volumeSelector;
     private static final float[] PLAYBACK_GAINS = {1f, 2f, 3f, 4f};
     private boolean micActive = false;
+    private int micSessionGeneration = 0;
+    private static final long MAX_MIC_SESSION_MS = 25000L;
     private boolean playbackInProgress = false;
     private final StringBuilder messages = new StringBuilder();
 
@@ -199,6 +201,32 @@ public class MainActivity extends Activity {
             toggle.setText((show ? "▾  " : "▸  ") + label);
         });
         return contents;
+    }
+
+    private void armMicSafetyStop() {
+        final int generation = ++micSessionGeneration;
+        main.postDelayed(() -> {
+            if (disposed || generation != micSessionGeneration || !micActive) return;
+            micActive = false;
+            oneButtonTalkActive = false;
+            userStoppedMic = true;
+            sendCommand(new byte[]{0x56, 0x00}, "안전 제한으로 마이크 종료");
+            if (talkButton != null) talkButton.setText("🎙  야! 안경 · 말하기");
+            setControlsEnabled(isConnected);
+            log("마이크 25초 안전 제한으로 자동 종료 · 클라우드 자동 전송 없음");
+        }, MAX_MIC_SESSION_MS);
+    }
+
+    private void stopMicWhenLeavingScreen() {
+        if (!micActive) return;
+        ++micSessionGeneration;
+        micActive = false;
+        oneButtonTalkActive = false;
+        userStoppedMic = true;
+        sendCommand(new byte[]{0x56, 0x00}, "화면 종료로 마이크 중지");
+        if (talkButton != null) talkButton.setText("🎙  야! 안경 · 말하기");
+        setControlsEnabled(isConnected);
+        log("앱 화면을 떠나서 안경 마이크 중지 · 녹음 파일 없음");
     }
 
     private void buildUi() {
@@ -286,6 +314,7 @@ public class MainActivity extends Activity {
                 opusFrames.clear();
                 audioPackets = 0;
                 micActive = true;
+                armMicSafetyStop();
                 userStoppedMic = false;
                 dialogueGeneration++;
                 if (speechOutput != null) speechOutput.stop();
@@ -296,6 +325,7 @@ public class MainActivity extends Activity {
             } else {
                 oneButtonTalkActive = false;
                 micActive = false;
+                micSessionGeneration++;
                 userStoppedMic = true;
                 sendCommand(new byte[]{0x56, 0x00}, "AI 질문 종료");
                 talkButton.setText("🎙  야! 안경 · 말하기");
@@ -370,6 +400,7 @@ public class MainActivity extends Activity {
             opusFrames.clear();
             audioPackets = 0;
             micActive = true;
+            armMicSafetyStop();
             userStoppedMic = false;
             dialogueGeneration++;
             if (speechOutput != null) speechOutput.stop();
@@ -380,6 +411,7 @@ public class MainActivity extends Activity {
         stopButton = button("안경 마이크 종료", diagnosticsPanel);
         stopButton.setOnClickListener(v -> {
             micActive = false;
+            micSessionGeneration++;
             userStoppedMic = true;
             oneButtonTalkActive = false;
             if (talkButton != null) talkButton.setText("🎙  야! 안경 · 말하기");
@@ -1247,6 +1279,7 @@ public class MainActivity extends Activity {
         photoAssembler.reset();
         captureEndElapsed = 0;
         micActive = false;
+        micSessionGeneration++;
         userStoppedMic = true;
         oneButtonTalkActive = false;
         if (talkButton != null) talkButton.setText("AI와 대화 시작 (한 번 더 누르면 질문 종료)");
@@ -1284,6 +1317,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        stopMicWhenLeavingScreen();
         appForeground = false;
         reconnectGeneration++;
         super.onStop();
