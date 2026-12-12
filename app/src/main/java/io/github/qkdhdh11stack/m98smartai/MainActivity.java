@@ -42,6 +42,8 @@ import android.widget.CheckBox;
 import android.content.ClipboardManager;
 import android.content.ClipData;
 import android.speech.SpeechRecognizer;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
 import android.text.InputType;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -110,6 +112,9 @@ public class MainActivity extends Activity {
     private LinearLayout audioPanel;
     private LinearLayout translationPanel;
     private EditText translationInput;
+    private Spinner incomingLanguageSelector;
+    private Button incomingMicButton;
+    private SpeechRecognizer incomingRecognizer;
     private TextView translationResult;
     private Button translationButton;
     private Button outboundTranslationButton;
@@ -425,6 +430,17 @@ public class MainActivity extends Activity {
         translationInput.setMinLines(2);
         translationPanel.addView(translationInput, new LinearLayout.LayoutParams(-1, dp(96)));
         translationInput.setOnFocusChangeListener(scrollAboveKeyboard);
+        TextView incomingHelp = new TextView(this);
+        incomingHelp.setText("🎤 외국인이 말하는 문장을 한 번씩 듣고 한국어로 통역하기 (시험 기능 · 네트워크 음성인식 가능)");
+        incomingHelp.setTextColor(Color.rgb(85, 101, 118));
+        translationPanel.addView(incomingHelp);
+        incomingLanguageSelector = new Spinner(this);
+        String[] incomingNames = {"영어", "일본어", "중국어", "베트남어", "태국어"};
+        incomingLanguageSelector.setAdapter(new ArrayAdapter<String>(
+                this, android.R.layout.simple_spinner_dropdown_item, incomingNames));
+        translationPanel.addView(incomingLanguageSelector, new LinearLayout.LayoutParams(-1, dp(52)));
+        incomingMicButton = button("🎤 상대방 음성 듣고 한국어로 통역 (한 문장)", translationPanel);
+        incomingMicButton.setOnClickListener(v -> startIncomingRecognition());
         translationButton = button("한국어로 번역하고 읽기", translationPanel);
         translationButton.setOnClickListener(v -> translateText());
         translationResult = new TextView(this);
@@ -446,7 +462,7 @@ public class MainActivity extends Activity {
             }
             if (watchNotifier.showTranslation(lastKoreanTranslation)) {
                 log("알림 게시 요청 성공 · 휴대폰 알림창을 확인해 줘. 워치7 전달은 Wearable 설정에 따라 달라.");
-            } else log("알림 게시 실패 · " + watchNotifier.diagnostic());
+            } else log("알림 게시 실패 · " + watchNotifier.failureReason());
         });
 
         // Explicit user-initiated Korean -> local speech. Watch gesture input is a separate
@@ -984,6 +1000,85 @@ public class MainActivity extends Activity {
         }, "m98-outbound-translation").start();
     }
 
+    /** Single-turn interpretation prototype. Uses Android's live microphone recognizer,
+     * not the unsupported prerecorded BLE PCM recognizer. No background listening.
+     * The microphone source is selected by Android and might be phone or BT headset.
+     */
+    private void startIncomingRecognition() {
+        if (incomingRecognizer != null || translationInProgress) {
+            log("이전 통역을 완료하거나 음성인식이 끝난 뒤 다시 시도해 줘.");
+            return;
+        }
+        if (!gemini.hasKey()) {
+            log("먼저 Gemini API 키를 저장해 줘.");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23 &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 111);
+            log("마이크 권한 허용 뒤 통역 버튼을 다시 눌러 줘.");
+            return;
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            log("이 휴대폰에서는 실시간 마이크 음성인식 서비스가 없어.");
+            return;
+        }
+        String[] locales = {"en-US", "ja-JP", "zh-CN", "vi-VN", "th-TH"};
+        int index = incomingLanguageSelector.getSelectedItemPosition();
+        String lang = locales[Math.max(0, Math.min(index, locales.length - 1))];
+        try {
+            incomingRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            incomingMicButton.setEnabled(false);
+            incomingMicButton.setText("🎙 듣는 중… 한 문장 말해 주세요");
+            translationResult.setText("상대방 음성 기다리는 중 · " + lang);
+            incomingRecognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle params) { log("상대방 음성인식 준비됨: " + lang); }
+                @Override public void onBeginningOfSpeech() {}
+                @Override public void onRmsChanged(float rmsdB) {}
+                @Override public void onBufferReceived(byte[] buffer) {}
+                @Override public void onEndOfSpeech() {}
+                @Override public void onError(int error) {
+                    releaseIncomingRecognizer();
+                    log("상대방 음성인식 오류 " + error + " · 언어팩 또는 마이크 경로를 확인해 줘.");
+                }
+                @Override public void onResults(Bundle results) {
+                    ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    releaseIncomingRecognizer();
+                    if (matches == null || matches.isEmpty() || matches.get(0).trim().isEmpty()) {
+                        log("인식된 문장이 없어. 다시 눌러 줘.");
+                        return;
+                    }
+                    String spoken = matches.get(0).trim();
+                    translationInput.setText(spoken);
+                    log("상대방 말 인식됨 · Gemini 한국어 통역 시작");
+                    translateText();
+                }
+                @Override public void onPartialResults(Bundle partialResults) {}
+                @Override public void onEvent(int eventType, Bundle params) {}
+            });
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
+            incomingRecognizer.startListening(intent);
+        } catch (Exception e) {
+            releaseIncomingRecognizer();
+            log("마이크 통역 시작 실패: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private void releaseIncomingRecognizer() {
+        if (incomingRecognizer != null) {
+            incomingRecognizer.destroy();
+            incomingRecognizer = null;
+        }
+        if (incomingMicButton != null) {
+            incomingMicButton.setEnabled(true);
+            incomingMicButton.setText("🎤 상대방 음성 듣고 한국어로 통역 (한 문장)");
+        }
+    }
+
     private void translateText() {
         if (translationInProgress) return;
         String input = translationInput.getText().toString().trim();
@@ -1505,6 +1600,7 @@ public class MainActivity extends Activity {
         captureEndElapsed = 0;
         dialogueGeneration++;
         if (transcriber != null) transcriber.stop();
+        releaseIncomingRecognizer();
         if (routeMonitor != null) routeMonitor.close();
         if (speechOutput != null) speechOutput.close();
         disconnect();
