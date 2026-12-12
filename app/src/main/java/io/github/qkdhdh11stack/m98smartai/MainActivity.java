@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     private boolean isConnected;
     private boolean disposed = false;
     private int audioPackets = 0;
+    private final OpusFrameBuffer opusFrames = new OpusFrameBuffer();
     private int photoPackets = 0;
     private long lastAudioUi = 0;
 
@@ -333,10 +334,15 @@ public class MainActivity extends Activity {
         if (source.equals(AUDIO_NOTIFY) && bytes.length > 6 &&
                 (bytes[4] & 0xff) == 0x46) {
             audioPackets++;
+            // Validate and retain a bounded, short-lived copy for subsequent decoding work.
+            // No persistent file writes or audio uploads.
+            opusFrames.offer(bytes);
             long now = android.os.SystemClock.elapsedRealtime();
             if (now - lastAudioUi > 1250) {
                 lastAudioUi = now;
-                main.post(() -> status("BLE 오디오 수신: " + audioPackets + "패킷 (저장 안 함)"));
+                main.post(() -> status("오디오 " + audioPackets + "패킷 · Opus 검증 "
+                        + opusFrames.acceptedCount() + " · RAM " + opusFrames.queueSize()
+                        + "프레임 (파일 저장 안 함)"));
             }
             return;
         }
@@ -419,6 +425,7 @@ public class MainActivity extends Activity {
         isConnected = false;
         writeCharacteristic = null;
         pendingNotifications.clear();
+        opusFrames.clear();
         setControlsEnabled(false);
         if (old != null) {
             try {
