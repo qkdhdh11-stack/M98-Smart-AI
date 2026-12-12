@@ -22,6 +22,7 @@ import java.util.Locale;
 final class LocalSpeechTranscriber {
     interface Listener {
         void message(String text);
+        void recognized(String text);
         void finished();
     }
     private final Context context;
@@ -81,7 +82,10 @@ final class LocalSpeechTranscriber {
                     ArrayList<String> items = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (items == null || items.isEmpty())
                         listener.message("인식된 단어가 없음");
-                    else listener.message("인식 결과: " + items.get(0));
+                    else {
+                        listener.message("인식 결과: " + items.get(0));
+                        listener.recognized(items.get(0));
+                    }
                     stop();
                 }
                 @Override public void onPartialResults(Bundle partialResults) {}
