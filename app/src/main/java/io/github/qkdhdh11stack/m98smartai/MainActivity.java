@@ -95,7 +95,7 @@ public class MainActivity extends Activity {
         } else {
             listBondedDevices();
         }
-        log("v0.5 통합 음성비서 실험: 안경 음성 → 인식 → Gemini → 한국어 TTS");
+        log("v0.6 통합 음성비서: 보안 키 저장 및 음성 오류 처리");
         log("API 키가 없다면 온라인 요청은 수행하지 않습니다.");
         log("개인 오디오/사진은 저장하지 않습니다. 임의 장치 초기화 명령을 사용하지 않습니다.");
     }
@@ -116,7 +116,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.rgb(248, 249, 251));
 
         TextView header = new TextView(this);
-        header.setText("M98 Smart AI · 통합 v0.5");
+        header.setText("M98 Smart AI · 통합 v0.6");
         header.setTextColor(Color.rgb(24, 36, 52));
         header.setTextSize(24f);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -197,10 +197,25 @@ public class MainActivity extends Activity {
                 log("키를 변경할 때만 입력해 주세요. 기존 키는 그대로 유지합니다.");
                 return;
             }
-            gemini.saveKey(key);
-            apiKeyInput.setText("");
-            apiKeyInput.setHint("API 키 저장됨 · 변경할 때만 입력");
-            log("API 키를 앱 전용 저장공간에 저장했어. 결제 계정 설정은 별도로 확인 필요");
+            try {
+                gemini.saveKey(key);
+                apiKeyInput.setText("");
+                apiKeyInput.setHint("API 키 암호화 저장됨");
+                log("API 키 AES-GCM 암호화 저장됨. 결제 계정 설정은 별도 확인 필요");
+            } catch (Exception error) {
+                log("API 키 저장 실패: " + error.getClass().getSimpleName());
+            }
+        });
+
+        Button deleteKeyButton = button("Gemini API 키 삭제 · 대화 기록 비우기", root);
+        deleteKeyButton.setOnClickListener(v -> {
+            gemini.deleteKey();
+            if (apiKeyInput != null) {
+                apiKeyInput.setText("");
+                apiKeyInput.setHint("Gemini 무료 API 키 입력");
+            }
+            if (conversationView != null) conversationView.setText("로컬 키와 AI 대화 내역 삭제됨");
+            log("앱 내 API 키와 AI 대화 내역 삭제 완료");
         });
 
         promptInput = new EditText(this);
