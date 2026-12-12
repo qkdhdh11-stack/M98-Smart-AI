@@ -49,15 +49,17 @@ jobs:
             printf '%s' "$M98_DEBUG_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
             chmod 600 "$HOME/.android/debug.keystore"
             echo "Persistent debug signing identity loaded."
+            echo "✅ 서명 상태: 고정 키 사용. 이전 설치본이 동일 키로 서명되었다면 업데이트 설치 가능." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Persistent debug signing not configured; CI uses an ephemeral signing key."
+            echo "::warning::Persistent signing is NOT configured. Installing over an existing app can fail. Configure the M98_DEBUG_KEYSTORE_B64 repository secret before distributing update APKs."
+            echo "⚠️ 서명 상태: 임시 키. 기존 앱 위 업데이트 설치 불가 가능성이 큽니다. 저장소 Secret M98_DEBUG_KEYSTORE_B64 설정이 필요합니다." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: Jaehoon-Glasses-v0.10.1-integrated-debug
+          name: Jaehoon-Glasses-v0.10.3-test-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
