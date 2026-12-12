@@ -58,12 +58,14 @@ jobs:
             echo "⚠️ 서명 상태: 임시 키. 기존 앱 위 업데이트 설치 불가 가능성이 큽니다. 저장소 Secret M98_DEBUG_KEYSTORE_B64 설정이 필요합니다." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug
+        run: gradle --no-daemon :app:assembleDebug :wear:assembleDebug
       - name: Upload installable APK
         if: steps.signing.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: AI-Glasses-debug-signed-${{ github.run_number }}
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            wear/build/outputs/apk/debug/wear-debug.apk
           if-no-files-found: error
           retention-days: 7
