@@ -45,6 +45,12 @@ final class LocalSpeechTranscriber {
     boolean isBusy() { return busy; }
 
     void start(byte[] pcm, int sampleRate, int channelCount) {
+        start(pcm, sampleRate, channelCount, false);
+    }
+
+    // The system-engine path is used ONLY after the user explicitly taps its test button.
+    // Some default recognizers may process speech online even with PREFER_OFFLINE.
+    void start(byte[] pcm, int sampleRate, int channelCount, boolean useSystemEngine) {
         if (busy) {
             listener.message("이미 음성 인식 중");
             return;
@@ -54,8 +60,13 @@ final class LocalSpeechTranscriber {
             listener.finished();
             return;
         }
-        if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            listener.message("휴대폰에 온디바이스 음성인식 엔진이 없음. 온라인으로 자동 전환하지 않음.");
+        if (!useSystemEngine && !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            listener.message("휴대폰에 온디바이스 음성인식 엔진이 없음. 자동으로 온라인 전환하지 않음.");
+            listener.finished();
+            return;
+        }
+        if (useSystemEngine && !SpeechRecognizer.isRecognitionAvailable(context)) {
+            listener.message("기본 음성인식 엔진을 사용할 수 없음");
             listener.finished();
             return;
         }
@@ -69,7 +80,12 @@ final class LocalSpeechTranscriber {
             ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
             inputSide = pipe[0];
             outputSide = pipe[1];
-            recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context);
+            recognizer = useSystemEngine
+                    ? SpeechRecognizer.createSpeechRecognizer(context)
+                    : SpeechRecognizer.createOnDeviceSpeechRecognizer(context);
+            listener.message(useSystemEngine
+                    ? "기본 음성인식 엔진 테스트 (인터넷 처리 가능 · 사용자가 직접 실행)"
+                    : "오프라인 전용 음성인식 엔진 테스트");
             busy = true;
             final int currentSession = ++session;
             main.postDelayed(() -> {
@@ -80,14 +96,23 @@ final class LocalSpeechTranscriber {
             }, STT_MAX_MS);
             recognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle params) {
-                    listener.message("안경 음성 → 한국어 변환 시작");
+                    listener.message("안경 음성 → 한국어 변환 시작 (" +
+                            (useSystemEngine ? "기본 엔진" : "오프라인 엔진") + ")");
                 }
                 @Override public void onBeginningOfSpeech() {}
                 @Override public void onRmsChanged(float rms) {}
                 @Override public void onBufferReceived(byte[] buffer) {}
                 @Override public void onEndOfSpeech() {}
                 @Override public void onError(int error) {
-                    listener.message("음성인식 오류 " + error + " (장치 엔진 호환성 확인 필요)");
+                    String detail = error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED
+                            ? "한국어를 이 인식 엔진에서 지원하지 않음"
+                            : error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+                            ? "한국어 인식 모델을 사용할 수 없음"
+                            : error == SpeechRecognizer.ERROR_CLIENT
+                            ? "음성 입력 경로 또는 엔진 호환성 문제"
+                            : "인식 엔진 또는 녹음 PCM 입력 호환성 확인 필요";
+                    listener.message("음성인식 오류 " + error + " · " + detail
+                            + (useSystemEngine ? " (기본 엔진)" : " (온디바이스 엔진)"));
                     stop();
                 }
                 @Override public void onResults(Bundle results) {
