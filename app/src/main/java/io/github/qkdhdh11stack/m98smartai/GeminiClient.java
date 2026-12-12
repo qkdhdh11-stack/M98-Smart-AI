@@ -1,7 +1,6 @@
 package io.github.qkdhdh11stack.m98smartai;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.text.TextUtils;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -17,33 +16,36 @@ import java.util.List;
  * Explicit opt-in Gemini text endpoint. One request per user action.
  * No client-side billing or background retries. A user must separately ensure
  * the API project is configured to avoid paid billing; app cannot enforce this.
- * Local SharedPreferences is private but not equivalent to a server-side secret vault.
+ * Key is AES-GCM encrypted using the Android Keystore. A mobile client key\n * is still not as secure as a server-held key; use a restricted personal key.
  */
 final class GeminiClient {
-    private static final String PREFS = "m98_local_settings";
-    private static final String KEY_PREF = "gemini_api_key";
     private static final String MODEL = "gemini-2.5-flash";
     private static final String API_URL =
             "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent";
     private static final int MAX_HISTORY_PARTS = 8;
-    private final Context context;
+    private final SecureKeyStore secrets;
     private final List<String[]> history = new ArrayList<>();
 
-    GeminiClient(Context appContext) { this.context = appContext.getApplicationContext(); }
+    GeminiClient(Context appContext) { this.secrets = new SecureKeyStore(appContext); }
 
-    boolean hasKey() { return !getKey().isEmpty(); }
+    boolean hasKey() {
+        try { return !getKey().isEmpty(); }
+        catch (Exception e) { return false; }
+    }
 
     synchronized void clearHistory() { history.clear(); }
 
-    void saveKey(String entered) {
-        // No logging or printing of API key. Stored only in the private app preferences.
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString(KEY_PREF, entered == null ? "" : entered.trim()).apply();
+    void saveKey(String entered) throws Exception {
+        secrets.save(entered);
     }
 
-    private String getKey() {
-        SharedPreferences p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        return p.getString(KEY_PREF, "");
+    void deleteKey() {
+        secrets.delete();
+        clearHistory();
+    }
+
+    private String getKey() throws Exception {
+        return secrets.read();
     }
 
     synchronized String ask(String text) throws Exception {
