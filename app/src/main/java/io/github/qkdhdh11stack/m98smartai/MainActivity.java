@@ -12,6 +12,8 @@ import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.content.pm.PackageManager;
+import android.content.Intent;
+import android.provider.Settings;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -72,6 +74,9 @@ public class MainActivity extends Activity {
     private TextView conversationView;
     private GeminiClient gemini;
     private SpeechOutput speechOutput;
+    private AudioRouteMonitor routeMonitor;
+    private TextView audioRouteView;
+    private boolean userStoppedMic = true;
     private boolean aiRequestInProgress;
     private LocalSpeechTranscriber transcriber;
     private Spinner volumeSelector;
@@ -88,14 +93,20 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         gemini = new GeminiClient(this);
         buildUi();
-        speechOutput = new SpeechOutput(this, message -> main.post(() -> log(message)));
+        speechOutput = new SpeechOutput(this, message -> main.post(() -> {
+            if (!disposed) log(message);
+        }));
+        routeMonitor = new AudioRouteMonitor(this, main, route -> {
+            if (!disposed && audioRouteView != null) audioRouteView.setText(route);
+        });
+        routeMonitor.start();
         if (Build.VERSION.SDK_INT >= 31 &&
                 checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 110);
         } else {
             listBondedDevices();
         }
-        log("v0.6 통합 음성비서: 보안 키 저장 및 음성 오류 처리");
+        log("v0.7 안경 미디어 출력 확인 및 대화 흐름 안정화");
         log("API 키가 없다면 온라인 요청은 수행하지 않습니다.");
         log("개인 오디오/사진은 저장하지 않습니다. 임의 장치 초기화 명령을 사용하지 않습니다.");
     }
@@ -116,7 +127,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.rgb(248, 249, 251));
 
         TextView header = new TextView(this);
-        header.setText("M98 Smart AI · 통합 v0.6");
+        header.setText("M98 Smart AI · 통합 v0.7");
         header.setTextColor(Color.rgb(24, 36, 52));
         header.setTextSize(24f);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -148,6 +159,8 @@ public class MainActivity extends Activity {
             opusFrames.clear();
             audioPackets = 0;
             micActive = true;
+            userStoppedMic = false;
+            if (speechOutput != null) speechOutput.stop();
             setControlsEnabled(isConnected);
             sendCommand(new byte[]{0x57, 0x00}, "마이크 시작");
             log("최대 약 10초 음성만 RAM에 보관. 종료한 후 재생 가능");
@@ -155,6 +168,7 @@ public class MainActivity extends Activity {
         stopButton = button("안경 마이크 종료", root);
         stopButton.setOnClickListener(v -> {
             micActive = false;
+            userStoppedMic = true;
             sendCommand(new byte[]{0x56, 0x00}, "마이크 종료");
             setControlsEnabled(isConnected);
             log("수신 종료: 보관된 " + opusFrames.queueSize() + "프레임을 재생 버튼으로 확인");
@@ -228,6 +242,27 @@ public class MainActivity extends Activity {
             String prompt = promptInput.getText().toString().trim();
             if (!prompt.isEmpty()) askGemini(prompt);
             else log("질문을 입력하거나 안경 음성 인식을 사용해 줘.");
+        });
+
+        audioRouteView = new TextView(this);
+        audioRouteView.setText("휴대폰 오디오 출력 장치 확인 중...");
+        audioRouteView.setTextSize(14f);
+        audioRouteView.setTextColor(Color.rgb(38, 52, 77));
+        root.addView(audioRouteView);
+
+        Button refreshRoute = button("안경 스피커 연결 상태 확인", root);
+        refreshRoute.setOnClickListener(v -> {
+            if (routeMonitor != null) routeMonitor.announce();
+            log("BLE 마이크 연결과 음악/음성 출력 연결은 서로 별개야.");
+        });
+
+        Button openMediaSettings = button("휴대폰 Bluetooth 출력 설정 열기", root);
+        openMediaSettings.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+            } catch (Exception ex) {
+                log("Bluetooth 설정 화면을 열 수 없음");
+            }
         });
 
         Button stopSpeechButton = button("AI 목소리 즉시 멈춤", root);
@@ -677,6 +712,7 @@ public class MainActivity extends Activity {
         pendingNotifications.clear();
         opusFrames.clear();
         micActive = false;
+        userStoppedMic = true;
         setControlsEnabled(false);
         if (old != null) {
             try {
@@ -708,6 +744,7 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         disposed = true;
         if (transcriber != null) transcriber.stop();
+        if (routeMonitor != null) routeMonitor.close();
         if (speechOutput != null) speechOutput.close();
         disconnect();
         super.onDestroy();
