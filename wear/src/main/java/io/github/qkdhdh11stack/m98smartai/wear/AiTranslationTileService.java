@@ -4,7 +4,7 @@ import androidx.wear.tiles.TileService;
 import androidx.wear.tiles.TileBuilders;
 import androidx.wear.tiles.RequestBuilders;
 import androidx.wear.protolayout.ResourceBuilders;
-import androidx.wear.tiles.TimelineBuilders;
+import androidx.wear.protolayout.TimelineBuilders;
 import androidx.wear.tiles.ActionBuilders;
 import androidx.wear.tiles.DimensionBuilders;
 import androidx.wear.tiles.LayoutElementBuilders;
