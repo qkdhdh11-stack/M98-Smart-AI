@@ -19,7 +19,7 @@ import java.util.List;
  * Key is AES-GCM encrypted using the Android Keystore. A mobile client key\n * is still not as secure as a server-held key; use a restricted personal key.
  */
 final class GeminiClient {
-    private static final String MODEL = "gemini-2.5-flash";
+    private static final String MODEL = "gemini-3.5-flash-lite";
     private static final String API_URL =
             "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent";
     private static final int MAX_HISTORY_PARTS = 8;
@@ -81,6 +81,7 @@ final class GeminiClient {
             int code = connection.getResponseCode();
             if (code == 429) throw new IllegalStateException("무료 API 한도/요청 횟수 제한. 추가 유료 요청은 하지 않았습니다.");
             if (code == 401 || code == 403) throw new IllegalStateException("Gemini API 키/권한을 확인해 주세요.");
+            if (code == 404) throw new IllegalStateException("Gemini 모델을 찾을 수 없음 (HTTP 404) · 모델 접근 권한 확인 필요");
             if (code != 200) throw new IllegalStateException("Gemini 연결 오류 HTTP " + code);
             String response;
             try (InputStream in = connection.getInputStream()) {
@@ -150,6 +151,8 @@ final class GeminiClient {
             int status = connection.getResponseCode();
             if (status == 429)
                 throw new IllegalStateException("무료 API 사용량 제한 · 자동 재시도 안 함");
+            if (status == 404)
+                throw new IllegalStateException("번역 모델을 찾을 수 없음 (HTTP 404)");
             if (status != 200)
                 throw new IllegalStateException("번역 API 응답 오류 " + status);
             java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
