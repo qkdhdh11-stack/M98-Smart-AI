@@ -48,6 +48,9 @@ final class GeminiClient {
         return secrets.read();
     }
 
+    // Package-only: reuse the user's encrypted key for a separately initiated audio request.
+    String getKeyForAudioRequest() throws Exception { return getKey(); }
+
     synchronized String ask(String text) throws Exception {
         if (TextUtils.isEmpty(text) || text.trim().isEmpty())
             throw new IllegalArgumentException("질문이 비어 있습니다.");
