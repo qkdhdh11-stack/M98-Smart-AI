@@ -1,4 +1,5 @@
 name: Build Android APK
+# Signing verification: persistent debug key is checked before uploading APK artifacts.
 
 on:
   push:
