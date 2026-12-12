@@ -9,7 +9,7 @@
     <queries><intent><action android:name="android.speech.RecognitionService" /></intent></queries>
     <application
         android:allowBackup="false"
-        android:label="M98 Smart AI"
+        android:label="재훈이안경"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true">
