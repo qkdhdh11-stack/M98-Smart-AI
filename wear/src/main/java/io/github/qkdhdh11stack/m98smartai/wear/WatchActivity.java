@@ -13,7 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** Displays the newest translated text while it is spoken by the watch. */
+/** Shows translated text prominently; speaking requires tapping the bottom button. */
 public final class WatchActivity extends Activity {
     private TextView translationView;
     private final BroadcastReceiver translationReceiver = new BroadcastReceiver() {
@@ -40,11 +40,11 @@ public final class WatchActivity extends Activity {
         root.addView(scroller, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         Button repeat = new Button(this);
-        repeat.setText("🔊 다시 듣기");
-        repeat.setTextSize(12);
+        repeat.setText("🔊 말하기");
+        repeat.setTextSize(13);
         repeat.setAllCaps(false);
-        repeat.setMinHeight(36);
-        repeat.setMinimumHeight(36);
+        repeat.setMinHeight(40);
+        repeat.setMinimumHeight(40);
         repeat.setPadding(10, 0, 10, 0);
         repeat.setOnClickListener(v -> {
             if (!WatchSpeechService.repeatLast(this)) {

@@ -13,7 +13,7 @@ import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
-/** Receives explicit text-to-speech instructions from the paired phone app. */
+/** Receives translated text; speech starts only after a watch button press. */
 public final class WatchSpeechService extends WearableListenerService {
     public static final String PATH = "/m98/translate/speak/v1";
     public static final String ACTION_TRANSLATION_UPDATED = "io.github.qkdhdh11stack.m98smartai.wear.TRANSLATION_UPDATED";
@@ -55,7 +55,7 @@ public final class WatchSpeechService extends WearableListenerService {
             Intent update = new Intent(ACTION_TRANSLATION_UPDATED);
             update.setPackage(getPackageName());
             sendBroadcast(update);
-            main.post(() -> speak(getApplicationContext(), text, locale));
+            // Display/store the translated text. Do not play speech on arrival.
         } catch (Exception e) {
             Log.w(TAG, "Invalid voice message", e);
         }
