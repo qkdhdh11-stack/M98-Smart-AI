@@ -942,11 +942,11 @@ public class MainActivity extends Activity {
         String time = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.KOREA)
                 .format(new java.util.Date());
         conversationHistory.append("[").append(time).append("] ")
-                .append(broadcastInterpretMode ? "방송" : "상대방").append("\\n")
-                .append(foreign.trim()).append("\\n")
-                .append("🇰🇷 ").append(korean.trim()).append("\\n\\n");
+                .append(broadcastInterpretMode ? "방송" : "상대방").append("\n")
+                .append(foreign.trim()).append("\n")
+                .append("🇰🇷 ").append(korean.trim()).append("\n\n");
         if (conversationHistory.length() > 22000) {
-            int trimAt = conversationHistory.indexOf("\\n\\n", 4000);
+            int trimAt = conversationHistory.indexOf("\n\n", 4000);
             if (trimAt > 0) conversationHistory.delete(0, trimAt + 4);
         }
         getPreferences(MODE_PRIVATE).edit().putString("conversation_history", conversationHistory.toString()).apply();
@@ -979,18 +979,20 @@ public class MainActivity extends Activity {
             startConversationMode(false);
             return;
         }
-        if (compact.contains("방송통역") || compact.contains("티비통역") || compact.contains("TV통역")) {
+        if (compact.contains("방송통역") || compact.contains("티비통역") || compact.toLowerCase(java.util.Locale.ROOT).contains("tv통역")) {
             startConversationMode(true);
             return;
         }
+        if (isVisualQuestion(question)) {
+            captureForVoiceQuestion(question);
+            return;
+        }
+        lastSpokenKorean = question;
         if (autoWatchSpeakCheck != null && autoWatchSpeakCheck.isChecked()) {
-            lastSpokenKorean = question;
             sendLastSpeechToWatch();
             return;
         }
-        if (!isVisualQuestion(question)) lastSpokenKorean = question;
-        if (isVisualQuestion(question)) captureForVoiceQuestion(question);
-        else askGemini(question);
+        askGemini(question);
     }
 
     private void sendLastSpeechToWatch() {
