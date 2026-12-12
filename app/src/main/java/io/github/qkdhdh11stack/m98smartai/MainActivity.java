@@ -78,6 +78,7 @@ public class MainActivity extends Activity {
     private TextView audioRouteView;
     private boolean userStoppedMic = true;
     private boolean aiRequestInProgress;
+    private volatile int dialogueGeneration = 0;
     private LocalSpeechTranscriber transcriber;
     private Spinner volumeSelector;
     private static final float[] PLAYBACK_GAINS = {1f, 2f, 3f, 4f};
@@ -160,6 +161,7 @@ public class MainActivity extends Activity {
             audioPackets = 0;
             micActive = true;
             userStoppedMic = false;
+            dialogueGeneration++;
             if (speechOutput != null) speechOutput.stop();
             setControlsEnabled(isConnected);
             sendCommand(new byte[]{0x57, 0x00}, "마이크 시작");
@@ -398,6 +400,7 @@ public class MainActivity extends Activity {
             return;
         }
         aiRequestInProgress = true;
+        final int requestGeneration = dialogueGeneration;
         if (askButton != null) askButton.setEnabled(false);
         conversationView.setText("질문: " + question + "\\nGemini 답변 요청 중...");
         log("Gemini 질문 전송 (키/개인정보는 로그에 남기지 않음)");
@@ -405,7 +408,10 @@ public class MainActivity extends Activity {
             try {
                 String answer = gemini.ask(question);
                 main.post(() -> {
-                    if (disposed) return;
+                    if (disposed || requestGeneration != dialogueGeneration) {
+                        log("새 음성 입력으로 이전 AI 응답 재생 취소");
+                        return;
+                    }
                     conversationView.setText("나: " + question + "\\nAI: " + answer);
                     log("Gemini 답변 수신 완료");
                     if (speechOutput != null) speechOutput.speak(answer);
@@ -414,7 +420,7 @@ public class MainActivity extends Activity {
                 String reason = error.getMessage() == null ?
                         error.getClass().getSimpleName() : error.getMessage();
                 main.post(() -> {
-                    if (disposed) return;
+                    if (disposed || requestGeneration != dialogueGeneration) return;
                     log("Gemini 요청 중단: " + reason);
                     conversationView.setText("질문: " + question + "\\n연결 실패: " + reason);
                 });
@@ -743,6 +749,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         disposed = true;
+        dialogueGeneration++;
         if (transcriber != null) transcriber.stop();
         if (routeMonitor != null) routeMonitor.close();
         if (speechOutput != null) speechOutput.close();
