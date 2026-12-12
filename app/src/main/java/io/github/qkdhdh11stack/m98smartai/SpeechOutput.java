@@ -52,11 +52,23 @@ final class SpeechOutput {
     boolean isReady() { return ready; }
 
     void speak(String text) {
+        speakInLanguage(text, Locale.KOREAN);
+    }
+
+    // TTS is played via Android media audio routing; M98 A2DP must be selected.
+    void speakInLanguage(String text, Locale language) {
         if (!ready || tts == null) {
             listener.status("TTS 엔진이 준비되지 않았습니다.");
             return;
         }
         if (text == null || text.trim().isEmpty()) return;
+        if (language == null) language = Locale.KOREAN;
+        int supported = tts.setLanguage(language);
+        if (supported == TextToSpeech.LANG_MISSING_DATA ||
+                supported == TextToSpeech.LANG_NOT_SUPPORTED) {
+            listener.status("선택한 언어의 음성팩을 사용할 수 없어. 휴대폰 TTS 언어를 확인해 줘.");
+            return;
+        }
         int code = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null,
                 "m98-" + System.nanoTime());
         if (code != TextToSpeech.SUCCESS) listener.status("Android TTS 재생 요청 실패");
