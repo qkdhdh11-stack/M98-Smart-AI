@@ -108,6 +108,8 @@ public class MainActivity extends Activity {
     }
 
     private void buildUi() {
+        ScrollView fullPage = new ScrollView(this);
+        fullPage.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(24, 18, 24, 18);
@@ -237,14 +239,15 @@ public class MainActivity extends Activity {
         logView.setTextSize(12);
         logView.setPadding(6, 6, 6, 6);
         logScroll.addView(logView);
-        root.addView(logScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(logScroll, new LinearLayout.LayoutParams(-1, 240));
 
         Button clearButton = button("로그 지우기", root);
         clearButton.setOnClickListener(v -> {
             messages.setLength(0);
             logView.setText("");
         });
-        setContentView(root);
+        fullPage.addView(root);
+        setContentView(fullPage);
     }
 
     private void playBufferedAudio() {
