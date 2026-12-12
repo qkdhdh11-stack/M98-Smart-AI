@@ -74,7 +74,7 @@ public final class HomeActivity extends Activity {
                 "🎙", "AI 대화", "야! 안경 · 질문과 답변", 0, 0xFFE7EDFF,
                 "🌐", "대화 통역", "원문·한국어 이력", 1, 0xFFE4F5EF);
         addRow(body,
-                "📺", "방송 통역", "TV 주변 소리를 한국어로", 2, 0xFFFFEFDF,
+                "📺", "실시간 통역", "TV·주변 외국어를 한국어로", 2, 0xFFFFEFDF,
                 "⌚", "워치 전송", "직전 한국말을 현지어로", 3, 0xFFF0EAFB);
         addRow(body,
                 "📷", "사진 설명", "이게 뭐야? · 사물 알아보기", 4, 0xFFFFE8EF,
