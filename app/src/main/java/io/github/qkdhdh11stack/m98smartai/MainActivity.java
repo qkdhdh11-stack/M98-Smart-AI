@@ -1272,7 +1272,9 @@ public class MainActivity extends Activity {
                 }
                 @Override public void onRmsChanged(float dB) {}
                 @Override public void onBufferReceived(byte[] b) {}
-                @Override public void onEndOfSpeech() {}
+                @Override public void onEndOfSpeech() {
+                    if (conversationInterpretMode) scheduleConversationIdle();
+                }
                 @Override public void onError(int error) {
                     releaseFollowUpRecognizer();
                     retryFollowUp(generation);
@@ -1795,13 +1797,15 @@ public class MainActivity extends Activity {
             incomingRecognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle params) { log("상대방 음성인식 준비됨: " + lang); }
                 @Override public void onBeginningOfSpeech() {
-                    if (conversationInterpretMode) scheduleConversationIdle();
+                    // Pause the inactivity deadline while the foreign speaker is talking.
+                    if (conversationInterpretMode) pauseConversationIdle();
                 }
                 @Override public void onRmsChanged(float rmsdB) {}
                 @Override public void onBufferReceived(byte[] buffer) {}
                 @Override public void onEndOfSpeech() {}
                 @Override public void onError(int error) {
                     releaseIncomingRecognizer();
+                    if (conversationInterpretMode) scheduleConversationIdle();
                     log("상대방 음성인식 오류 " + error + " · 언어팩 또는 마이크 경로를 확인해 줘.");
                     if (conversationInterpretMode && appForeground && !disposed)
                         main.postDelayed(() -> {
@@ -1813,6 +1817,7 @@ public class MainActivity extends Activity {
                     ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     releaseIncomingRecognizer();
                     if (matches == null || matches.isEmpty() || matches.get(0).trim().isEmpty()) {
+                        if (conversationInterpretMode) scheduleConversationIdle();
                         log("인식된 문장이 없어. 다시 듣기.");
                         if (conversationInterpretMode && appForeground)
                             main.postDelayed(() -> {
