@@ -49,7 +49,13 @@ jobs:
             mkdir -p "$HOME/.android"
             printf '%s' "$M98_DEBUG_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
             chmod 600 "$HOME/.android/debug.keystore"
+            # Reject damaged or incorrect keys before building a distributable APK.
+            keytool -list -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey >/dev/null
             echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "서명 인증서 SHA-256:" >> "$GITHUB_STEP_SUMMARY"
+            keytool -list -v -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey | grep 'SHA256:' >> "$GITHUB_STEP_SUMMARY"
             echo "Persistent debug signing identity loaded."
             echo "✅ 서명 상태: 고정 키 사용. 이전 설치본이 동일 키로 서명되었다면 업데이트 설치 가능." >> "$GITHUB_STEP_SUMMARY"
           else
