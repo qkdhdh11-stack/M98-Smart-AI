@@ -89,6 +89,9 @@ public class MainActivity extends Activity {
     private TextView photoStatus;
     private Button photoAnalyzeButton;
     private volatile byte[] selectedJpeg;
+    private boolean voicePhotoPending;
+    private boolean conversationInterpretMode;
+    private Button conversationModeButton;
     private boolean visionInProgress;
     private GeminiVisionClient visionClient;
     private long lastAudioUi = 0;
@@ -169,7 +172,14 @@ public class MainActivity extends Activity {
         watchSpeechSender = new WatchSpeechSender(this);
         buildUi();
         speechOutput = new SpeechOutput(this, message -> main.post(() -> {
-            if (!disposed) log(message);
+            if (disposed) return;
+            log(message);
+            if (conversationInterpretMode && "AI 음성 재생 완료".equals(message)) {
+                main.postDelayed(() -> {
+                    if (conversationInterpretMode && incomingRecognizer == null && !translationInProgress && !disposed && appForeground)
+                        startIncomingRecognition();
+                }, 1100L);
+            }
         }));
         routeMonitor = new AudioRouteMonitor(this, main, route -> {
             if (!disposed && audioRouteView != null) audioRouteView.setText(route);
@@ -455,6 +465,11 @@ public class MainActivity extends Activity {
         translationPanel.addView(incomingLanguageSelector, new LinearLayout.LayoutParams(-1, dp(52)));
         incomingMicButton = button("🎤 상대방 음성 듣고 한국어로 통역 (한 문장)", translationPanel);
         incomingMicButton.setOnClickListener(v -> startIncomingRecognition());
+        conversationModeButton = button("🗣 대화 통역 시작 (외국어 → 안경으로 한국어)", translationPanel);
+        conversationModeButton.setOnClickListener(v -> {
+            if (conversationInterpretMode) stopConversationMode();
+            else startConversationMode();
+        });
         translationButton = button("한국어로 번역하고 읽기", translationPanel);
         translationButton.setOnClickListener(v -> translateText());
         translationResult = new TextView(this);
@@ -811,6 +826,73 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    private boolean isVisualQuestion(String question) {
+        String compact = question == null ? "" : question.replaceAll("[\\s?!？！.,]", "");
+        return compact.contains("이게뭐야") || compact.contains("이거뭐야")
+                || compact.contains("이게뭔지") || compact.contains("이거설명해줘");
+    }
+
+    private boolean isConversationRequest(String question) {
+        if (question == null) return false;
+        String compact = question.replaceAll("[\\s?!？！.,]", "");
+        return compact.contains("통역해줘") || compact.contains("대화통역시작");
+    }
+
+    private boolean isConversationStopRequest(String question) {
+        if (question == null) return false;
+        String compact = question.replaceAll("[\\s?!？！.,]", "");
+        return compact.contains("통역그만") || compact.contains("통역종료");
+    }
+
+    private void captureForVoiceQuestion(String question) {
+        if (disposed || !isConnected || writeCharacteristic == null) {
+            log("사진 설명 실패: AI 안경 연결이 필요해.");
+            if (speechOutput != null) speechOutput.speak("안경 연결을 확인해 줘.");
+            return;
+        }
+        if (!gemini.hasKey() || visionInProgress) {
+            log("Gemini 키가 없거나 이미 사진을 분석 중이야.");
+            return;
+        }
+        photoAssembler.reset();
+        photoPackets = 0;
+        selectedJpeg = null;
+        voicePhotoPending = true; // Explicit spoken request authorizes one still image.
+        if (photoAnalyzeButton != null) photoAnalyzeButton.setEnabled(false);
+        if (photoPreview != null) photoPreview.setImageDrawable(null);
+        if (photoStatus != null) photoStatus.setText("음성 요청: 안경 사진 촬영 중...");
+        captureEndElapsed = android.os.SystemClock.elapsedRealtime() + 20000L;
+        sendCommand(new byte[]{0x22, 0x31}, "음성 질문 · 안경 사진 촬영");
+        if (conversationView != null) conversationView.setText("이게 뭐야? · 안경 사진을 기다리는 중...");
+        main.postDelayed(() -> {
+            if (!disposed && voicePhotoPending && android.os.SystemClock.elapsedRealtime() > captureEndElapsed) {
+                voicePhotoPending = false;
+                log("사진 수신 제한시간 초과 · Gemini에 사진을 보내지 않았어.");
+                if (conversationView != null) conversationView.setText("사진을 받지 못했어. 안경 촬영 연결을 확인해 줘.");
+                if (speechOutput != null) speechOutput.speak("사진을 받지 못했어.");
+            }
+        }, 20500L);
+    }
+
+    private void startConversationMode() {
+        if (conversationInterpretMode || disposed) return;
+        if (!gemini.hasKey()) {
+            log("대화 통역에는 Gemini API 키가 필요해.");
+            return;
+        }
+        conversationInterpretMode = true;
+        if (conversationModeButton != null) conversationModeButton.setText("■ 대화 통역 종료");
+        log("대화 통역 활성화 · 한 문장씩 자동 반복. 안경 음성 출력은 휴대폰 블루투스 미디어 설정에 따름.");
+        if (incomingRecognizer == null && !translationInProgress) startIncomingRecognition();
+    }
+
+    private void stopConversationMode() {
+        conversationInterpretMode = false;
+        if (conversationModeButton != null) conversationModeButton.setText("🗣 대화 통역 시작 (외국어 → 안경으로 한국어)");
+        if (incomingRecognizer != null) releaseIncomingRecognizer();
+    }
+
     private void describeSelectedPhoto() {
         byte[] captured = selectedJpeg;
         if (captured == null || visionInProgress) {
@@ -1029,7 +1111,10 @@ public class MainActivity extends Activity {
                                 }
                                 String question = phrase.invoked ? phrase.command : recognized;
                                 if (promptInput != null) promptInput.setText(question);
-                                askGemini(question);
+                                if (isVisualQuestion(question)) captureForVoiceQuestion(question);
+                                else if (isConversationRequest(question)) startConversationMode();
+                                else if (isConversationStopRequest(question)) stopConversationMode();
+                                else askGemini(question);
                             }
                             @Override public void finished() {
                                 if (recognizeButton != null) recognizeButton.setEnabled(true);
@@ -1201,6 +1286,11 @@ public class MainActivity extends Activity {
                 @Override public void onError(int error) {
                     releaseIncomingRecognizer();
                     log("상대방 음성인식 오류 " + error + " · 언어팩 또는 마이크 경로를 확인해 줘.");
+                    if (conversationInterpretMode && appForeground && !disposed)
+                        main.postDelayed(() -> {
+                            if (conversationInterpretMode && incomingRecognizer == null && !translationInProgress)
+                                startIncomingRecognition();
+                        }, 2200L);
                 }
                 @Override public void onResults(Bundle results) {
                     ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
@@ -1604,7 +1694,11 @@ public class MainActivity extends Activity {
                             image.bitmap.getWidth() + "x" + image.bitmap.getHeight() +
                             " · " + image.packetCount + "패킷 · RAM만 사용");
                     photoAnalyzeButton.setEnabled(!visionInProgress);
-                    log("안경 사진 복원 성공. AI 전송은 별도 버튼을 눌러야 해.");
+                    if (voicePhotoPending) {
+                        voicePhotoPending = false;
+                        log("음성 사진 질문에 따라 Gemini 사진 설명을 요청해.");
+                        describeSelectedPhoto();
+                    } else log("안경 사진 복원 성공. AI 전송은 별도 버튼을 눌러야 해.");
                 });
             } else if (photoPackets % 50 == 1) {
                 final int count = photoPackets;
@@ -1749,6 +1843,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        stopConversationMode();
         stopMicWhenLeavingScreen();
         appForeground = false;
         reconnectGeneration++;
