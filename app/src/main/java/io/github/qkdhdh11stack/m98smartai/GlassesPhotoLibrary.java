@@ -6,14 +6,12 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.Locale;
 
 /** Private on-device gallery of completed JPEGs; no uploads and no storage permission. */
 final class GlassesPhotoLibrary {
-    private static final int MAX_FILES = 300;
     private static final int MAX_IMAGE_BYTES = 2_000_000;
     private final File directory;
 
@@ -46,8 +44,6 @@ final class GlassesPhotoLibrary {
             }
             File output = new File(directory, filename);
             if (!tmp.renameTo(output)) throw new IllegalStateException("사진 파일 저장 실패");
-            File[] photos = list();
-            for (int i = MAX_FILES; i < photos.length; ++i) photos[i].delete();
             return filename;
         } finally {
             if (tmp.exists()) tmp.delete();
@@ -60,6 +56,14 @@ final class GlassesPhotoLibrary {
         if (files == null) return new File[0];
         Arrays.sort(files, (a, b) -> b.getName().compareTo(a.getName()));
         return files;
+    }
+
+    /** Only the user's explicit confirmation may permanently delete a saved original. */
+    synchronized boolean delete(String name) {
+        if (name == null ||
+                !name.matches("\\d{8}_\\d{6}_\\d{3}_[a-f0-9]{20}\\.jpg")) return false;
+        File photo = new File(directory, name);
+        return photo.isFile() && photo.delete();
     }
 
     synchronized byte[] read(String name) throws Exception {
