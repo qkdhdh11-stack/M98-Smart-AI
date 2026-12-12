@@ -401,6 +401,89 @@ public class MainActivity extends Activity {
         setContentView(fullPage);
     }
 
+    @Override @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PHOTO_PICK_REQUEST || resultCode != RESULT_OK ||
+                data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream image = getContentResolver().openInputStream(uri)) {
+                if (image == null) throw new IllegalArgumentException("사진을 열 수 없음");
+                BitmapFactory.decodeStream(image, null, bounds);
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
+                throw new IllegalArgumentException("사진 형식 확인 실패");
+            int sample = 1;
+            while (bounds.outWidth / sample > 1280 || bounds.outHeight / sample > 1280)
+                sample *= 2;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap bitmap;
+            try (InputStream image = getContentResolver().openInputStream(uri)) {
+                bitmap = BitmapFactory.decodeStream(image, null, opts);
+            }
+            if (bitmap == null) throw new IllegalArgumentException("사진 디코딩 실패");
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 78, bytes);
+            byte[] converted = bytes.toByteArray();
+            if (converted.length > 1500000)
+                throw new IllegalArgumentException("이미지가 1.5MB를 넘어서 분석할 수 없음");
+            selectedJpeg = converted;
+            photoPreview.setImageBitmap(bitmap);
+            photoStatus.setText("사진첩 이미지 선택됨 · " + bitmap.getWidth() + "x" +
+                    bitmap.getHeight() + " · 업로드 전 · RAM 보관만");
+            photoAnalyzeButton.setEnabled(!visionInProgress);
+        } catch (Exception ex) {
+            log("사진 불러오기 실패: " + ex.getClass().getSimpleName() +
+                    " / " + ex.getMessage());
+        }
+    }
+
+    private void describeSelectedPhoto() {
+        byte[] captured = selectedJpeg;
+        if (captured == null || visionInProgress) {
+            log("먼저 사진을 선택하거나 안경 사진 복원을 완료해 줘.");
+            return;
+        }
+        if (!gemini.hasKey()) {
+            log("사진은 업로드되지 않았어. Gemini 키부터 입력해야 해.");
+            return;
+        }
+        visionInProgress = true;
+        photoAnalyzeButton.setEnabled(false);
+        photoStatus.setText("사용자 승인: JPEG 사진 1장 Gemini에 전송 중...");
+        String prompt = promptInput == null ? "" : promptInput.getText().toString().trim();
+        new Thread(() -> {
+            try {
+                String answer = visionClient.describe(captured, prompt);
+                main.post(() -> {
+                    if (disposed) return;
+                    photoStatus.setText("사진 분석 완료 · 원본 사진은 앱 저장소에 저장하지 않음");
+                    conversationView.setText("사진 분석: " + answer);
+                    if (speechOutput != null) speechOutput.speak(answer);
+                });
+            } catch (Exception ex) {
+                String reason = ex.getMessage() == null ?
+                        ex.getClass().getSimpleName() : ex.getMessage();
+                main.post(() -> {
+                    if (!disposed) {
+                        photoStatus.setText("사진 분석 실패 · " + reason);
+                        log("사진 분석 요청 종료: " + reason);
+                    }
+                });
+            } finally {
+                main.post(() -> {
+                    visionInProgress = false;
+                    if (photoAnalyzeButton != null)
+                        photoAnalyzeButton.setEnabled(selectedJpeg != null);
+                });
+            }
+        }, "m98-opt-in-vision").start();
+    }
+
     private void playBufferedAudio() {
         if (micActive) {
             log("먼저 안경 마이크 종료 버튼을 눌러 주세요.");
