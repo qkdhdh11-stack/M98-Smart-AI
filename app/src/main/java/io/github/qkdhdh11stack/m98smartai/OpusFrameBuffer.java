@@ -18,10 +18,12 @@ final class OpusFrameBuffer {
     private final ArrayDeque<byte[]> frames = new ArrayDeque<>();
     private int accepted;
     private int rejected;
+    private String rejectionSample = "";
 
     synchronized boolean offer(byte[] notification) {
         if (!isAudioPacket(notification)) {
             rejected++;
+            if (rejectionSample.isEmpty()) rejectionSample = describePacket(notification);
             return false;
         }
         if (frames.size() >= MAX_BUFFERED_FRAMES) {
@@ -44,6 +46,22 @@ final class OpusFrameBuffer {
         return sum == (packet[packet.length - 1] & 0xff);
     }
 
+    private static String describePacket(byte[] p) {
+        if (p == null) return "null packet";
+        if (p.length < 6) return "packet too short length=" + p.length;
+        int declared = ((p[2] & 255) << 8) | (p[3] & 255);
+        int sum = 0;
+        for (int i = 4; i < p.length - 1; i++) sum = (sum + (p[i] & 255)) & 255;
+        return "actualLen=" + p.length + " declaredLen=" + declared
+                + " header=" + String.format(java.util.Locale.US,
+                    "%02X %02X %02X %02X %02X",
+                    p[0] & 255, p[1] & 255, p[2] & 255, p[3] & 255, p[4] & 255)
+                + " sum=" + String.format(java.util.Locale.US, "%02X", sum)
+                + " tail=" + String.format(java.util.Locale.US, "%02X", p[p.length - 1] & 255);
+    }
+
+    synchronized String firstRejection() { return rejectionSample; }
+
     synchronized byte[] poll() {
         return frames.pollFirst();
     }
@@ -64,5 +82,6 @@ final class OpusFrameBuffer {
         frames.clear();
         accepted = 0;
         rejected = 0;
+        rejectionSample = "";
     }
 }
