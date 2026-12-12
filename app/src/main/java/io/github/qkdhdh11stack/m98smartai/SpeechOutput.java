@@ -4,6 +4,8 @@ import android.content.Context;
 import android.media.AudioAttributes;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.os.Handler;
+import android.os.Looper;
 import java.util.Locale;
 
 /** Local Android Korean TTS. The actual playback route to M98 depends on phone BT media routing. */
@@ -12,6 +14,7 @@ final class SpeechOutput {
     private TextToSpeech tts;
     private boolean ready;
     private final Listener listener;
+    private final Handler main = new Handler(Looper.getMainLooper());
 
     SpeechOutput(Context context, Listener listener) {
         this.listener = listener;
@@ -29,6 +32,17 @@ final class SpeechOutput {
                             .setUsage(AudioAttributes.USAGE_MEDIA)
                             .build());
                     tts.setSpeechRate(1.05f);
+                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override public void onStart(String id) {
+                            main.post(() -> listener.status("AI 음성 재생 시작"));
+                        }
+                        @Override public void onDone(String id) {
+                            main.post(() -> listener.status("AI 음성 재생 완료"));
+                        }
+                        @Override public void onError(String id) {
+                            main.post(() -> listener.status("TTS 재생 중 오류"));
+                        }
+                    });
                     listener.status("휴대폰 한국어 음성 출력 준비됨");
                 }
             } else listener.status("Android TTS 엔진 초기화 실패");
@@ -40,7 +54,10 @@ final class SpeechOutput {
             listener.status("TTS 엔진이 준비되지 않았습니다.");
             return;
         }
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "m98-" + System.nanoTime());
+        if (text == null || text.trim().isEmpty()) return;
+        int code = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null,
+                "m98-" + System.nanoTime());
+        if (code != TextToSpeech.SUCCESS) listener.status("Android TTS 재생 요청 실패");
     }
 
     void stop() { if (tts != null) tts.stop(); }
