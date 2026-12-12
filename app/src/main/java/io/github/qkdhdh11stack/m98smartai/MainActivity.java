@@ -168,7 +168,7 @@ public class MainActivity extends Activity {
         } else {
             listBondedDevices();
         }
-        log("재훈이안경 · 야! 안경 호출어 문장 처리 · 한국어 번역 메뉴");
+        log("AI안경 · 야! 안경 호출어 문장 처리 · 한국어 번역 메뉴");
         log("호출어는 앱 음성인식 중에만 처리됨. 안경 자체 펌웨어 호출어는 변경되지 않음.");
         log("API 키가 없다면 온라인 요청은 수행하지 않습니다.");
         log("개인 오디오/사진은 저장하지 않습니다. 임의 장치 초기화 명령을 사용하지 않습니다.");
@@ -280,7 +280,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.rgb(247, 250, 253));
 
         TextView header = new TextView(this);
-        header.setText("재훈이안경");
+        header.setText("AI안경");
         header.setTextColor(Color.rgb(24, 36, 52));
         header.setTextSize(29f);
         header.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -445,8 +445,8 @@ public class MainActivity extends Activity {
                 return;
             }
             if (watchNotifier.showTranslation(lastKoreanTranslation)) {
-                log("한국어 번역을 휴대폰 알림으로 보냄. 워치 수신은 Galaxy Wearable 알림 설정에 따라 달라.");
-            } else log("번역 알림을 표시하지 못했어.");
+                log("알림 게시 요청 성공 · 휴대폰 알림창을 확인해 줘. 워치7 전달은 Wearable 설정에 따라 달라.");
+            } else log("알림 게시 실패 · " + watchNotifier.diagnostic());
         });
 
         // Explicit user-initiated Korean -> local speech. Watch gesture input is a separate
@@ -509,7 +509,7 @@ public class MainActivity extends Activity {
             if (diagnosticsView != null) diagnosticsView.setText(result);
             ClipboardManager cb = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             if (cb != null) {
-                cb.setPrimaryClip(ClipData.newPlainText("재훈이안경 진단", result));
+                cb.setPrimaryClip(ClipData.newPlainText("AI안경 진단", result));
                 log("개인정보 제외한 진단 내용을 클립보드에 복사함");
             }
         });
@@ -790,7 +790,7 @@ public class MainActivity extends Activity {
     /** User-triggered local health report. Never include raw audio, photos or API key. */
     private String makeDiagnosticReport() {
         StringBuilder report = new StringBuilder();
-        report.append("재훈이안경 0.10.0 통합 진단\n");
+        report.append("AI안경 0.10.5 통합 진단\n");
         report.append("Android SDK: ").append(Build.VERSION.SDK_INT).append('\n');
         report.append("Bluetooth 권한: ").append(hasBluetoothPermission() ? "허용" : "미허용").append('\n');
         report.append("BLE GATT: ").append(gatt != null ? "객체 존재" : "연결 없음").append('\n');
