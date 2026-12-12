@@ -125,6 +125,8 @@ public class MainActivity extends Activity {
     private TextView outboundResult;
     private boolean outboundInProgress;
     private String lastOutboundText = "";
+    private String lastOutboundCode = "ja";
+    private WatchSpeechSender watchSpeechSender;
     private java.util.Locale lastOutboundLocale = java.util.Locale.JAPANESE;
     private boolean translationInProgress;
     private WatchTranslationNotifier watchNotifier;
@@ -161,6 +163,7 @@ public class MainActivity extends Activity {
         gemini = new GeminiClient(this);
         visionClient = new GeminiVisionClient(this);
         watchNotifier = new WatchTranslationNotifier(this);
+        watchSpeechSender = new WatchSpeechSender(this);
         buildUi();
         speechOutput = new SpeechOutput(this, message -> main.post(() -> {
             if (!disposed) log(message);
@@ -502,6 +505,21 @@ public class MainActivity extends Activity {
         outboundResult.setTextIsSelectable(true);
         outboundResult.setPadding(dp(10), dp(12), dp(10), dp(12));
         outboundPanel.addView(outboundResult);
+        Button watchSpeak = button("⌚ 방금 번역한 현지어를 워치7에서 말하기", outboundPanel);
+        watchSpeak.setOnClickListener(v -> {
+            if (lastOutboundText.isEmpty()) {
+                outboundResult.setText("먼저 번역을 완료해 줘.");
+                return;
+            }
+            watchSpeechSender.speak(lastOutboundText, lastOutboundCode, (success, message) ->
+                    main.post(() -> {
+                        if (!disposed) log(message);
+                    }));
+        });
+        TextView watchHelp = new TextView(this);
+        watchHelp.setText("워치 스피커 출력은 워치용 AI안경 앱을 별도로 설치한 후에 사용 가능해. 안경 음성 출력과는 별개야.");
+        watchHelp.setTextColor(Color.rgb(85, 101, 118));
+        outboundPanel.addView(watchHelp);
         Button repeatForeign = button("방금 현지어 다시 말하기", outboundPanel);
         repeatForeign.setOnClickListener(v -> {
             if (lastOutboundText.isEmpty()) {
@@ -1034,6 +1052,7 @@ public class MainActivity extends Activity {
                 main.post(() -> {
                     if (disposed) return;
                     lastOutboundText = result;
+                    lastOutboundCode = code;
                     lastOutboundLocale = locale;
                     outboundResult.setText(result);
                     if (speechOutput != null) speechOutput.speakInLanguage(result, locale);
