@@ -6,6 +6,8 @@ import android.media.AudioFormat;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.os.Handler;
+import android.os.Looper;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -31,6 +33,9 @@ final class LocalSpeechTranscriber {
     private ParcelFileDescriptor inputSide;
     private ParcelFileDescriptor outputSide;
     private boolean busy;
+    private int session = 0;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private static final long STT_MAX_MS = 18000L;
 
     LocalSpeechTranscriber(Context context, Listener listener) {
         this.context = context;
@@ -66,6 +71,13 @@ final class LocalSpeechTranscriber {
             outputSide = pipe[1];
             recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context);
             busy = true;
+            final int currentSession = ++session;
+            main.postDelayed(() -> {
+                if (busy && session == currentSession) {
+                    listener.message("음성인식 시간 제한 · 장치의 오프라인 엔진 확인 필요");
+                    stop();
+                }
+            }, STT_MAX_MS);
             recognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle params) {
                     listener.message("안경 음성 → 한국어 변환 시작");
@@ -135,6 +147,7 @@ final class LocalSpeechTranscriber {
     }
 
     void stop() {
+        session++;
         if (recognizer != null) {
             recognizer.destroy();
             recognizer = null;
