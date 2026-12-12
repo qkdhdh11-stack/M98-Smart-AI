@@ -49,6 +49,8 @@ final class SpeechOutput {
         });
     }
 
+    boolean isReady() { return ready; }
+
     void speak(String text) {
         if (!ready || tts == null) {
             listener.status("TTS 엔진이 준비되지 않았습니다.");
