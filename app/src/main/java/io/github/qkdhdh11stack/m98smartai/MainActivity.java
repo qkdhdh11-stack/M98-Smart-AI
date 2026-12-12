@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
     private boolean isConnected;
     private boolean disposed = false;
     private int audioPackets = 0;
+    private volatile int lastGlassesBattery = -1;
     private final OpusFrameBuffer opusFrames = new OpusFrameBuffer();
     private int photoPackets = 0;
     private final BleJpegAssembler photoAssembler = new BleJpegAssembler();
@@ -711,6 +712,13 @@ public class MainActivity extends Activity {
 
     private void askGemini(String question) {
         if (question == null || question.trim().isEmpty()) return;
+        String local = OfflineQuickAnswer.answer(question, lastGlassesBattery);
+        if (local != null) {
+            if (conversationView != null) conversationView.setText("나: " + question + "\\n안경: " + local);
+            if (speechOutput != null) speechOutput.speak(local);
+            log("인터넷 없이 로컬 기능으로 답변");
+            return;
+        }
         if (aiRequestInProgress) { log("이전 질문을 처리 중입니다."); return; }
         if (gemini == null || !gemini.hasKey()) {
             log("Gemini API 키가 없어서 클라우드 전송을 하지 않았습니다.");
@@ -984,7 +992,8 @@ public class MainActivity extends Activity {
             if (source.equals(AUDIO_NOTIFY) && bytes.length >= 8 &&
                     (bytes[0] & 0xff) == 0xAC && (bytes[1] & 0xff) == 0x55 &&
                     (bytes[4] & 0xff) == 0x53 && (bytes[5] & 0xff) == 0x00) {
-                status("안경 배터리 " + (bytes[6] & 0xff) + "%");
+                lastGlassesBattery = bytes[6] & 0xff;
+                status("안경 배터리 " + lastGlassesBattery + "%");
             }
         });
     }
@@ -1054,6 +1063,7 @@ public class MainActivity extends Activity {
         writeCharacteristic = null;
         pendingNotifications.clear();
         opusFrames.clear();
+        lastGlassesBattery = -1;
         photoAssembler.reset();
         captureEndElapsed = 0;
         micActive = false;
