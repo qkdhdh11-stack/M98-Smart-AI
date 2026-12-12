@@ -99,6 +99,7 @@ public class MainActivity extends Activity {
     private Button photoButton;
     private Button playButton;
     private Button recognizeButton;
+    private Button systemRecognizeButton;
     private Button talkButton;
     private LinearLayout diagnosticsPanel;
     private TextView diagnosticsView;
@@ -476,7 +477,9 @@ public class MainActivity extends Activity {
         playButton = button("녹음한 말 듣기 (휴대폰 출력)", diagnosticsPanel);
         playButton.setOnClickListener(v -> playBufferedAudio());
         recognizeButton = button("안경 음성 → 한국어 글자로 변환 (오프라인 실험)", diagnosticsPanel);
-        recognizeButton.setOnClickListener(v -> recognizeBufferedAudio());
+        recognizeButton.setOnClickListener(v -> recognizeBufferedAudio(false));
+        systemRecognizeButton = button("기본 음성인식 엔진으로 재시험 (인터넷 처리 가능)", diagnosticsPanel);
+        systemRecognizeButton.setOnClickListener(v -> recognizeBufferedAudio(true));
 
         TextView assistantTitle = new TextView(this);
         assistantTitle.setText("AI 대화 (Gemini 키는 휴대폰에만 저장)");
@@ -749,6 +752,10 @@ public class MainActivity extends Activity {
     }
 
     private void recognizeBufferedAudio() {
+        recognizeBufferedAudio(false);
+    }
+
+    private void recognizeBufferedAudio(boolean useSystemEngine) {
         if (micActive || playbackInProgress) {
             log("먼저 마이크 종료 / 음성 재생 완료 후 실행해 주세요.");
             return;
@@ -769,8 +776,10 @@ public class MainActivity extends Activity {
             log("먼저 안경 마이크로 말하고 종료해 주세요.");
             return;
         }
-        log("오프라인 음성인식 준비: " + frames.size() + "프레임");
+        log((useSystemEngine ? "기본 엔진 음성인식 준비: " : "오프라인 음성인식 준비: ")
+                + frames.size() + "프레임");
         recognizeButton.setEnabled(false);
+        if (systemRecognizeButton != null) systemRecognizeButton.setEnabled(false);
         new Thread(() -> {
             try {
                 OpusPcmDecoder.Result result = OpusPcmDecoder.decode(frames);
@@ -797,15 +806,17 @@ public class MainActivity extends Activity {
                             }
                             @Override public void finished() {
                                 if (recognizeButton != null) recognizeButton.setEnabled(true);
+                                if (systemRecognizeButton != null) systemRecognizeButton.setEnabled(true);
                             }
                         });
                     }
-                    transcriber.start(result.pcm, result.sampleRate, result.channelCount);
+                    transcriber.start(result.pcm, result.sampleRate, result.channelCount, useSystemEngine);
                 });
             } catch (Exception e) {
                 main.post(() -> {
                     log("음성인식용 Opus 디코딩 실패: " + e.getMessage());
                     recognizeButton.setEnabled(true);
+                    if (systemRecognizeButton != null) systemRecognizeButton.setEnabled(true);
                 });
             }
         }, "m98-stt-decode").start();
@@ -1254,6 +1265,9 @@ public class MainActivity extends Activity {
         if (playButton != null) playButton.setEnabled(enabled && !micActive && !playbackInProgress
                 && opusFrames.queueSize() > 0);
         if (recognizeButton != null) recognizeButton.setEnabled(
+                enabled && !micActive && !playbackInProgress && opusFrames.queueSize() > 0
+                && (transcriber == null || !transcriber.isBusy()));
+        if (systemRecognizeButton != null) systemRecognizeButton.setEnabled(
                 enabled && !micActive && !playbackInProgress && opusFrames.queueSize() > 0
                 && (transcriber == null || !transcriber.isBusy()));
     }
