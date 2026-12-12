@@ -13,7 +13,7 @@ import java.util.Arrays;
 final class OpusFrameBuffer {
     static final int FRAME_BYTES = 40;
     static final int PACKET_BYTES = 46;
-    static final int MAX_BUFFERED_FRAMES = 150; // About three seconds at 50 packets/sec.
+    static final int MAX_BUFFERED_FRAMES = 500; // About ten seconds at 50 packets/sec.
 
     private final ArrayDeque<byte[]> frames = new ArrayDeque<>();
     private int accepted;
@@ -61,6 +61,12 @@ final class OpusFrameBuffer {
     }
 
     synchronized String firstRejection() { return rejectionSample; }
+
+    synchronized java.util.List<byte[]> snapshot() {
+        java.util.ArrayList<byte[]> copy = new java.util.ArrayList<>(frames.size());
+        for (byte[] frame : frames) copy.add(Arrays.copyOf(frame, frame.length));
+        return copy;
+    }
 
     synchronized byte[] poll() {
         return frames.pollFirst();
