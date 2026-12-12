@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
     private BluetoothGattCharacteristic writeCharacteristic;
     private boolean isConnected;
     private boolean disposed = false;
+    private boolean appForeground = false;
     private int audioPackets = 0;
     private volatile int lastGlassesBattery = -1;
     private final OpusFrameBuffer opusFrames = new OpusFrameBuffer();
@@ -863,7 +864,7 @@ public class MainActivity extends Activity {
     }
 
     private void scheduleReconnect() {
-        if (disposed || userRequestedDisconnect || lastSelectedDevice == null ||
+        if (disposed || !appForeground || userRequestedDisconnect || lastSelectedDevice == null ||
                 reconnectToggle == null || !reconnectToggle.isChecked()) return;
         if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
             status("재연결 4회 실패 · 수동 연결 필요");
@@ -876,7 +877,7 @@ public class MainActivity extends Activity {
         status("안경 연결 해제 · 재연결 " + attempt + "/4 예정");
         log("재연결 " + attempt + "/4 · 지연 " + delay + "ms");
         main.postDelayed(() -> {
-            if (disposed || generation != reconnectGeneration ||
+            if (disposed || !appForeground || generation != reconnectGeneration ||
                     userRequestedDisconnect || !reconnectToggle.isChecked() ||
                     gatt != null || !hasBluetoothPermission()) return;
             BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
@@ -1188,6 +1189,17 @@ public class MainActivity extends Activity {
         messages.append(msg).append('\n');
         logView.setText(messages.toString());
         logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        appForeground = true;
+    }
+
+    @Override protected void onStop() {
+        appForeground = false;
+        reconnectGeneration++;
+        super.onStop();
     }
 
     @Override protected void onDestroy() {
