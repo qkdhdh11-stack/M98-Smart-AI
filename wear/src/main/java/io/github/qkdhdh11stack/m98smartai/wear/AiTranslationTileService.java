@@ -5,10 +5,10 @@ import androidx.wear.tiles.TileBuilders;
 import androidx.wear.tiles.RequestBuilders;
 import androidx.wear.protolayout.ResourceBuilders;
 import androidx.wear.protolayout.TimelineBuilders;
-import androidx.wear.tiles.ActionBuilders;
-import androidx.wear.tiles.DimensionBuilders;
-import androidx.wear.tiles.LayoutElementBuilders;
-import androidx.wear.tiles.ModifiersBuilders;
+import androidx.wear.protolayout.ActionBuilders;
+import androidx.wear.protolayout.DimensionBuilders;
+import androidx.wear.protolayout.LayoutElementBuilders;
+import androidx.wear.protolayout.ModifiersBuilders;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
