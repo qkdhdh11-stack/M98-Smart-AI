@@ -112,6 +112,13 @@ public class MainActivity extends Activity {
     private EditText translationInput;
     private TextView translationResult;
     private Button translationButton;
+    private Button outboundTranslationButton;
+    private Spinner outboundLanguageSelector;
+    private EditText outboundInput;
+    private TextView outboundResult;
+    private boolean outboundInProgress;
+    private String lastOutboundText = "";
+    private java.util.Locale lastOutboundLocale = java.util.Locale.JAPANESE;
     private boolean translationInProgress;
     private WatchTranslationNotifier watchNotifier;
     private String lastKoreanTranslation = "";
@@ -440,6 +447,50 @@ public class MainActivity extends Activity {
             if (watchNotifier.showTranslation(lastKoreanTranslation)) {
                 log("한국어 번역을 휴대폰 알림으로 보냄. 워치 수신은 Galaxy Wearable 알림 설정에 따라 달라.");
             } else log("번역 알림을 표시하지 못했어.");
+        });
+
+        // Explicit user-initiated Korean -> local speech. Watch gesture input is a separate
+        // Wear OS integration; this phone UI does not claim to detect watch gestures.
+        LinearLayout outboundPanel = collapsibleSection(root,
+                "현지어로 대신 말하기 · Gemini", false);
+        TextView outboundInfo = new TextView(this);
+        outboundInfo.setText("한국어 문장을 입력하면 Gemini가 현지어로 번역하고 안경 스피커로 말해줘. " +
+                "실제 음성 출력은 휴대폰 블루투스 미디어 설정을 따라가.");
+        outboundInfo.setTextColor(Color.rgb(85, 101, 118));
+        outboundPanel.addView(outboundInfo);
+        outboundLanguageSelector = new Spinner(this);
+        String[] languages = {"일본어", "영어", "중국어", "베트남어", "태국어"};
+        ArrayAdapter<String> outboundChoices = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, languages);
+        outboundLanguageSelector.setAdapter(outboundChoices);
+        outboundPanel.addView(outboundLanguageSelector,
+                new LinearLayout.LayoutParams(-1, dp(56)));
+        outboundInput = new EditText(this);
+        outboundInput.setHint("예: 가장 가까운 지하철역이 어디예요?");
+        outboundInput.setSingleLine(false);
+        outboundInput.setMinLines(2);
+        outboundInput.setPadding(dp(14), dp(14), dp(14), dp(14));
+        GradientDrawable foreignInputFrame = rounded(Color.WHITE, dp(12));
+        foreignInputFrame.setStroke(dp(2), Color.rgb(54, 91, 168));
+        outboundInput.setBackground(foreignInputFrame);
+        outboundPanel.addView(outboundInput, new LinearLayout.LayoutParams(-1, dp(108)));
+        outboundInput.setOnFocusChangeListener(scrollAboveKeyboard);
+        outboundTranslationButton = button("Gemini 번역 → 안경에서 현지어로 말하기", outboundPanel);
+        outboundTranslationButton.setOnClickListener(v -> translateAndSpeakOutbound());
+        outboundResult = new TextView(this);
+        outboundResult.setText("현지어 번역이 여기에 표시돼.");
+        outboundResult.setTextColor(Color.rgb(25, 66, 100));
+        outboundResult.setTextSize(16f);
+        outboundResult.setTextIsSelectable(true);
+        outboundResult.setPadding(dp(10), dp(12), dp(10), dp(12));
+        outboundPanel.addView(outboundResult);
+        Button repeatForeign = button("방금 현지어 다시 말하기", outboundPanel);
+        repeatForeign.setOnClickListener(v -> {
+            if (lastOutboundText.isEmpty()) {
+                outboundResult.setText("먼저 현지어 번역을 해 줘.");
+                return;
+            }
+            if (speechOutput != null) speechOutput.speakInLanguage(lastOutboundText, lastOutboundLocale);
         });
 
         photosPanel = collapsibleSection(root, "사진 · 사물 알아보기", false);
@@ -882,6 +933,55 @@ public class MainActivity extends Activity {
                 });
             }
         }, "m98-stt-decode").start();
+    }
+
+    private void translateAndSpeakOutbound() {
+        if (outboundInProgress) return;
+        String source = outboundInput.getText().toString().trim();
+        if (source.isEmpty()) {
+            outboundResult.setText("말하고 싶은 한국어 문장을 먼저 입력해 줘.");
+            return;
+        }
+        if (gemini == null || !gemini.hasKey()) {
+            outboundResult.setText("Gemini API 키를 먼저 저장해 줘.");
+            return;
+        }
+        final String[] codes = {"ja", "en", "zh", "vi", "th"};
+        final java.util.Locale[] locales = {
+                java.util.Locale.JAPANESE, java.util.Locale.ENGLISH,
+                java.util.Locale.SIMPLIFIED_CHINESE, new java.util.Locale("vi"),
+                new java.util.Locale("th")};
+        final int choice = outboundLanguageSelector.getSelectedItemPosition();
+        if (choice < 0 || choice >= codes.length) return;
+        final String code = codes[choice];
+        final java.util.Locale locale = locales[choice];
+        outboundInProgress = true;
+        lastOutboundText = "";
+        outboundTranslationButton.setEnabled(false);
+        outboundResult.setText("Gemini 현지어 번역 중...");
+        new Thread(() -> {
+            try {
+                String result = gemini.translateForSpeaking(source, code);
+                main.post(() -> {
+                    if (disposed) return;
+                    lastOutboundText = result;
+                    lastOutboundLocale = locale;
+                    outboundResult.setText(result);
+                    if (speechOutput != null) speechOutput.speakInLanguage(result, locale);
+                });
+            } catch (Exception error) {
+                String reason = error.getMessage() == null ?
+                        error.getClass().getSimpleName() : error.getMessage();
+                main.post(() -> {
+                    if (!disposed) outboundResult.setText("현지어 번역 실패: " + reason);
+                });
+            } finally {
+                main.post(() -> {
+                    outboundInProgress = false;
+                    if (outboundTranslationButton != null) outboundTranslationButton.setEnabled(true);
+                });
+            }
+        }, "m98-outbound-translation").start();
     }
 
     private void translateText() {
