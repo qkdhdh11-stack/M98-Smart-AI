@@ -25,6 +25,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.ArrayAdapter;
@@ -84,6 +86,10 @@ public class MainActivity extends Activity {
     private Button playButton;
     private Button recognizeButton;
     private Button talkButton;
+    private LinearLayout diagnosticsPanel;
+    private LinearLayout photosPanel;
+    private LinearLayout accountPanel;
+    private LinearLayout audioPanel;
     private boolean oneButtonTalkActive;
     private Button askButton;
     private EditText promptInput;
@@ -137,25 +143,68 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable rounded(int color, int corner) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(corner);
+        return shape;
+    }
+
+    private LinearLayout collapsibleSection(LinearLayout parent, String label, boolean initiallyOpen) {
+        Button toggle = button("▸  " + label, parent);
+        toggle.setAllCaps(false);
+        toggle.setTextSize(15);
+        toggle.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        toggle.setTextColor(Color.rgb(34, 59, 88));
+        toggle.setBackground(rounded(Color.rgb(235, 241, 248), dp(14)));
+        LinearLayout contents = new LinearLayout(this);
+        contents.setOrientation(LinearLayout.VERTICAL);
+        contents.setPadding(dp(12), dp(8), dp(12), dp(12));
+        contents.setBackground(rounded(Color.WHITE, dp(14)));
+        contents.setVisibility(initiallyOpen ? View.VISIBLE : View.GONE);
+        parent.addView(contents, new LinearLayout.LayoutParams(-1, -2));
+        toggle.setText((initiallyOpen ? "▾  " : "▸  ") + label);
+        toggle.setOnClickListener(v -> {
+            boolean show = contents.getVisibility() != View.VISIBLE;
+            contents.setVisibility(show ? View.VISIBLE : View.GONE);
+            toggle.setText((show ? "▾  " : "▸  ") + label);
+        });
+        return contents;
+    }
+
     private void buildUi() {
         ScrollView fullPage = new ScrollView(this);
         fullPage.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(24, 18, 24, 18);
-        root.setBackgroundColor(Color.rgb(248, 249, 251));
+        root.setPadding(dp(18), dp(18), dp(18), dp(24));
+        root.setBackgroundColor(Color.rgb(247, 250, 253));
 
         TextView header = new TextView(this);
-        header.setText("M98 Smart AI · 통합 v0.8");
+        header.setText("재훈이안경");
         header.setTextColor(Color.rgb(24, 36, 52));
-        header.setTextSize(24f);
+        header.setTextSize(29f);
+        header.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(header, new LinearLayout.LayoutParams(-1, 70));
+        root.addView(header, new LinearLayout.LayoutParams(-1, dp(54)));
+
+        TextView tagline = new TextView(this);
+        tagline.setText("야! 안경  ·  내 손안의 AI 비서");
+        tagline.setTextColor(Color.rgb(91, 110, 130));
+        tagline.setTextSize(14f);
+        root.addView(tagline, new LinearLayout.LayoutParams(-1, dp(36)));
 
         statusView = new TextView(this);
         statusView.setText("연결되지 않음");
         statusView.setTextSize(16f);
-        root.addView(statusView);
+        statusView.setPadding(dp(14), dp(14), dp(14), dp(14));
+        statusView.setTextColor(Color.rgb(26, 64, 93));
+        statusView.setBackground(rounded(Color.rgb(232, 243, 249), dp(16)));
+        root.addView(statusView, new LinearLayout.LayoutParams(-1, -2));
 
         deviceSelector = new Spinner(this);
         root.addView(deviceSelector, new LinearLayout.LayoutParams(-1, 60));
@@ -169,7 +218,18 @@ public class MainActivity extends Activity {
             else connectSelected();
         });
 
-        talkButton = button("AI와 대화 시작 (한 번 더 누르면 질문 종료)", root);
+        TextView callout = new TextView(this);
+        callout.setText("말 걸기");
+        callout.setTextSize(18);
+        callout.setTextColor(Color.rgb(27, 42, 67));
+        callout.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        callout.setPadding(0, dp(20), 0, dp(6));
+        root.addView(callout);
+        talkButton = button("🎙  야! 안경 · 말하기", root);
+        talkButton.setTextColor(Color.WHITE);
+        talkButton.setTextSize(19f);
+        talkButton.setAllCaps(false);
+        talkButton.setBackground(rounded(Color.rgb(54, 91, 168), dp(18)));
         talkButton.setOnClickListener(v -> {
             if (!isConnected || writeCharacteristic == null) {
                 log("안경 연결을 먼저 완료해 주세요.");
@@ -192,7 +252,7 @@ public class MainActivity extends Activity {
                 dialogueGeneration++;
                 if (speechOutput != null) speechOutput.stop();
                 sendCommand(new byte[]{0x57, 0x00}, "AI 질문 시작");
-                talkButton.setText("질문 끝내기 · AI에게 전달");
+                talkButton.setText("■  질문 끝내고 AI에게 전달");
                 setControlsEnabled(isConnected);
                 log("안경 마이크로 질문하고 버튼을 다시 누르면 인식 시작");
             } else {
@@ -200,7 +260,7 @@ public class MainActivity extends Activity {
                 micActive = false;
                 userStoppedMic = true;
                 sendCommand(new byte[]{0x56, 0x00}, "AI 질문 종료");
-                talkButton.setText("AI와 대화 시작 (한 번 더 누르면 질문 종료)");
+                talkButton.setText("🎙  야! 안경 · 말하기");
                 setControlsEnabled(isConnected);
                 main.postDelayed(() -> {
                     if (!disposed && isConnected && !micActive) recognizeBufferedAudio();
@@ -208,7 +268,9 @@ public class MainActivity extends Activity {
             }
         });
 
-        startButton = button("안경 마이크 시작", root);
+        photosPanel = collapsibleSection(root, "사진 · 사물 알아보기", false);
+        diagnosticsPanel = collapsibleSection(root, "개발자 테스트 · 상세 기능", false);
+        startButton = button("안경 마이크 시작", diagnosticsPanel);
         startButton.setOnClickListener(v -> {
             if (playbackInProgress) {
                 log("재생 중에는 마이크를 시작할 수 없습니다.");
@@ -224,7 +286,7 @@ public class MainActivity extends Activity {
             sendCommand(new byte[]{0x57, 0x00}, "마이크 시작");
             log("최대 약 10초 음성만 RAM에 보관. 종료한 후 재생 가능");
         });
-        stopButton = button("안경 마이크 종료", root);
+        stopButton = button("안경 마이크 종료", diagnosticsPanel);
         stopButton.setOnClickListener(v -> {
             micActive = false;
             userStoppedMic = true;
@@ -234,7 +296,7 @@ public class MainActivity extends Activity {
             setControlsEnabled(isConnected);
             log("수신 종료: 보관된 " + opusFrames.queueSize() + "프레임을 재생 버튼으로 확인");
         });
-        photoButton = button("안경 사진 촬영 · 저해상도 수신 시험", root);
+        photoButton = button("안경 사진 촬영 · 저해상도 수신 시험", photosPanel);
         photoButton.setOnClickListener(v -> {
             photoAssembler.reset();
             photoPackets = 0;
@@ -245,7 +307,7 @@ public class MainActivity extends Activity {
             sendCommand(new byte[]{0x22, 0x31}, "사진 촬영");
         });
 
-        Button galleryPick = button("사진첩에서 사진 고르기 (자동 업로드 안 함)", root);
+        Button galleryPick = button("사진첩에서 사진 고르기 (자동 업로드 안 함)", photosPanel);
         galleryPick.setOnClickListener(v -> {
             Intent picker = new Intent(Intent.ACTION_GET_CONTENT);
             picker.setType("image/*");
@@ -257,18 +319,18 @@ public class MainActivity extends Activity {
         photoPreview = new ImageView(this);
         photoPreview.setAdjustViewBounds(true);
         photoPreview.setMaxHeight(400);
-        root.addView(photoPreview, new LinearLayout.LayoutParams(-1, -2));
+        photosPanel.addView(photoPreview, new LinearLayout.LayoutParams(-1, -2));
 
         photoStatus = new TextView(this);
         photoStatus.setText("선택된 사진 없음 · BLE 사진 복원은 실기기 검증 전");
         photoStatus.setTextColor(Color.rgb(38, 52, 77));
-        root.addView(photoStatus);
+        photosPanel.addView(photoStatus);
 
-        photoAnalyzeButton = button("이 사진을 Gemini로 전송해 설명 듣기 (명시적 동의)", root);
+        photoAnalyzeButton = button("이 사진을 Gemini로 전송해 설명 듣기 (명시적 동의)", photosPanel);
         photoAnalyzeButton.setEnabled(false);
         photoAnalyzeButton.setOnClickListener(v -> describeSelectedPhoto());
 
-        Button photoClear = button("선택한 사진 지우기", root);
+        Button photoClear = button("선택한 사진 지우기", photosPanel);
         photoClear.setOnClickListener(v -> {
             selectedJpeg = null;
             photoAssembler.reset();
@@ -279,18 +341,18 @@ public class MainActivity extends Activity {
         TextView gainLabel = new TextView(this);
         gainLabel.setText("재생 음량 증폭 (자동 클리핑 방지)");
         gainLabel.setTextColor(Color.DKGRAY);
-        root.addView(gainLabel);
+        diagnosticsPanel.addView(gainLabel);
         volumeSelector = new Spinner(this);
         ArrayAdapter<String> volumeOptions = new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_dropdown_item,
                 new String[]{"원본 1배", "음량 2배", "음량 3배", "음량 4배"});
         volumeSelector.setAdapter(volumeOptions);
         volumeSelector.setSelection(1);
-        root.addView(volumeSelector, new LinearLayout.LayoutParams(-1, 54));
+        diagnosticsPanel.addView(volumeSelector, new LinearLayout.LayoutParams(-1, 54));
 
-        playButton = button("녹음한 말 듣기 (휴대폰 출력)", root);
+        playButton = button("녹음한 말 듣기 (휴대폰 출력)", diagnosticsPanel);
         playButton.setOnClickListener(v -> playBufferedAudio());
-        recognizeButton = button("안경 음성 → 한국어 글자로 변환 (오프라인 실험)", root);
+        recognizeButton = button("안경 음성 → 한국어 글자로 변환 (오프라인 실험)", diagnosticsPanel);
         recognizeButton.setOnClickListener(v -> recognizeBufferedAudio());
 
         TextView assistantTitle = new TextView(this);
@@ -298,14 +360,15 @@ public class MainActivity extends Activity {
         assistantTitle.setTextColor(Color.rgb(24, 36, 52));
         assistantTitle.setTextSize(15f);
         root.addView(assistantTitle);
+        accountPanel = collapsibleSection(root, "AI 설정 · 개인 정보", false);
 
         apiKeyInput = new EditText(this);
         apiKeyInput.setSingleLine(true);
         apiKeyInput.setHint(gemini.hasKey() ? "API 키 저장됨 · 변경할 때만 입력" : "Gemini 무료 API 키 입력");
         apiKeyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        root.addView(apiKeyInput, new LinearLayout.LayoutParams(-1, 55));
+        accountPanel.addView(apiKeyInput, new LinearLayout.LayoutParams(-1, dp(52)));
 
-        Button saveKeyButton = button("API 키 저장 (GitHub에 업로드되지 않음)", root);
+        Button saveKeyButton = button("API 키 저장 (GitHub에 업로드되지 않음)", accountPanel);
         saveKeyButton.setOnClickListener(v -> {
             String key = apiKeyInput.getText().toString().trim();
             if (key.isEmpty()) {
@@ -322,7 +385,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        Button deleteKeyButton = button("Gemini API 키 삭제 · 대화 기록 비우기", root);
+        Button deleteKeyButton = button("Gemini API 키 삭제 · 대화 기록 비우기", accountPanel);
         deleteKeyButton.setOnClickListener(v -> {
             gemini.deleteKey();
             if (apiKeyInput != null) {
@@ -349,15 +412,16 @@ public class MainActivity extends Activity {
         audioRouteView.setText("휴대폰 오디오 출력 장치 확인 중...");
         audioRouteView.setTextSize(14f);
         audioRouteView.setTextColor(Color.rgb(38, 52, 77));
-        root.addView(audioRouteView);
+        audioPanel = collapsibleSection(root, "스피커 · 소리 설정", false);
+        audioPanel.addView(audioRouteView);
 
-        Button refreshRoute = button("안경 스피커 연결 상태 확인", root);
+        Button refreshRoute = button("안경 스피커 연결 상태 확인", audioPanel);
         refreshRoute.setOnClickListener(v -> {
             if (routeMonitor != null) routeMonitor.announce();
             log("BLE 마이크 연결과 음악/음성 출력 연결은 서로 별개야.");
         });
 
-        Button openMediaSettings = button("휴대폰 Bluetooth 출력 설정 열기", root);
+        Button openMediaSettings = button("휴대폰 Bluetooth 출력 설정 열기", audioPanel);
         openMediaSettings.setOnClickListener(v -> {
             try {
                 startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
@@ -366,7 +430,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        Button stopSpeechButton = button("AI 목소리 즉시 멈춤", root);
+        Button stopSpeechButton = button("AI 목소리 즉시 멈춤", audioPanel);
         stopSpeechButton.setOnClickListener(v -> {
             if (speechOutput != null) speechOutput.stop();
             log("음성 재생 중지");
@@ -382,7 +446,7 @@ public class MainActivity extends Activity {
         TextView logTitle = new TextView(this);
         logTitle.setText("BLE 통신 로그 (오디오 원본 미저장)");
         logTitle.setTextColor(Color.DKGRAY);
-        root.addView(logTitle);
+        diagnosticsPanel.addView(logTitle);
 
         logScroll = new ScrollView(this);
         logView = new TextView(this);
@@ -390,9 +454,9 @@ public class MainActivity extends Activity {
         logView.setTextSize(12);
         logView.setPadding(6, 6, 6, 6);
         logScroll.addView(logView);
-        root.addView(logScroll, new LinearLayout.LayoutParams(-1, 240));
+        diagnosticsPanel.addView(logScroll, new LinearLayout.LayoutParams(-1, dp(230)));
 
-        Button clearButton = button("로그 지우기", root);
+        Button clearButton = button("로그 지우기", diagnosticsPanel);
         clearButton.setOnClickListener(v -> {
             messages.setLength(0);
             logView.setText("");
