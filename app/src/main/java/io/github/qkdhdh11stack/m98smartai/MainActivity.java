@@ -83,6 +83,10 @@ public class MainActivity extends Activity {
     private final OpusFrameBuffer opusFrames = new OpusFrameBuffer();
     private int photoPackets = 0;
     private final BleJpegAssembler photoAssembler = new BleJpegAssembler();
+    private GlassesPhotoLibrary photoLibrary;
+    private LinearLayout photoLibraryList;
+    private TextView photoLibraryStatus;
+
     private volatile long captureEndElapsed;
     private static final int PHOTO_PICK_REQUEST = 1901;
     private ImageView photoPreview;
@@ -189,6 +193,7 @@ public class MainActivity extends Activity {
         visionClient = new GeminiVisionClient(this);
         watchNotifier = new WatchTranslationNotifier(this);
         watchSpeechSender = new WatchSpeechSender(this);
+        photoLibrary = new GlassesPhotoLibrary(this);
         conversationHistory.append(getPreferences(MODE_PRIVATE).getString("conversation_history", ""));
         featureScreen = getIntent().getIntExtra("feature", 0);
         buildUi();
@@ -681,13 +686,31 @@ public class MainActivity extends Activity {
                 }, 450L);
             }
         });
-        photoButton = button("안경 사진 촬영 · 저해상도 수신 시험", photosPanel);
+        TextView libraryHeading = new TextView(this);
+        libraryHeading.setText("내 사진 · 안경에서 수신하면 자동 보관");
+        libraryHeading.setTextSize(19);
+        libraryHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        libraryHeading.setPadding(0, dp(8), 0, dp(8));
+        photosPanel.addView(libraryHeading);
+
+        photoLibraryStatus = new TextView(this);
+        photoLibraryStatus.setText("보관함 확인 중");
+        photoLibraryStatus.setTextColor(Color.rgb(78, 98, 122));
+        photosPanel.addView(photoLibraryStatus);
+        photoLibraryList = new LinearLayout(this);
+        photoLibraryList.setOrientation(LinearLayout.VERTICAL);
+        photosPanel.addView(photoLibraryList);
+        Button refreshPhotos = button("↻ 내 사진 새로고침", photosPanel);
+        refreshPhotos.setOnClickListener(v -> refreshPhotoLibrary());
+        refreshPhotoLibrary();
+
+        photoButton = button("안경으로 사진 촬영", photosPanel);
         photoButton.setOnClickListener(v -> {
             photoAssembler.reset();
             photoPackets = 0;
             selectedJpeg = null;
             photoPreview.setImageDrawable(null);
-            photoStatus.setText("안경 촬영 후 BLE 사진 조각 수신 중 · 복원 성공 미검증");
+            photoStatus.setText("안경 촬영 요청 · 사진 수신 후 내 사진에 자동 저장");
             captureEndElapsed = android.os.SystemClock.elapsedRealtime() + 20000L;
             sendCommand(new byte[]{0x22, 0x31}, "사진 촬영");
         });
@@ -707,7 +730,7 @@ public class MainActivity extends Activity {
         photosPanel.addView(photoPreview, new LinearLayout.LayoutParams(-1, -2));
 
         photoStatus = new TextView(this);
-        photoStatus.setText("선택된 사진 없음 · BLE 사진 복원은 실기기 검증 전");
+        photoStatus.setText("안경 사진을 수신하면 자동 저장해. 기존 사진은 위 보관함에서 볼 수 있어.");
         photoStatus.setTextColor(Color.rgb(38, 52, 77));
         photosPanel.addView(photoStatus);
 
@@ -846,6 +869,72 @@ public class MainActivity extends Activity {
         fullPage.addView(root);
         setContentView(fullPage);
         showRequestedFeature();
+    }
+
+    /** All file operations run off the UI thread; original camera JPEG is preserved. */
+    private void saveReceivedPhoto(byte[] jpeg) {
+        new Thread(() -> {
+            try {
+                String name = photoLibrary.save(jpeg);
+                main.post(() -> {
+                    if (disposed) return;
+                    log("안경 사진 자동 보관 완료: " + name);
+                    if (photoStatus != null) photoStatus.setText("내 사진에 자동 저장됨 · " + name);
+                    refreshPhotoLibrary();
+                });
+            } catch (Exception ex) {
+                main.post(() -> {
+                    if (!disposed) log("안경 사진 보관 실패: " + ex.getMessage());
+                });
+            }
+        }, "glasses-photo-save").start();
+    }
+
+    private void refreshPhotoLibrary() {
+        if (photoLibraryList == null || photoLibraryStatus == null) return;
+        photoLibraryList.removeAllViews();
+        java.io.File[] photos = photoLibrary.list();
+        photoLibraryStatus.setText("휴대폰에 저장된 사진 " + photos.length + "장 · 최근 30장 표시");
+        for (int index = 0; index < Math.min(photos.length, 30); index++) {
+            java.io.File file = photos[index];
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setPadding(0, dp(4), 0, dp(4));
+            ImageView thumbnail = new ImageView(this);
+            thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = 8;
+            Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+            if (bitmap != null) thumbnail.setImageBitmap(bitmap);
+            item.addView(thumbnail, new LinearLayout.LayoutParams(dp(64), dp(64)));
+            Button select = new Button(this);
+            String display = file.getName().substring(0, 15).replace('_', ' ');
+            select.setText(display + " · 보기");
+            select.setAllCaps(false);
+            select.setTextSize(13f);
+            select.setOnClickListener(v -> {
+                new Thread(() -> {
+                    try {
+                        byte[] stored = photoLibrary.read(file.getName());
+                        BitmapFactory.Options opts = new BitmapFactory.Options();
+                        opts.inSampleSize = 2;
+                        Bitmap full = BitmapFactory.decodeByteArray(stored, 0, stored.length, opts);
+                        main.post(() -> {
+                            if (disposed) return;
+                            selectedJpeg = stored;
+                            photoPreview.setImageBitmap(full);
+                            photoStatus.setText("저장된 안경 사진 선택됨 · " + file.getName());
+                            photoAnalyzeButton.setEnabled(!visionInProgress);
+                        });
+                    } catch (Exception e) {
+                        main.post(() -> { if (!disposed) log("저장 사진 열기 실패: " + e.getMessage()); });
+                    }
+                }, "glasses-photo-load").start();
+            });
+            item.addView(select, new LinearLayout.LayoutParams(0, dp(64), 1f));
+            photoLibraryList.addView(item);
+        }
     }
 
     private void showRequestedFeature() {
@@ -2064,7 +2153,8 @@ public class MainActivity extends Activity {
         }
         if (source.equals(PHOTO_NOTIFY) && bytes.length > 4 &&
                 (bytes[0] & 255) == 0x52 && (bytes[1] & 255) == 0x58) {
-            if (android.os.SystemClock.elapsedRealtime() > captureEndElapsed) return;
+            // Listen for all valid incoming JPEG chunks while connected, including
+            // unsolicited camera captures. M98 must actually emit BLE JPEG data.
             photoPackets++;
             BleJpegAssembler.Result image = photoAssembler.accept(bytes);
             if (image != null) {
@@ -2073,9 +2163,9 @@ public class MainActivity extends Activity {
                     if (disposed) return;
                     selectedJpeg = image.jpeg;
                     photoPreview.setImageBitmap(image.bitmap);
-                    photoStatus.setText("안경 JPEG 복원 성공: " +
-                            image.bitmap.getWidth() + "x" + image.bitmap.getHeight() +
-                            " · " + image.packetCount + "패킷 · RAM만 사용");
+                    photoStatus.setText("안경 사진 수신 · 보관함에 저장 중: " +
+                            image.bitmap.getWidth() + "x" + image.bitmap.getHeight());
+                    saveReceivedPhoto(image.jpeg);
                     photoAnalyzeButton.setEnabled(!visionInProgress);
                     if (voicePhotoPending) {
                         voicePhotoPending = false;
