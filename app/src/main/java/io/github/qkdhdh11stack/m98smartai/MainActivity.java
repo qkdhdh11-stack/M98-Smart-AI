@@ -233,6 +233,26 @@ public class MainActivity extends Activity {
     private void buildUi() {
         ScrollView fullPage = new ScrollView(this);
         fullPage.setFillViewport(true);
+        // Keep all app content above system navigation controls and below the status bar.
+        // Android 15 enforces edge-to-edge for targetSdk 35; older Android versions
+        // may also deliver system insets when decor fitting is enabled.
+        fullPage.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top;
+            int bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars()
+                        | android.view.WindowInsets.Type.displayCutout());
+                top = bars.top;
+                bottom = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            view.setPadding(0, top, 0, bottom);
+            return insets;
+        });
+        fullPage.setClipToPadding(false);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(18), dp(18), dp(24));
