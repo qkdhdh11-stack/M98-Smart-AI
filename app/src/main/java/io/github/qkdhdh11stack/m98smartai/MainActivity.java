@@ -342,7 +342,7 @@ public class MainActivity extends Activity {
                 lastAudioUi = now;
                 main.post(() -> status("오디오 " + audioPackets + "패킷 · Opus 검증 "
                         + opusFrames.acceptedCount() + " · RAM " + opusFrames.queueSize()
-                        + "프레임 (파일 저장 안 함)"));
+                        + "프레임 · 거부 " + opusFrames.rejectedCount() + "\n진단: " + opusFrames.firstRejection()));
             }
             return;
         }
