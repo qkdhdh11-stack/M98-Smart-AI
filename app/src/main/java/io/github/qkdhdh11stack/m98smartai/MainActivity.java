@@ -371,6 +371,40 @@ public class MainActivity extends Activity {
             }
         });
 
+        TextView promptLabel = new TextView(this);
+        promptLabel.setText("AI에게 질문 입력");
+        promptLabel.setTextSize(17f);
+        promptLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        promptLabel.setTextColor(Color.rgb(27, 42, 67));
+        promptLabel.setPadding(dp(6), dp(12), dp(6), dp(8));
+        root.addView(promptLabel);
+        promptInput = new EditText(this);
+        promptInput.setHint("예: 오늘 기분 어때?");
+        promptInput.setSingleLine(false);
+        promptInput.setMinLines(2);
+        promptInput.setTextSize(17f);
+        promptInput.setGravity(Gravity.TOP | Gravity.START);
+        promptInput.setPadding(dp(14), dp(14), dp(14), dp(14));
+        promptInput.setBackground(rounded(Color.WHITE, dp(12)));
+        root.addView(promptInput, new LinearLayout.LayoutParams(-1, dp(100)));
+        // Keep editable fields visible above Samsung / Google keyboard on focus.
+        View.OnFocusChangeListener scrollAboveKeyboard = (view, hasFocus) -> {
+            if (hasFocus) view.postDelayed(() -> {
+                if (view.hasFocus()) view.requestRectangleOnScreen(new Rect(
+                        0, 0, view.getWidth(), view.getHeight() + dp(24)), false);
+            }, 280L);
+        };
+        promptInput.setOnFocusChangeListener(scrollAboveKeyboard);
+
+        askButton = button("Gemini에게 질문하고 음성으로 답변 듣기", root);
+        askButton.setOnClickListener(v -> {
+            String prompt = promptInput.getText().toString().trim();
+            if (!prompt.isEmpty()) askGemini(prompt);
+            else log("질문을 입력하거나 안경 음성 인식을 사용해 줘.");
+        });
+
+
+
         translationPanel = collapsibleSection(root, "여행 번역 · 한국어로 듣기", false);
         TextView translationInfo = new TextView(this);
         translationInfo.setText("번역할 문장을 입력하면 한국어로 번역해 읽어줘. 번역 API는 인터넷 연결과 Gemini 키가 필요해. 자동으로 외국어 답장을 하지 않아.");
@@ -381,6 +415,7 @@ public class MainActivity extends Activity {
         translationInput.setSingleLine(false);
         translationInput.setMinLines(2);
         translationPanel.addView(translationInput, new LinearLayout.LayoutParams(-1, dp(96)));
+        translationInput.setOnFocusChangeListener(scrollAboveKeyboard);
         translationButton = button("한국어로 번역하고 읽기", translationPanel);
         translationButton.setOnClickListener(v -> translateText());
         translationResult = new TextView(this);
@@ -515,41 +550,6 @@ public class MainActivity extends Activity {
         systemRecognizeButton = button("기본 음성인식 엔진으로 재시험 (인터넷 처리 가능)", diagnosticsPanel);
         systemRecognizeButton.setOnClickListener(v -> recognizeBufferedAudio(true));
 
-        TextView promptLabel = new TextView(this);
-        promptLabel.setText("AI에게 질문 입력");
-        promptLabel.setTextSize(17f);
-        promptLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        promptLabel.setTextColor(Color.rgb(27, 42, 67));
-        promptLabel.setPadding(dp(6), dp(12), dp(6), dp(8));
-        root.addView(promptLabel);
-        promptInput = new EditText(this);
-        promptInput.setHint("예: 오늘 기분 어때?");
-        promptInput.setSingleLine(false);
-        promptInput.setMinLines(2);
-        promptInput.setTextSize(17f);
-        promptInput.setGravity(Gravity.TOP | Gravity.START);
-        promptInput.setPadding(dp(14), dp(14), dp(14), dp(14));
-        promptInput.setBackground(rounded(Color.WHITE, dp(12)));
-        root.addView(promptInput, new LinearLayout.LayoutParams(-1, dp(100)));
-        // Keep editable fields visible above Samsung / Google keyboard on focus.
-        View.OnFocusChangeListener scrollAboveKeyboard = (view, hasFocus) -> {
-            if (hasFocus) view.postDelayed(() -> {
-                if (view.hasFocus()) view.requestRectangleOnScreen(new Rect(
-                        0, 0, view.getWidth(), view.getHeight() + dp(24)), false);
-            }, 280L);
-        };
-        promptInput.setOnFocusChangeListener(scrollAboveKeyboard);
-        translationInput.setOnFocusChangeListener(scrollAboveKeyboard);
-        apiKeyInput.setOnFocusChangeListener(scrollAboveKeyboard);
-
-        askButton = button("Gemini에게 질문하고 음성으로 답변 듣기", root);
-        askButton.setOnClickListener(v -> {
-            String prompt = promptInput.getText().toString().trim();
-            if (!prompt.isEmpty()) askGemini(prompt);
-            else log("질문을 입력하거나 안경 음성 인식을 사용해 줘.");
-        });
-
-
         // Advanced API key settings come AFTER the clearly visible question field.
         TextView assistantTitle = new TextView(this);
         assistantTitle.setText("AI 대화 (Gemini 키는 휴대폰에만 저장)");
@@ -563,6 +563,7 @@ public class MainActivity extends Activity {
         apiKeyInput.setHint(gemini.hasKey() ? "API 키 저장됨 · 변경할 때만 입력" : "Gemini 무료 API 키 입력");
         apiKeyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         accountPanel.addView(apiKeyInput, new LinearLayout.LayoutParams(-1, dp(52)));
+        apiKeyInput.setOnFocusChangeListener(scrollAboveKeyboard);
 
         Button saveKeyButton = button("API 키 저장 (GitHub에 업로드되지 않음)", accountPanel);
         saveKeyButton.setOnClickListener(v -> {
