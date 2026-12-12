@@ -25,6 +25,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.EditText;
+import android.text.InputType;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Set;
@@ -64,6 +66,13 @@ public class MainActivity extends Activity {
     private Button photoButton;
     private Button playButton;
     private Button recognizeButton;
+    private Button askButton;
+    private EditText promptInput;
+    private EditText apiKeyInput;
+    private TextView conversationView;
+    private GeminiClient gemini;
+    private SpeechOutput speechOutput;
+    private boolean aiRequestInProgress;
     private LocalSpeechTranscriber transcriber;
     private Spinner volumeSelector;
     private static final float[] PLAYBACK_GAINS = {1f, 2f, 3f, 4f};
@@ -77,14 +86,17 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        gemini = new GeminiClient(this);
         buildUi();
+        speechOutput = new SpeechOutput(this, message -> main.post(() -> log(message)));
         if (Build.VERSION.SDK_INT >= 31 &&
                 checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 110);
         } else {
             listBondedDevices();
         }
-        log("v0.4 안경 음성 → 한국어 글자 실험: EYEVUE 종료 후 시험");
+        log("v0.5 통합 음성비서 실험: 안경 음성 → 인식 → Gemini → 한국어 TTS");
+        log("API 키가 없다면 온라인 요청은 수행하지 않습니다.");
         log("개인 오디오/사진은 저장하지 않습니다. 임의 장치 초기화 명령을 사용하지 않습니다.");
     }
 
@@ -102,7 +114,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.rgb(248, 249, 251));
 
         TextView header = new TextView(this);
-        header.setText("M98 Smart AI · v0.4");
+        header.setText("M98 Smart AI · 통합 v0.5");
         header.setTextColor(Color.rgb(24, 36, 52));
         header.setTextSize(24f);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -163,6 +175,55 @@ public class MainActivity extends Activity {
         playButton.setOnClickListener(v -> playBufferedAudio());
         recognizeButton = button("안경 음성 → 한국어 글자로 변환 (오프라인 실험)", root);
         recognizeButton.setOnClickListener(v -> recognizeBufferedAudio());
+
+        TextView assistantTitle = new TextView(this);
+        assistantTitle.setText("AI 대화 (Gemini 키는 휴대폰에만 저장)");
+        assistantTitle.setTextColor(Color.rgb(24, 36, 52));
+        assistantTitle.setTextSize(15f);
+        root.addView(assistantTitle);
+
+        apiKeyInput = new EditText(this);
+        apiKeyInput.setSingleLine(true);
+        apiKeyInput.setHint(gemini.hasKey() ? "API 키 저장됨 · 변경할 때만 입력" : "Gemini 무료 API 키 입력");
+        apiKeyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        root.addView(apiKeyInput, new LinearLayout.LayoutParams(-1, 55));
+
+        Button saveKeyButton = button("API 키 저장 (GitHub에 업로드되지 않음)", root);
+        saveKeyButton.setOnClickListener(v -> {
+            String key = apiKeyInput.getText().toString().trim();
+            if (key.isEmpty()) {
+                log("키를 변경할 때만 입력해 주세요. 기존 키는 그대로 유지합니다.");
+                return;
+            }
+            gemini.saveKey(key);
+            apiKeyInput.setText("");
+            apiKeyInput.setHint("API 키 저장됨 · 변경할 때만 입력");
+            log("API 키를 앱 전용 저장공간에 저장했어. 결제 계정 설정은 별도로 확인 필요");
+        });
+
+        promptInput = new EditText(this);
+        promptInput.setHint("AI에게 질문 (음성인식이 안 되면 여기 입력)");
+        promptInput.setSingleLine(true);
+        root.addView(promptInput, new LinearLayout.LayoutParams(-1, 55));
+
+        askButton = button("Gemini에게 질문하고 음성으로 답변 듣기", root);
+        askButton.setOnClickListener(v -> {
+            String prompt = promptInput.getText().toString().trim();
+            if (!prompt.isEmpty()) askGemini(prompt);
+            else log("질문을 입력하거나 안경 음성 인식을 사용해 줘.");
+        });
+
+        Button stopSpeechButton = button("AI 목소리 즉시 멈춤", root);
+        stopSpeechButton.setOnClickListener(v -> {
+            if (speechOutput != null) speechOutput.stop();
+            log("음성 재생 중지");
+        });
+
+        conversationView = new TextView(this);
+        conversationView.setText("대화 준비됨 · 안경 마이크 녹음 후 글자로 변환하거나 직접 입력");
+        conversationView.setTextColor(Color.rgb(25, 65, 100));
+        conversationView.setTextSize(14);
+        root.addView(conversationView, new LinearLayout.LayoutParams(-1, -2));
         setControlsEnabled(false);
 
         TextView logTitle = new TextView(this);
@@ -255,6 +316,10 @@ public class MainActivity extends Activity {
                         transcriber = new LocalSpeechTranscriber(this,
                                 new LocalSpeechTranscriber.Listener() {
                             @Override public void message(String message) { log(message); }
+                            @Override public void recognized(String recognized) {
+                                if (promptInput != null) promptInput.setText(recognized);
+                                askGemini(recognized);
+                            }
                             @Override public void finished() {
                                 if (recognizeButton != null) recognizeButton.setEnabled(true);
                             }
@@ -271,7 +336,45 @@ public class MainActivity extends Activity {
         }, "m98-stt-decode").start();
     }
 
-    private boolean hasBluetoothPermission() {
+    private void askGemini(String question) {
+        if (question == null || question.trim().isEmpty()) return;
+        if (aiRequestInProgress) { log("이전 질문을 처리 중입니다."); return; }
+        if (gemini == null || !gemini.hasKey()) {
+            log("Gemini API 키가 없어서 클라우드 전송을 하지 않았습니다.");
+            if (conversationView != null) conversationView.setText("인식됨: " + question);
+            return;
+        }
+        aiRequestInProgress = true;
+        if (askButton != null) askButton.setEnabled(false);
+        conversationView.setText("질문: " + question + "\\nGemini 답변 요청 중...");
+        log("Gemini 질문 전송 (키/개인정보는 로그에 남기지 않음)");
+        new Thread(() -> {
+            try {
+                String answer = gemini.ask(question);
+                main.post(() -> {
+                    if (disposed) return;
+                    conversationView.setText("나: " + question + "\\nAI: " + answer);
+                    log("Gemini 답변 수신 완료");
+                    if (speechOutput != null) speechOutput.speak(answer);
+                });
+            } catch (Exception error) {
+                String reason = error.getMessage() == null ?
+                        error.getClass().getSimpleName() : error.getMessage();
+                main.post(() -> {
+                    if (disposed) return;
+                    log("Gemini 요청 중단: " + reason);
+                    conversationView.setText("질문: " + question + "\\n연결 실패: " + reason);
+                });
+            } finally {
+                main.post(() -> {
+                    aiRequestInProgress = false;
+                    if (askButton != null) askButton.setEnabled(true);
+                });
+            }
+        }, "m98-gemini-request").start();
+    }
+
+        private boolean hasBluetoothPermission() {
         return Build.VERSION.SDK_INT < 31 ||
                 checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
     }
@@ -587,6 +690,7 @@ public class MainActivity extends Activity {
     @Override protected void onDestroy() {
         disposed = true;
         if (transcriber != null) transcriber.stop();
+        if (speechOutput != null) speechOutput.close();
         disconnect();
         super.onDestroy();
     }
