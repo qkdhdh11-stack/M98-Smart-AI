@@ -50,6 +50,7 @@ jobs:
             mkdir -p "$HOME/.android"
             printf '%s' "$M98_DEBUG_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
             chmod 600 "$HOME/.android/debug.keystore"
+            echo "M98_SIGNING_KEYSTORE=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
             # Reject damaged or incorrect keys before building a distributable APK.
             keytool -list -keystore "$HOME/.android/debug.keystore" \
               -storepass android -alias androiddebugkey >/dev/null
@@ -66,8 +67,25 @@ jobs:
           fi
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug :wear:assembleDebug
-      - name: Upload installable APK
+      - name: Verify APK signatures match fixed keystore
         if: steps.signing.outputs.configured == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXPECTED=$(keytool -exportcert -keystore "$M98_SIGNING_KEYSTORE" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          TOOL="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          for APK in app/build/outputs/apk/debug/app-debug.apk wear/build/outputs/apk/debug/wear-debug.apk; do
+            "$TOOL" verify "$APK"
+            ACTUAL=$("$TOOL" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+            echo "$APK: $ACTUAL"
+            if [ "$ACTUAL" != "$EXPECTED" ]; then
+              echo "::error::APK signed by wrong certificate; blocking release"
+              exit 1
+            fi
+          done
+          echo "✅ 휴대폰·워치 APK 인증서 검증 완료: ${EXPECTED:0:16}…" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload installable APK
+        if: steps.signing.outputs.configured == 'true' && success()
         uses: actions/upload-artifact@v4
         with:
           name: AI-Glasses-debug-signed-${{ github.run_number }}
