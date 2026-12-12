@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 
 /** Explicit opt-in cloud transcription of one already-recorded glasses clip. */
@@ -19,6 +20,11 @@ final class GeminiAudioTranscriber {
             throw new IllegalArgumentException("음성 데이터 형식 오류");
         if (pcm.length > 2_500_000)
             throw new IllegalArgumentException("클라우드 음성 인식은 최대 약 25초 녹음만 허용");
+        // Downsample decoded 48 kHz mono voice to 16 kHz to reduce request bytes.
+        if (channels == 1 && rate == 48000) {
+            pcm = downsample48kTo16k(pcm);
+            rate = 16000;
+        }
         byte[] wav = wav(pcm, rate, channels);
         String key = client.getKeyForAudioRequest();
         if (key.isEmpty()) throw new IllegalStateException("Gemini API 키를 저장해 주세요.");
@@ -37,20 +43,24 @@ final class GeminiAudioTranscriber {
         HttpURLConnection conn = (HttpURLConnection) new URL(
                 "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
                 .openConnection();
+        String stage = "연결";
         try {
             conn.setRequestMethod("POST");
-            conn.setConnectTimeout(12000);
-            conn.setReadTimeout(30000);
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(60000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
             conn.setRequestProperty("x-goog-api-key", key);
             conn.setDoOutput(true);
+            stage = "음성 전송";
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(request.toString().getBytes(StandardCharsets.UTF_8));
             }
+            stage = "Gemini 응답 대기";
             int code = conn.getResponseCode();
             if (code == 429) throw new IllegalStateException("Gemini API 사용량 제한");
             if (code != 200) throw new IllegalStateException("음성 인식 HTTP " + code);
             ByteArrayOutputStream received = new ByteArrayOutputStream();
+            stage = "Gemini 응답 수신";
             try (InputStream in = conn.getInputStream()) {
                 byte[] buf = new byte[4096];
                 int n;
@@ -71,9 +81,27 @@ final class GeminiAudioTranscriber {
             if (text.isEmpty() || text.contains("[인식 실패]"))
                 throw new IllegalStateException("인식된 한국어 음성이 없음");
             return text;
+        } catch (SocketTimeoutException timeout) {
+            throw new IllegalStateException(stage + " 시간 초과 (네트워크 또는 Gemini 응답 지연)", timeout);
         } finally {
             conn.disconnect();
         }
+    }
+
+    private static byte[] downsample48kTo16k(byte[] pcm) {
+        // Three-sample averaging lowers bandwidth. A higher-quality resampler
+        // can replace this after field testing of M98 microphone output.
+        int samples = pcm.length / 2;
+        ByteArrayOutputStream out = new ByteArrayOutputStream(samples / 3 * 2 + 2);
+        for (int i = 0; i + 2 < samples; i += 3) {
+            int total = 0;
+            for (int j = 0; j < 3; j++) {
+                int at = (i + j) * 2;
+                total += (short)((pcm[at] & 255) | (pcm[at + 1] << 8));
+            }
+            le16(out, Math.round(total / 3f));
+        }
+        return out.toByteArray();
     }
 
     private static byte[] wav(byte[] pcm, int rate, int channels) throws Exception {
