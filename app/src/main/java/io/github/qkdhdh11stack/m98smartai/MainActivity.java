@@ -503,7 +503,7 @@ public class MainActivity extends Activity {
             if (conversationInterpretMode) stopConversationMode();
             else startConversationMode(false);
         });
-        broadcastModeButton = button("📺 TV·방송 통역 시작 (주변 소리)", translationPanel);
+        broadcastModeButton = button("📺 실시간 통역 시작 (주변 소리)", translationPanel);
         broadcastModeButton.setOnClickListener(v -> {
             if (conversationInterpretMode) stopConversationMode();
             else startConversationMode(true);
@@ -849,7 +849,7 @@ public class MainActivity extends Activity {
     }
 
     private void showRequestedFeature() {
-        String[] labels = {"AI 대화", "대화 통역", "TV·방송 통역",
+        String[] labels = {"AI 대화", "대화 통역", "실시간 통역",
                 "워치로 말하기", "사진 설명", "안경 연결", "AI 설정 · 소리 · 진단"};
         int screen = Math.max(0, Math.min(featureScreen, labels.length - 1));
         screenTitle.setText(labels[screen]);
@@ -1000,7 +1000,7 @@ public class MainActivity extends Activity {
         if (conversationModeButton != null)
             conversationModeButton.setText(broadcast ? "🗣 대화 통역 시작 (외국어 → 안경으로 한국어)" : "■ 대화 통역 종료");
         if (broadcastModeButton != null)
-            broadcastModeButton.setText(broadcast ? "■ TV·방송 통역 종료" : "📺 TV·방송 통역 시작 (주변 소리)");
+            broadcastModeButton.setText(broadcast ? "■ 실시간 통역 종료" : "📺 실시간 통역 시작 (주변 소리)");
         log((broadcast ? "TV·방송" : "대화") + " 통역 시작 · 전면 화면에서 한 문장씩 계속 듣기 · 한국어 TTS 출력");
         if (incomingRecognizer == null && !translationInProgress) startIncomingRecognition();
     }
@@ -1010,7 +1010,7 @@ public class MainActivity extends Activity {
         conversationInterpretMode = false;
         broadcastInterpretMode = false;
         if (conversationModeButton != null) conversationModeButton.setText("🗣 대화 통역 시작 (외국어 → 안경으로 한국어)");
-        if (broadcastModeButton != null) broadcastModeButton.setText("📺 TV·방송 통역 시작 (주변 소리)");
+        if (broadcastModeButton != null) broadcastModeButton.setText("📺 실시간 통역 시작 (주변 소리)");
         if (incomingRecognizer != null) releaseIncomingRecognizer();
     }
 
