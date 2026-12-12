@@ -98,6 +98,13 @@ public class MainActivity extends Activity {
     private StringBuilder conversationHistory = new StringBuilder();
     private String lastSpokenKorean = "";
     private boolean voiceCommandBusy;
+    private boolean aiFollowUpEnabled;
+    private SpeechRecognizer followUpRecognizer;
+    private int followUpGeneration;
+    private long followUpIdleDeadline;
+    private static final long FOLLOW_UP_TIMEOUT_MS = 20_000L;
+    private int conversationIdleGeneration;
+    private long conversationIdleDeadline;
     private Button conversationModeButton;
     private boolean visionInProgress;
     private GeminiVisionClient visionClient;
@@ -188,7 +195,11 @@ public class MainActivity extends Activity {
         speechOutput = new SpeechOutput(this, message -> main.post(() -> {
             if (disposed) return;
             log(message);
+            if (aiFollowUpEnabled && !conversationInterpretMode && "AI 음성 재생 완료".equals(message)) {
+                armAiFollowUp();
+            }
             if (conversationInterpretMode && "AI 음성 재생 완료".equals(message)) {
+                scheduleConversationIdle();
                 main.postDelayed(() -> {
                     if (conversationInterpretMode && incomingRecognizer == null && !translationInProgress && !disposed && appForeground)
                         startIncomingRecognition();
@@ -266,6 +277,7 @@ public class MainActivity extends Activity {
     }
 
     private void stopMicWhenLeavingScreen() {
+        stopAiFollowUp();
         if (!micActive) return;
         ++micSessionGeneration;
         micActive = false;
@@ -386,6 +398,7 @@ public class MainActivity extends Activity {
         talkButton.setAllCaps(false);
         talkButton.setBackground(rounded(Color.rgb(54, 91, 168), dp(18)));
         talkButton.setOnClickListener(v -> {
+            stopAiFollowUp();
             if (!isConnected || writeCharacteristic == null) {
                 log("안경 연결을 먼저 완료해 주세요.");
                 return;
@@ -980,8 +993,10 @@ public class MainActivity extends Activity {
             log("마이크 권한을 허용하고 통역 시작을 다시 눌러 줘.");
             return;
         }
+        stopAiFollowUp();
         conversationInterpretMode = true;
         broadcastInterpretMode = broadcast;
+        scheduleConversationIdle();
         if (conversationModeButton != null)
             conversationModeButton.setText(broadcast ? "🗣 대화 통역 시작 (외국어 → 안경으로 한국어)" : "■ 대화 통역 종료");
         if (broadcastModeButton != null)
@@ -991,6 +1006,7 @@ public class MainActivity extends Activity {
     }
 
     private void stopConversationMode() {
+        ++conversationIdleGeneration;
         conversationInterpretMode = false;
         broadcastInterpretMode = false;
         if (conversationModeButton != null) conversationModeButton.setText("🗣 대화 통역 시작 (외국어 → 안경으로 한국어)");
@@ -1045,6 +1061,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (isVisualQuestion(question)) {
+            aiFollowUpEnabled = true;
             captureForVoiceQuestion(question);
             return;
         }
@@ -1053,7 +1070,121 @@ public class MainActivity extends Activity {
             sendLastSpeechToWatch();
             return;
         }
+        aiFollowUpEnabled = true;
         askGemini(question);
+    }
+
+    /**
+     * One spoken invitation starts a foreground follow-up window.
+     * Silence expires after 20 seconds; recognition is not restarted after standby.
+     * Android chooses the input microphone, which might be the phone rather than M98.
+     */
+    private void armAiFollowUp() {
+        if (!aiFollowUpEnabled || disposed || !appForeground || conversationInterpretMode) return;
+        releaseFollowUpRecognizer();
+        followUpIdleDeadline = android.os.SystemClock.elapsedRealtime() + FOLLOW_UP_TIMEOUT_MS;
+        final int generation = ++followUpGeneration;
+        log("추가 질문 대기 · 20초 동안 '야! 안경' 없이 이어서 말할 수 있어.");
+        main.postDelayed(() -> {
+            if (generation == followUpGeneration && aiFollowUpEnabled &&
+                    android.os.SystemClock.elapsedRealtime() >= followUpIdleDeadline) {
+                stopAiFollowUp();
+                log("20초 무응답 · AI 대기 모드로 전환해 마이크를 종료했어.");
+            }
+        }, FOLLOW_UP_TIMEOUT_MS + 80L);
+        listenForFollowUp(generation);
+    }
+
+    private void listenForFollowUp(int generation) {
+        if (!aiFollowUpEnabled || generation != followUpGeneration || disposed ||
+                !appForeground || conversationInterpretMode) return;
+        if (android.os.SystemClock.elapsedRealtime() >= followUpIdleDeadline) {
+            stopAiFollowUp();
+            return;
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this) ||
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            stopAiFollowUp();
+            log("추가 질문 음성인식 불가 · 마이크 권한 또는 Android 인식 서비스를 확인해 줘.");
+            return;
+        }
+        try {
+            releaseFollowUpRecognizer();
+            followUpRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            followUpRecognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle b) {}
+                @Override public void onBeginningOfSpeech() {
+                    followUpIdleDeadline = android.os.SystemClock.elapsedRealtime() + FOLLOW_UP_TIMEOUT_MS;
+                }
+                @Override public void onRmsChanged(float dB) {}
+                @Override public void onBufferReceived(byte[] b) {}
+                @Override public void onEndOfSpeech() {}
+                @Override public void onError(int error) {
+                    releaseFollowUpRecognizer();
+                    retryFollowUp(generation);
+                }
+                @Override public void onResults(Bundle results) {
+                    ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    releaseFollowUpRecognizer();
+                    if (generation != followUpGeneration || !aiFollowUpEnabled) return;
+                    if (matches != null && !matches.isEmpty() && !matches.get(0).trim().isEmpty()) {
+                        String spoken = matches.get(0).trim();
+                        aiFollowUpEnabled = false; // Next turn rearms only after its answer.
+                        log("추가 질문 음성 인식: " + spoken);
+                        handleRecognizedGlassesSpeech(spoken);
+                    } else retryFollowUp(generation);
+                }
+                @Override public void onPartialResults(Bundle results) {}
+                @Override public void onEvent(int eventType, Bundle params) {}
+            });
+            Intent request = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            request.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            request.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR");
+            followUpRecognizer.startListening(request);
+        } catch (Exception e) {
+            releaseFollowUpRecognizer();
+            retryFollowUp(generation);
+        }
+    }
+
+    private void retryFollowUp(int generation) {
+        if (generation != followUpGeneration || !aiFollowUpEnabled) return;
+        if (android.os.SystemClock.elapsedRealtime() >= followUpIdleDeadline) {
+            stopAiFollowUp();
+            return;
+        }
+        main.postDelayed(() -> listenForFollowUp(generation), 900L);
+    }
+
+    private void releaseFollowUpRecognizer() {
+        if (followUpRecognizer != null) {
+            followUpRecognizer.destroy();
+            followUpRecognizer = null;
+        }
+    }
+
+    private void stopAiFollowUp() {
+        aiFollowUpEnabled = false;
+        ++followUpGeneration;
+        releaseFollowUpRecognizer();
+    }
+
+    private void pauseConversationIdle() {
+        ++conversationIdleGeneration;
+        conversationIdleDeadline = Long.MAX_VALUE; // Wait for translation and TTS to finish.
+    }
+
+    private void scheduleConversationIdle() {
+        if (!conversationInterpretMode) return;
+        conversationIdleDeadline = android.os.SystemClock.elapsedRealtime() + FOLLOW_UP_TIMEOUT_MS;
+        final int generation = ++conversationIdleGeneration;
+        main.postDelayed(() -> {
+            if (conversationInterpretMode && generation == conversationIdleGeneration &&
+                    android.os.SystemClock.elapsedRealtime() >= conversationIdleDeadline) {
+                log("20초 무응답 · 통역을 중단하고 대기 모드로 전환했어.");
+                stopConversationMode();
+            }
+        }, FOLLOW_UP_TIMEOUT_MS + 80L);
     }
 
     private void sendLastSpeechToWatch() {
@@ -1084,6 +1215,7 @@ public class MainActivity extends Activity {
                     outboundResult.setText(translated);
                     watchSpeechSender.speak(translated, code, (success, status) ->
                             main.post(() -> { if (!disposed) log(status); }));
+                    if (aiFollowUpEnabled) armAiFollowUp();
                 });
             } catch (Exception e) {
                 main.post(() -> { if (!disposed) log("워치 번역 실패: " + e.getMessage()); });
@@ -1473,6 +1605,11 @@ public class MainActivity extends Activity {
      * The microphone source is selected by Android and might be phone or BT headset.
      */
     private void startIncomingRecognition() {
+        if (conversationInterpretMode && android.os.SystemClock.elapsedRealtime() >= conversationIdleDeadline) {
+            log("20초 동안 추가 외국어가 없어 통역 대기 모드로 전환");
+            stopConversationMode();
+            return;
+        }
         if (incomingRecognizer != null || translationInProgress) {
             log("이전 통역을 완료하거나 음성인식이 끝난 뒤 다시 시도해 줘.");
             return;
@@ -1501,7 +1638,9 @@ public class MainActivity extends Activity {
             translationResult.setText("상대방 음성 기다리는 중 · " + lang);
             incomingRecognizer.setRecognitionListener(new RecognitionListener() {
                 @Override public void onReadyForSpeech(Bundle params) { log("상대방 음성인식 준비됨: " + lang); }
-                @Override public void onBeginningOfSpeech() {}
+                @Override public void onBeginningOfSpeech() {
+                    if (conversationInterpretMode) scheduleConversationIdle();
+                }
                 @Override public void onRmsChanged(float rmsdB) {}
                 @Override public void onBufferReceived(byte[] buffer) {}
                 @Override public void onEndOfSpeech() {}
@@ -1527,6 +1666,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     String spoken = matches.get(0).trim();
+                    if (conversationInterpretMode) pauseConversationIdle();
                     translationInput.setText(spoken);
                     log("상대방 말 인식됨 · Gemini 한국어 통역 시작");
                     translateText();
@@ -1582,7 +1722,11 @@ public class MainActivity extends Activity {
                     lastKoreanTranslation = translated;
                     appendConversationHistory(input, translated);
                     if (shareTranslationButton != null) shareTranslationButton.setEnabled(true);
-                    if (speechOutput != null) speechOutput.speak(translated);
+                    if (speechOutput != null && speechOutput.isReady()) {
+                        speechOutput.speak(translated);
+                    } else if (conversationInterpretMode) {
+                        scheduleConversationIdle();
+                    }
                 });
             } catch (Exception error) {
                 String reason = error.getMessage() == null ?
@@ -1594,6 +1738,7 @@ public class MainActivity extends Activity {
                 main.post(() -> {
                     translationInProgress = false;
                     if (translationButton != null) translationButton.setEnabled(true);
+                    if (conversationInterpretMode && lastKoreanTranslation.isEmpty()) scheduleConversationIdle();
                 });
             }
         }, "m98-translation").start();
@@ -2017,6 +2162,8 @@ public class MainActivity extends Activity {
     }
 
     private void disconnectInternal(boolean userInitiated) {
+        stopAiFollowUp();
+        stopConversationMode();
         if (userInitiated) {
             userRequestedDisconnect = true;
             reconnectGeneration++;
