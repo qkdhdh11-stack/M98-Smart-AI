@@ -1,6 +1,7 @@
 package io.github.qkdhdh11stack.m98smartai.wear;
 
 import android.content.Context;
+import android.content.Intent;
 import android.speech.tts.TextToSpeech;
 import android.media.AudioAttributes;
 import android.os.Handler;
@@ -15,6 +16,10 @@ import java.util.Locale;
 /** Receives explicit text-to-speech instructions from the paired phone app. */
 public final class WatchSpeechService extends WearableListenerService {
     public static final String PATH = "/m98/translate/speak/v1";
+    public static final String ACTION_TRANSLATION_UPDATED = "io.github.qkdhdh11stack.m98smartai.wear.TRANSLATION_UPDATED";
+    public static final String PREFS = "watch_translations";
+    public static final String KEY_TEXT = "last_text";
+    public static final String KEY_LANG = "last_language";
     private static final String TAG = "AIWatchSpeech";
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static TextToSpeech tts;
@@ -45,6 +50,11 @@ public final class WatchSpeechService extends WearableListenerService {
             }
             lastText = text;
             lastLocale = locale;
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(KEY_TEXT, text).putString(KEY_LANG, lang).apply();
+            Intent update = new Intent(ACTION_TRANSLATION_UPDATED);
+            update.setPackage(getPackageName());
+            sendBroadcast(update);
             main.post(() -> speak(getApplicationContext(), text, locale));
         } catch (Exception e) {
             Log.w(TAG, "Invalid voice message", e);
@@ -52,7 +62,21 @@ public final class WatchSpeechService extends WearableListenerService {
     }
 
     static boolean repeatLast(Context context) {
-        if (lastText == null || lastLocale == null) return false;
+        if (lastText == null || lastLocale == null) {
+            android.content.SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String text = prefs.getString(KEY_TEXT, "");
+            String lang = prefs.getString(KEY_LANG, "");
+            if (text.isEmpty()) return false;
+            lastText = text;
+            switch (lang) {
+                case "ja": lastLocale = Locale.JAPANESE; break;
+                case "en": lastLocale = Locale.ENGLISH; break;
+                case "zh": lastLocale = Locale.SIMPLIFIED_CHINESE; break;
+                case "vi": lastLocale = new Locale("vi"); break;
+                case "th": lastLocale = new Locale("th"); break;
+                default: return false;
+            }
+        }
         speak(context.getApplicationContext(), lastText, lastLocale);
         return true;
     }
