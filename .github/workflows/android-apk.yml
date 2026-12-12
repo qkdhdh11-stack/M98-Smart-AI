@@ -20,6 +20,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Test local wake phrase and offline responses
+        run: |
+          mkdir -p /tmp/m98-smoke
+          javac -encoding UTF-8 -d /tmp/m98-smoke \
+            app/src/main/java/io/github/qkdhdh11stack/m98smartai/WakePhrase.java \
+            app/src/main/java/io/github/qkdhdh11stack/m98smartai/OfflineQuickAnswer.java \
+            tests/WakePhraseSmokeTest.java
+          java -cp /tmp/m98-smoke io.github.qkdhdh11stack.m98smartai.WakePhraseSmokeTest
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
