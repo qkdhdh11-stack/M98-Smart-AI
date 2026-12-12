@@ -63,6 +63,8 @@ public class MainActivity extends Activity {
     private Button stopButton;
     private Button photoButton;
     private Button playButton;
+    private Button recognizeButton;
+    private LocalSpeechTranscriber transcriber;
     private Spinner volumeSelector;
     private static final float[] PLAYBACK_GAINS = {1f, 2f, 3f, 4f};
     private boolean micActive = false;
@@ -82,7 +84,7 @@ public class MainActivity extends Activity {
         } else {
             listBondedDevices();
         }
-        log("v0.3 음량 증폭 테스트: EYEVUE 연결 해제 후 시험해 주세요.");
+        log("v0.4 안경 음성 → 한국어 글자 실험: EYEVUE 종료 후 시험");
         log("개인 오디오/사진은 저장하지 않습니다. 임의 장치 초기화 명령을 사용하지 않습니다.");
     }
 
@@ -100,7 +102,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.rgb(248, 249, 251));
 
         TextView header = new TextView(this);
-        header.setText("M98 Smart AI · v0.3");
+        header.setText("M98 Smart AI · v0.4");
         header.setTextColor(Color.rgb(24, 36, 52));
         header.setTextSize(24f);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -159,6 +161,8 @@ public class MainActivity extends Activity {
 
         playButton = button("녹음한 말 듣기 (휴대폰 출력)", root);
         playButton.setOnClickListener(v -> playBufferedAudio());
+        recognizeButton = button("안경 음성 → 한국어 글자로 변환 (오프라인 실험)", root);
+        recognizeButton.setOnClickListener(v -> recognizeBufferedAudio());
         setControlsEnabled(false);
 
         TextView logTitle = new TextView(this);
@@ -217,6 +221,54 @@ public class MainActivity extends Activity {
                 });
             }
         }, "m98-offline-opus-player").start();
+    }
+
+    private void recognizeBufferedAudio() {
+        if (micActive || playbackInProgress) {
+            log("먼저 마이크 종료 / 음성 재생 완료 후 실행해 주세요.");
+            return;
+        }
+        if (transcriber != null && transcriber.isBusy()) {
+            log("인식 진행 중");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23 &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 111);
+            log("음성인식 권한을 허용한 뒤 버튼을 다시 눌러 주세요.");
+            return;
+        }
+        java.util.List<byte[]> frames = opusFrames.snapshot();
+        if (frames.isEmpty()) {
+            log("먼저 안경 마이크로 말하고 종료해 주세요.");
+            return;
+        }
+        log("오프라인 음성인식 준비: " + frames.size() + "프레임");
+        recognizeButton.setEnabled(false);
+        new Thread(() -> {
+            try {
+                OpusPcmDecoder.Result result = OpusPcmDecoder.decode(frames);
+                main.post(() -> {
+                    if (disposed) return;
+                    if (transcriber == null) {
+                        transcriber = new LocalSpeechTranscriber(this,
+                                new LocalSpeechTranscriber.Listener() {
+                            @Override public void message(String message) { log(message); }
+                            @Override public void finished() {
+                                if (recognizeButton != null) recognizeButton.setEnabled(true);
+                            }
+                        });
+                    }
+                    transcriber.start(result.pcm, result.sampleRate, result.channelCount);
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    log("음성인식용 Opus 디코딩 실패: " + e.getMessage());
+                    recognizeButton.setEnabled(true);
+                });
+            }
+        }, "m98-stt-decode").start();
     }
 
     private boolean hasBluetoothPermission() {
@@ -491,6 +543,9 @@ public class MainActivity extends Activity {
         if (photoButton != null) photoButton.setEnabled(enabled);
         if (playButton != null) playButton.setEnabled(enabled && !micActive && !playbackInProgress
                 && opusFrames.queueSize() > 0);
+        if (recognizeButton != null) recognizeButton.setEnabled(
+                enabled && !micActive && !playbackInProgress && opusFrames.queueSize() > 0
+                && (transcriber == null || !transcriber.isBusy()));
     }
 
     private void disconnect() {
@@ -531,6 +586,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         disposed = true;
+        if (transcriber != null) transcriber.stop();
         disconnect();
         super.onDestroy();
     }
