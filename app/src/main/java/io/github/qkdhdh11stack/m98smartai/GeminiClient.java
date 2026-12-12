@@ -178,6 +178,70 @@ final class GeminiClient {
         }
     }
 
+    /**
+     * User-initiated Korean -> local-language translation for spoken output.
+     * No automatic sending to bystanders, no automatic retries or background uploads.
+     */
+    synchronized String translateForSpeaking(String korean, String targetLanguage) throws Exception {
+        if (korean == null || korean.trim().isEmpty())
+            throw new IllegalArgumentException("한국어 문장을 입력해 주세요.");
+        if (korean.length() > 1600)
+            throw new IllegalArgumentException("입력 문장이 너무 깁니다.");
+        String target;
+        switch (targetLanguage) {
+            case "ja": target = "일본어"; break;
+            case "en": target = "영어"; break;
+            case "zh": target = "중국어(표준어, 간체)"; break;
+            case "vi": target = "베트남어"; break;
+            case "th": target = "태국어"; break;
+            default: throw new IllegalArgumentException("지원하지 않는 언어입니다.");
+        }
+        String key = getKey();
+        if (key.isEmpty()) throw new IllegalStateException("Gemini API 키가 없습니다.");
+        JSONObject payload = new JSONObject()
+                .put("contents", new JSONArray().put(new JSONObject()
+                        .put("role", "user")
+                        .put("parts", new JSONArray().put(new JSONObject().put("text",
+                                "다음 한국어 문장을 현지인에게 공손하게 말할 자연스러운 " + target +
+                                "로 번역해. 번역문만 출력하고 설명, 따옴표, 발음표기, 추가 문장은 쓰지 마.\\n" +
+                                korean.trim())))))
+                .put("generationConfig", new JSONObject().put("maxOutputTokens", 450));
+        HttpURLConnection connection = (HttpURLConnection) new URL(API_URL).openConnection();
+        try {
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(9000);
+            connection.setReadTimeout(14000);
+            connection.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            connection.setRequestProperty("x-goog-api-key", key);
+            connection.setDoOutput(true);
+            try (OutputStream os = connection.getOutputStream()) {
+                os.write(payload.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int status = connection.getResponseCode();
+            if (status == 429) throw new IllegalStateException("API 사용량 제한 · 유료 자동 전환 안 함");
+            if (status != 200) throw new IllegalStateException("현지어 번역 HTTP " + status);
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            try (InputStream is = connection.getInputStream()) {
+                byte[] block = new byte[4096];
+                int n;
+                while ((n = is.read(block)) != -1) {
+                    if (bytes.size() + n > 250000) throw new IllegalStateException("번역 응답 크기 제한");
+                    bytes.write(block, 0, n);
+                }
+            }
+            JSONArray candidates = new JSONObject(bytes.toString("UTF-8")).getJSONArray("candidates");
+            JSONArray parts = candidates.getJSONObject(0).getJSONObject("content").getJSONArray("parts");
+            StringBuilder result = new StringBuilder();
+            for (int i = 0; i < parts.length(); i++)
+                result.append(parts.getJSONObject(i).optString("text", ""));
+            String out = result.toString().trim();
+            if (out.isEmpty()) throw new IllegalStateException("빈 번역 결과");
+            return out;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     private static JSONObject content(String role, String text) throws Exception {
         return new JSONObject().put("role", role)
                 .put("parts", new JSONArray().put(new JSONObject().put("text", text)));
