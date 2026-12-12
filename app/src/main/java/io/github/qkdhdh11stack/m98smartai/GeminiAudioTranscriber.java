@@ -1,0 +1,104 @@
+package io.github.qkdhdh11stack.m98smartai;
+
+import android.util.Base64;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+/** Explicit opt-in cloud transcription of one already-recorded glasses clip. */
+final class GeminiAudioTranscriber {
+    static String transcribe(GeminiClient client, byte[] pcm, int rate, int channels)
+            throws Exception {
+        if (pcm == null || pcm.length == 0 || rate < 8000 || rate > 96000 ||
+                channels < 1 || channels > 2 || (pcm.length & 1) != 0)
+            throw new IllegalArgumentException("음성 데이터 형식 오류");
+        if (pcm.length > 2_500_000)
+            throw new IllegalArgumentException("클라우드 음성 인식은 최대 약 25초 녹음만 허용");
+        byte[] wav = wav(pcm, rate, channels);
+        String key = client.getKeyForAudioRequest();
+        if (key.isEmpty()) throw new IllegalStateException("Gemini API 키를 저장해 주세요.");
+        JSONObject audio = new JSONObject().put("inlineData",
+                new JSONObject().put("mimeType", "audio/wav")
+                        .put("data", Base64.encodeToString(wav, Base64.NO_WRAP)));
+        JSONObject prompt = new JSONObject().put("text",
+                "이 녹음에서 실제로 들리는 말을 한국어 문장으로 정확히 받아 적어 줘. " +
+                "번역하거나 요약하지 말고, 들리지 않는 내용은 추측하지 마. " +
+                "말소리가 없다면 [인식 실패]만 출력해. 받아쓴 문장만 출력해.");
+        JSONObject request = new JSONObject()
+                .put("contents", new JSONArray().put(new JSONObject()
+                        .put("role", "user")
+                        .put("parts", new JSONArray().put(audio).put(prompt))))
+                .put("generationConfig", new JSONObject().put("maxOutputTokens", 500));
+        HttpURLConnection conn = (HttpURLConnection) new URL(
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
+                .openConnection();
+        try {
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(30000);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setRequestProperty("x-goog-api-key", key);
+            conn.setDoOutput(true);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(request.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            if (code == 429) throw new IllegalStateException("Gemini API 사용량 제한");
+            if (code != 200) throw new IllegalStateException("음성 인식 HTTP " + code);
+            ByteArrayOutputStream received = new ByteArrayOutputStream();
+            try (InputStream in = conn.getInputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (received.size() + n > 250_000)
+                        throw new IllegalStateException("음성 인식 응답 크기 초과");
+                    received.write(buf, 0, n);
+                }
+            }
+            JSONArray candidates = new JSONObject(received.toString("UTF-8"))
+                    .getJSONArray("candidates");
+            JSONArray parts = candidates.getJSONObject(0).getJSONObject("content")
+                    .getJSONArray("parts");
+            StringBuilder answer = new StringBuilder();
+            for (int i = 0; i < parts.length(); i++)
+                answer.append(parts.getJSONObject(i).optString("text", ""));
+            String text = answer.toString().trim();
+            if (text.isEmpty() || text.contains("[인식 실패]"))
+                throw new IllegalStateException("인식된 한국어 음성이 없음");
+            return text;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static byte[] wav(byte[] pcm, int rate, int channels) throws Exception {
+        int dataSize = pcm.length;
+        ByteArrayOutputStream out = new ByteArrayOutputStream(44 + dataSize);
+        out.write("RIFF".getBytes(StandardCharsets.US_ASCII));
+        le32(out, dataSize + 36);
+        out.write("WAVEfmt ".getBytes(StandardCharsets.US_ASCII));
+        le32(out, 16);
+        le16(out, 1);
+        le16(out, channels);
+        le32(out, rate);
+        le32(out, rate * channels * 2);
+        le16(out, channels * 2);
+        le16(out, 16);
+        out.write("data".getBytes(StandardCharsets.US_ASCII));
+        le32(out, dataSize);
+        out.write(pcm);
+        return out.toByteArray();
+    }
+    private static void le16(ByteArrayOutputStream out, int x) {
+        out.write(x & 255); out.write((x >>> 8) & 255);
+    }
+    private static void le32(ByteArrayOutputStream out, int x) {
+        le16(out, x); le16(out, x >>> 16);
+    }
+    private GeminiAudioTranscriber() {}
+}
