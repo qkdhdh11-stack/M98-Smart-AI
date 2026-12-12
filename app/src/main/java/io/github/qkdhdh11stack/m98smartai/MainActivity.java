@@ -36,6 +36,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.EditText;
+import android.widget.CheckBox;
 import android.text.InputType;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -58,6 +59,13 @@ public class MainActivity extends Activity {
     private final ArrayDeque<BluetoothGattDescriptor> pendingNotifications = new ArrayDeque<>();
     private final ArrayList<BluetoothDevice> pairedDevices = new ArrayList<>();
     private BluetoothGatt gatt;
+    private BluetoothDevice lastSelectedDevice;
+    private CheckBox reconnectToggle;
+    private boolean userRequestedDisconnect = true;
+    private int reconnectAttempts = 0;
+    private int reconnectGeneration = 0;
+    private static final int MAX_RECONNECT_ATTEMPTS = 4;
+    private final long[] reconnectDelaysMs = {1500L, 3000L, 6000L, 12000L};
     private BluetoothGattCharacteristic writeCharacteristic;
     private boolean isConnected;
     private boolean disposed = false;
@@ -219,6 +227,19 @@ public class MainActivity extends Activity {
         Button reloadButton = button("페어링된 기기 새로고침", root);
         reloadButton.setOnClickListener(v -> listBondedDevices());
 
+        reconnectToggle = new CheckBox(this);
+        reconnectToggle.setText("연결이 끊기면 자동 재연결 (최대 4회 · 화면 켜진 앱)");
+        reconnectToggle.setTextColor(Color.rgb(48, 68, 95));
+        reconnectToggle.setChecked(false);
+        reconnectToggle.setOnCheckedChangeListener((button, checked) -> {
+            if (!checked) {
+                reconnectGeneration++;
+                reconnectAttempts = 0;
+                log("자동 재연결 중지");
+            }
+        });
+        root.addView(reconnectToggle);
+
         connectButton = button("안경 연결", root);
         connectButton.setOnClickListener(v -> {
             if (isConnected || gatt != null) disconnect();
@@ -316,7 +337,7 @@ public class MainActivity extends Activity {
             micActive = false;
             userStoppedMic = true;
             oneButtonTalkActive = false;
-            if (talkButton != null) talkButton.setText("AI와 대화 시작 (한 번 더 누르면 질문 종료)");
+            if (talkButton != null) talkButton.setText("🎙  야! 안경 · 말하기");
             sendCommand(new byte[]{0x56, 0x00}, "마이크 종료");
             setControlsEnabled(isConnected);
             log("수신 종료: 보관된 " + opusFrames.queueSize() + "프레임을 재생 버튼으로 확인");
@@ -810,15 +831,55 @@ public class MainActivity extends Activity {
             return;
         }
         disconnect();
+        userRequestedDisconnect = false;
+        reconnectAttempts = 0;
         BluetoothDevice device = pairedDevices.get(selected);
+        lastSelectedDevice = device;
         log("BLE 연결 시도: " + device.getName());
         status("연결 중...");
         try {
             gatt = device.connectGatt(this, false, callback, BluetoothDevice.TRANSPORT_LE);
-            if (gatt == null) log("connectGatt 실패");
+            if (gatt == null) {
+                log("connectGatt 실패");
+                scheduleReconnect();
+            }
         } catch (SecurityException e) {
             log("권한 오류: " + e.getMessage());
         }
+    }
+
+    private void scheduleReconnect() {
+        if (disposed || userRequestedDisconnect || lastSelectedDevice == null ||
+                reconnectToggle == null || !reconnectToggle.isChecked()) return;
+        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+            status("재연결 4회 실패 · 수동 연결 필요");
+            log("자동 재연결 종료: 배터리 절약을 위해 반복 중단");
+            return;
+        }
+        final int generation = ++reconnectGeneration;
+        final int attempt = ++reconnectAttempts;
+        final long delay = reconnectDelaysMs[attempt - 1];
+        status("안경 연결 해제 · 재연결 " + attempt + "/4 예정");
+        log("재연결 " + attempt + "/4 · 지연 " + delay + "ms");
+        main.postDelayed(() -> {
+            if (disposed || generation != reconnectGeneration ||
+                    userRequestedDisconnect || !reconnectToggle.isChecked() ||
+                    gatt != null || !hasBluetoothPermission()) return;
+            BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
+            BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+            if (adapter == null || !adapter.isEnabled()) {
+                status("Bluetooth 꺼짐 · 자동 재연결 중지");
+                return;
+            }
+            try {
+                status("재연결 시도 " + attempt + "/4");
+                gatt = lastSelectedDevice.connectGatt(this, false, callback,
+                        BluetoothDevice.TRANSPORT_LE);
+                if (gatt == null) scheduleReconnect();
+            } catch (SecurityException e) {
+                log("Bluetooth 재연결 권한 오류");
+            }
+        }, delay);
     }
 
     private final BluetoothGattCallback callback = new BluetoothGattCallback() {
@@ -828,6 +889,8 @@ public class MainActivity extends Activity {
                 if (status == BluetoothGatt.GATT_SUCCESS &&
                         newState == BluetoothProfile.STATE_CONNECTED) {
                     isConnected = true;
+                    reconnectGeneration++;
+                    reconnectAttempts = 0;
                     status("BLE 연결됨 · 서비스 탐색 중");
                     log("연결 성공. 서비스 검색...");
                     try {
@@ -838,7 +901,10 @@ public class MainActivity extends Activity {
                 } else {
                     log("연결 종료: GATT status=" + status + ", state=" + newState);
                     status("연결되지 않음");
-                    closeGatt(target);
+                    // Unexpected disconnect: clean the old GATT without marking it user initiated.
+                    boolean shouldRetry = !userRequestedDisconnect;
+                    disconnectInternal(false);
+                    if (shouldRetry) scheduleReconnect();
                 }
             });
         }
@@ -1057,6 +1123,15 @@ public class MainActivity extends Activity {
     }
 
     private void disconnect() {
+        disconnectInternal(true);
+    }
+
+    private void disconnectInternal(boolean userInitiated) {
+        if (userInitiated) {
+            userRequestedDisconnect = true;
+            reconnectGeneration++;
+            reconnectAttempts = 0;
+        }
         BluetoothGatt old = gatt;
         gatt = null;
         isConnected = false;
