@@ -814,12 +814,29 @@ public class MainActivity extends Activity {
             }
             return;
         }
-        if (source.equals(PHOTO_NOTIFY) && bytes.length > 6 && bytes[0] == 0x52 &&
-                bytes[1] == 0x58 && (bytes[2] & 0xff) == 0x01) {
+        if (source.equals(PHOTO_NOTIFY) && bytes.length > 4 &&
+                (bytes[0] & 255) == 0x52 && (bytes[1] & 255) == 0x58) {
+            if (android.os.SystemClock.elapsedRealtime() > captureEndElapsed) return;
             photoPackets++;
-            if (photoPackets % 10 == 1) {
-                main.post(() -> log("저해상도 JPEG 조각 수신: " + photoPackets +
-                        " (이미지 복원 미구현)"));
+            BleJpegAssembler.Result image = photoAssembler.accept(bytes);
+            if (image != null) {
+                captureEndElapsed = 0;
+                main.post(() -> {
+                    if (disposed) return;
+                    selectedJpeg = image.jpeg;
+                    photoPreview.setImageBitmap(image.bitmap);
+                    photoStatus.setText("안경 JPEG 복원 성공: " +
+                            image.bitmap.getWidth() + "x" + image.bitmap.getHeight() +
+                            " · " + image.packetCount + "패킷 · RAM만 사용");
+                    photoAnalyzeButton.setEnabled(!visionInProgress);
+                    log("안경 사진 복원 성공. AI 전송은 별도 버튼을 눌러야 해.");
+                });
+            } else if (photoPackets % 50 == 1) {
+                final int count = photoPackets;
+                main.post(() -> {
+                    if (!disposed) photoStatus.setText(
+                            "BLE 사진 수신: " + count + "패킷 · " + photoAssembler.getStatus());
+                });
             }
             return;
         }
@@ -901,6 +918,8 @@ public class MainActivity extends Activity {
         writeCharacteristic = null;
         pendingNotifications.clear();
         opusFrames.clear();
+        photoAssembler.reset();
+        captureEndElapsed = 0;
         micActive = false;
         userStoppedMic = true;
         oneButtonTalkActive = false;
@@ -935,6 +954,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         disposed = true;
+        selectedJpeg = null;
+        captureEndElapsed = 0;
         dialogueGeneration++;
         if (transcriber != null) transcriber.stop();
         if (routeMonitor != null) routeMonitor.close();
