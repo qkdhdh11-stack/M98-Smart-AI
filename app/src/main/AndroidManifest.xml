@@ -10,6 +10,7 @@
     <application
         android:allowBackup="false"
         android:label="재훈이안경"
+        android:icon="@drawable/ic_jaehoon_glasses"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true">
