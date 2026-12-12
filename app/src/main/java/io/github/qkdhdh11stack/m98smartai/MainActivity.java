@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
     private int reconnectGeneration = 0;
     private static final int MAX_RECONNECT_ATTEMPTS = 4;
     private final long[] reconnectDelaysMs = {1500L, 3000L, 6000L, 12000L};
+    private int connectionAttemptGeneration = 0;
     private BluetoothGattCharacteristic writeCharacteristic;
     private boolean isConnected;
     private boolean disposed = false;
@@ -842,10 +843,23 @@ public class MainActivity extends Activity {
             if (gatt == null) {
                 log("connectGatt 실패");
                 scheduleReconnect();
+            } else {
+                scheduleConnectionTimeout(gatt);
             }
         } catch (SecurityException e) {
             log("권한 오류: " + e.getMessage());
         }
+    }
+
+    private void scheduleConnectionTimeout(BluetoothGatt expected) {
+        final int generation = ++connectionAttemptGeneration;
+        main.postDelayed(() -> {
+            if (disposed || generation != connectionAttemptGeneration ||
+                    gatt != expected || isConnected || userRequestedDisconnect) return;
+            log("BLE 연결 제한시간 15초 초과");
+            disconnectInternal(false);
+            scheduleReconnect();
+        }, 15000L);
     }
 
     private void scheduleReconnect() {
@@ -876,6 +890,7 @@ public class MainActivity extends Activity {
                 gatt = lastSelectedDevice.connectGatt(this, false, callback,
                         BluetoothDevice.TRANSPORT_LE);
                 if (gatt == null) scheduleReconnect();
+                else scheduleConnectionTimeout(gatt);
             } catch (SecurityException e) {
                 log("Bluetooth 재연결 권한 오류");
             }
@@ -889,6 +904,7 @@ public class MainActivity extends Activity {
                 if (status == BluetoothGatt.GATT_SUCCESS &&
                         newState == BluetoothProfile.STATE_CONNECTED) {
                     isConnected = true;
+                    connectionAttemptGeneration++;
                     reconnectGeneration++;
                     reconnectAttempts = 0;
                     status("BLE 연결됨 · 서비스 탐색 중");
@@ -1133,6 +1149,7 @@ public class MainActivity extends Activity {
             reconnectAttempts = 0;
         }
         BluetoothGatt old = gatt;
+        connectionAttemptGeneration++;
         gatt = null;
         isConnected = false;
         writeCharacteristic = null;
