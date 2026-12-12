@@ -511,8 +511,12 @@ public class MainActivity extends Activity {
         outboundPanel.addView(outboundLanguageSelector,
                 new LinearLayout.LayoutParams(-1, dp(56)));
         autoWatchSpeakCheck = new android.widget.CheckBox(this);
-        autoWatchSpeakCheck.setText("⌚ 번역 완료 시 워치7에 현지어 텍스트 자동 전송 (음성은 워치 버튼으로)");
-        autoWatchSpeakCheck.setChecked(true);
+        autoWatchSpeakCheck.setText("⌚ 내 말 → 현지어 번역 → 워치 전송 사용");
+        autoWatchSpeakCheck.setChecked(getPreferences(MODE_PRIVATE).getBoolean("watch_send_opt_in", false));
+        autoWatchSpeakCheck.setOnCheckedChangeListener((buttonView, checked) -> {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("watch_send_opt_in", checked).apply();
+            log(checked ? "내 말 워치 전송 사용" : "내 말 워치 전송 꺼짐 · 일반 AI 대화 유지");
+        });
         autoWatchSpeakCheck.setTextColor(Color.rgb(25, 66, 100));
         outboundPanel.addView(autoWatchSpeakCheck);
         outboundInput = new EditText(this);
@@ -527,10 +531,10 @@ public class MainActivity extends Activity {
         outboundInput.setOnFocusChangeListener(scrollAboveKeyboard);
         outboundTranslationButton = button("Gemini 번역 → 안경에서 현지어로 말하기", outboundPanel);
         outboundTranslationButton.setOnClickListener(v -> translateAndSpeakOutbound());
-        glassesToWatchButton = button("🎤 안경 녹음 → AI 번역 → 워치7에서 현지어 말하기", outboundPanel);
+        glassesToWatchButton = button("🎤 안경 녹음 → 현지어 번역 → 워치7에 텍스트 보내기", outboundPanel);
         glassesToWatchButton.setOnClickListener(v -> speakRecordedGlassesOnWatch());
         TextView clipHelp = new TextView(this);
-        clipHelp.setText("자동 워치 전송을 켜면 안경 녹음 종료 후 Gemini가 번역한 현지어를 워치에 표시해 줘. 워치에서 🔊 말하기를 누를 때만 음성이 나와. 상시 녹음은 하지 않아.");
+        clipHelp.setText("평소에는 꺼두고 필요할 때만 켜줘. 켜면 내 안경 녹음 종료 후 현지어를 워치에 표시해 줘. 워치 소리는 🔊 말하기를 눌렀을 때만 나와.");
         clipHelp.setTextColor(Color.rgb(85, 101, 118));
         outboundPanel.addView(clipHelp);
 
