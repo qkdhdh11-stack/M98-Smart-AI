@@ -68,6 +68,8 @@ public class MainActivity extends Activity {
     private Button photoButton;
     private Button playButton;
     private Button recognizeButton;
+    private Button talkButton;
+    private boolean oneButtonTalkActive;
     private Button askButton;
     private EditText promptInput;
     private EditText apiKeyInput;
@@ -151,6 +153,45 @@ public class MainActivity extends Activity {
             else connectSelected();
         });
 
+        talkButton = button("AI와 대화 시작 (한 번 더 누르면 질문 종료)", root);
+        talkButton.setOnClickListener(v -> {
+            if (!isConnected || writeCharacteristic == null) {
+                log("안경 연결을 먼저 완료해 주세요.");
+                return;
+            }
+            if (playbackInProgress || aiRequestInProgress) {
+                log("오디오 재생/AI 처리 중이야. 잠시 뒤 다시 눌러 줘.");
+                return;
+            }
+            if (!oneButtonTalkActive) {
+                if (transcriber != null && transcriber.isBusy()) {
+                    log("음성인식 중에는 다음 입력을 시작할 수 없어.");
+                    return;
+                }
+                oneButtonTalkActive = true;
+                opusFrames.clear();
+                audioPackets = 0;
+                micActive = true;
+                userStoppedMic = false;
+                dialogueGeneration++;
+                if (speechOutput != null) speechOutput.stop();
+                sendCommand(new byte[]{0x57, 0x00}, "AI 질문 시작");
+                talkButton.setText("질문 끝내기 · AI에게 전달");
+                setControlsEnabled(isConnected);
+                log("안경 마이크로 질문하고 버튼을 다시 누르면 인식 시작");
+            } else {
+                oneButtonTalkActive = false;
+                micActive = false;
+                userStoppedMic = true;
+                sendCommand(new byte[]{0x56, 0x00}, "AI 질문 종료");
+                talkButton.setText("AI와 대화 시작 (한 번 더 누르면 질문 종료)");
+                setControlsEnabled(isConnected);
+                main.postDelayed(() -> {
+                    if (!disposed && isConnected && !micActive) recognizeBufferedAudio();
+                }, 450L);
+            }
+        });
+
         startButton = button("안경 마이크 시작", root);
         startButton.setOnClickListener(v -> {
             if (playbackInProgress) {
@@ -171,6 +212,8 @@ public class MainActivity extends Activity {
         stopButton.setOnClickListener(v -> {
             micActive = false;
             userStoppedMic = true;
+            oneButtonTalkActive = false;
+            if (talkButton != null) talkButton.setText("AI와 대화 시작 (한 번 더 누르면 질문 종료)");
             sendCommand(new byte[]{0x56, 0x00}, "마이크 종료");
             setControlsEnabled(isConnected);
             log("수신 종료: 보관된 " + opusFrames.queueSize() + "프레임을 재생 버튼으로 확인");
@@ -700,6 +743,8 @@ public class MainActivity extends Activity {
     }
 
     private void setControlsEnabled(boolean enabled) {
+        if (talkButton != null) talkButton.setEnabled(enabled && !playbackInProgress
+                && !aiRequestInProgress);
         if (startButton != null) startButton.setEnabled(enabled);
         if (stopButton != null) stopButton.setEnabled(enabled);
         if (photoButton != null) photoButton.setEnabled(enabled);
@@ -719,6 +764,8 @@ public class MainActivity extends Activity {
         opusFrames.clear();
         micActive = false;
         userStoppedMic = true;
+        oneButtonTalkActive = false;
+        if (talkButton != null) talkButton.setText("AI와 대화 시작 (한 번 더 누르면 질문 종료)");
         setControlsEnabled(false);
         if (old != null) {
             try {
