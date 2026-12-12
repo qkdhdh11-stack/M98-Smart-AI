@@ -937,7 +937,8 @@ public class MainActivity extends Activity {
             try {
                 OpusPcmDecoder.Result pcm = OpusPcmDecoder.decode(frames);
                 String recognized = GeminiAudioTranscriber.transcribe(
-                        gemini, pcm.pcm, pcm.sampleRate, pcm.channelCount);
+                        gemini, pcm.pcm, pcm.sampleRate, pcm.channelCount,
+                        stage -> main.post(() -> { if (!disposed) log("음성 진단 · " + stage); }));
                 main.post(() -> {
                     if (disposed) return;
                     if (promptInput != null) promptInput.setText(recognized);
@@ -1058,7 +1059,8 @@ public class MainActivity extends Activity {
             try {
                 OpusPcmDecoder.Result audio = OpusPcmDecoder.decode(frames);
                 String recognized = GeminiAudioTranscriber.transcribe(
-                        gemini, audio.pcm, audio.sampleRate, audio.channelCount);
+                        gemini, audio.pcm, audio.sampleRate, audio.channelCount,
+                        stage -> main.post(() -> { if (!disposed) log("워치 통역 음성 진단 · " + stage); }));
                 String translated = gemini.translateForSpeaking(recognized, language);
                 main.post(() -> {
                     if (disposed) return;
