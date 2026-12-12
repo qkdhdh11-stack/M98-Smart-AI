@@ -40,7 +40,7 @@ final class OpusFrameBuffer {
                 (packet[0] & 0xff) != 0xAC || (packet[1] & 0xff) != 0x55 ||
                 (packet[4] & 0xff) != 0x46) return false;
         int count = ((packet[2] & 0xff) << 8) | (packet[3] & 0xff);
-        if (count != PACKET_BYTES - 3) return false;
+        if (count != PACKET_BYTES - 4) return false;
         int sum = 0;
         for (int i = 4; i < packet.length - 1; i++) sum = (sum + (packet[i] & 0xff)) & 0xff;
         return sum == (packet[packet.length - 1] & 0xff);
