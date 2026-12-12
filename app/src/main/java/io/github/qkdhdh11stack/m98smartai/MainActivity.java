@@ -110,6 +110,9 @@ public class MainActivity extends Activity {
     private TextView translationResult;
     private Button translationButton;
     private boolean translationInProgress;
+    private WatchTranslationNotifier watchNotifier;
+    private String lastKoreanTranslation = "";
+    private Button shareTranslationButton;
     private boolean oneButtonTalkActive;
     private Button askButton;
     private EditText promptInput;
@@ -137,6 +140,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         gemini = new GeminiClient(this);
         visionClient = new GeminiVisionClient(this);
+        watchNotifier = new WatchTranslationNotifier(this);
         buildUi();
         speechOutput = new SpeechOutput(this, message -> main.post(() -> {
             if (!disposed) log(message);
@@ -319,6 +323,22 @@ public class MainActivity extends Activity {
         translationResult.setTextColor(Color.rgb(25, 66, 100));
         translationResult.setPadding(dp(8), dp(8), dp(8), dp(8));
         translationPanel.addView(translationResult);
+        shareTranslationButton = button("⌚ 워치7에서 번역 보기 (수동 알림)", translationPanel);
+        shareTranslationButton.setEnabled(false);
+        shareTranslationButton.setOnClickListener(v -> {
+            if (lastKoreanTranslation.isEmpty()) {
+                log("먼저 번역을 완료해 줘.");
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 33 && !watchNotifier.hasPermission()) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 112);
+                log("알림 권한을 허용한 뒤 워치 전송 버튼을 다시 눌러 줘.");
+                return;
+            }
+            if (watchNotifier.showTranslation(lastKoreanTranslation)) {
+                log("한국어 번역을 휴대폰 알림으로 보냄. 워치 수신은 Galaxy Wearable 알림 설정에 따라 달라.");
+            } else log("번역 알림을 표시하지 못했어.");
+        });
 
         photosPanel = collapsibleSection(root, "사진 · 사물 알아보기", false);
         diagnosticsPanel = collapsibleSection(root, "개발자 테스트 · 상세 기능", false);
@@ -771,6 +791,8 @@ public class MainActivity extends Activity {
             return;
         }
         translationInProgress = true;
+        lastKoreanTranslation = "";
+        if (shareTranslationButton != null) shareTranslationButton.setEnabled(false);
         translationButton.setEnabled(false);
         translationResult.setText("한국어 번역 요청 중...");
         new Thread(() -> {
@@ -779,6 +801,8 @@ public class MainActivity extends Activity {
                 main.post(() -> {
                     if (disposed) return;
                     translationResult.setText(translated);
+                    lastKoreanTranslation = translated;
+                    if (shareTranslationButton != null) shareTranslationButton.setEnabled(true);
                     if (speechOutput != null) speechOutput.speak(translated);
                 });
             } catch (Exception error) {
