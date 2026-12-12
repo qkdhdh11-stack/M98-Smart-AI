@@ -120,6 +120,8 @@ public class MainActivity extends Activity {
     private TextView translationResult;
     private Button translationButton;
     private Button outboundTranslationButton;
+    private Button glassesToWatchButton;
+    private boolean glassesToWatchBusy;
     private Spinner outboundLanguageSelector;
     private EditText outboundInput;
     private TextView outboundResult;
@@ -498,6 +500,13 @@ public class MainActivity extends Activity {
         outboundInput.setOnFocusChangeListener(scrollAboveKeyboard);
         outboundTranslationButton = button("Gemini 번역 → 안경에서 현지어로 말하기", outboundPanel);
         outboundTranslationButton.setOnClickListener(v -> translateAndSpeakOutbound());
+        glassesToWatchButton = button("🎤 안경 녹음 → AI 번역 → 워치7에서 현지어 말하기", outboundPanel);
+        glassesToWatchButton.setOnClickListener(v -> speakRecordedGlassesOnWatch());
+        TextView clipHelp = new TextView(this);
+        clipHelp.setText("안경 마이크 시작·종료로 먼저 말한 뒤 이 버튼을 눌러 줘. 녹음된 음성을 Gemini 서버로 전송해 한국어 받아쓰기와 현지어 번역을 수행해. 자동 상시 녹음은 하지 않아.");
+        clipHelp.setTextColor(Color.rgb(85, 101, 118));
+        outboundPanel.addView(clipHelp);
+
         outboundResult = new TextView(this);
         outboundResult.setText("현지어 번역이 여기에 표시돼.");
         outboundResult.setTextColor(Color.rgb(25, 66, 100));
@@ -1020,6 +1029,62 @@ public class MainActivity extends Activity {
                 });
             }
         }, "m98-stt-decode").start();
+    }
+
+    /** User opt-in: recorded glasses Korean -> Gemini ASR -> translation -> Watch TTS. */
+    private void speakRecordedGlassesOnWatch() {
+        if (glassesToWatchBusy || outboundInProgress || micActive || playbackInProgress) {
+            log("안경 마이크 녹음을 종료한 뒤 실행해 줘.");
+            return;
+        }
+        if (!gemini.hasKey()) {
+            log("Gemini API 키를 먼저 저장해 줘.");
+            return;
+        }
+        java.util.List<byte[]> frames = opusFrames.snapshot();
+        if (frames.isEmpty()) {
+            log("먼저 개발자 테스트에서 안경 마이크로 한국어를 녹음해 줘.");
+            return;
+        }
+        final String[] codes = {"ja", "en", "zh", "vi", "th"};
+        int choice = outboundLanguageSelector.getSelectedItemPosition();
+        if (choice < 0 || choice >= codes.length) return;
+        final String language = codes[choice];
+        glassesToWatchBusy = true;
+        glassesToWatchButton.setEnabled(false);
+        outboundResult.setText("안경 녹음 → 한국어 음성인식 → " +
+                outboundLanguageSelector.getSelectedItem() + " 번역 중...");
+        new Thread(() -> {
+            try {
+                OpusPcmDecoder.Result audio = OpusPcmDecoder.decode(frames);
+                String recognized = GeminiAudioTranscriber.transcribe(
+                        gemini, audio.pcm, audio.sampleRate, audio.channelCount);
+                String translated = gemini.translateForSpeaking(recognized, language);
+                main.post(() -> {
+                    if (disposed) return;
+                    outboundInput.setText(recognized);
+                    outboundResult.setText(translated);
+                    lastOutboundText = translated;
+                    lastOutboundCode = language;
+                    log("안경 음성 인식: " + recognized);
+                    watchSpeechSender.speak(translated, language, (success, status) ->
+                            main.post(() -> { if (!disposed) log(status); }));
+                });
+            } catch (Exception e) {
+                String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                main.post(() -> {
+                    if (!disposed) {
+                        outboundResult.setText("안경 음성 → 워치 통역 실패: " + msg);
+                        log("통역 실패: " + msg);
+                    }
+                });
+            } finally {
+                main.post(() -> {
+                    glassesToWatchBusy = false;
+                    if (glassesToWatchButton != null) glassesToWatchButton.setEnabled(true);
+                });
+            }
+        }, "m98-glasses-to-watch-translation").start();
     }
 
     private void translateAndSpeakOutbound() {
