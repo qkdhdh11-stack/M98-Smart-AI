@@ -104,6 +104,8 @@ public class MainActivity extends Activity {
     private Button playButton;
     private Button recognizeButton;
     private Button systemRecognizeButton;
+    private Button geminiRecognizeButton;
+    private boolean geminiSpeechBusy;
     private Button talkButton;
     private LinearLayout diagnosticsPanel;
     private TextView diagnosticsView;
@@ -618,6 +620,10 @@ public class MainActivity extends Activity {
         recognizeButton.setOnClickListener(v -> recognizeBufferedAudio(false));
         systemRecognizeButton = button("기본 음성인식 엔진으로 재시험 (인터넷 처리 가능)", diagnosticsPanel);
         systemRecognizeButton.setOnClickListener(v -> recognizeBufferedAudio(true));
+        // Explicit opt-in: sends the recorded clip to Gemini. No background upload.
+        geminiRecognizeButton = button("☁ 안경 음성 → Gemini 한국어 받아쓰기 (녹음 전송)", diagnosticsPanel);
+        geminiRecognizeButton.setOnClickListener(v -> recognizeWithGemini());
+
 
         // Advanced API key settings come AFTER the clearly visible question field.
         TextView assistantTitle = new TextView(this);
@@ -878,6 +884,53 @@ public class MainActivity extends Activity {
                 });
             }
         }, "m98-offline-opus-player").start();
+    }
+
+    /** Opt-in transcription of buffered glasses audio using the existing Gemini key.
+     * Text is placed in the prompt box for review, not automatically sent as an AI question.
+     */
+    private void recognizeWithGemini() {
+        if (micActive || playbackInProgress || geminiSpeechBusy) {
+            log("녹음과 재생을 마친 뒤 음성 인식을 실행해 줘.");
+            return;
+        }
+        if (!gemini.hasKey()) {
+            log("Gemini API 키를 먼저 저장해 줘.");
+            return;
+        }
+        java.util.List<byte[]> frames = opusFrames.snapshot();
+        if (frames.isEmpty()) {
+            log("안경 마이크로 말한 뒤 마이크 종료를 눌러 줘.");
+            return;
+        }
+        geminiSpeechBusy = true;
+        geminiRecognizeButton.setEnabled(false);
+        log("클라우드 음성 인식 시작 · 사용자가 누른 이번 녹음만 Gemini로 전송");
+        new Thread(() -> {
+            try {
+                OpusPcmDecoder.Result pcm = OpusPcmDecoder.decode(frames);
+                String recognized = GeminiAudioTranscriber.transcribe(
+                        gemini, pcm.pcm, pcm.sampleRate, pcm.channelCount);
+                main.post(() -> {
+                    if (disposed) return;
+                    if (promptInput != null) promptInput.setText(recognized);
+                    log("안경 음성 인식 성공: " + recognized);
+                    if (conversationView != null)
+                        conversationView.setText("인식한 말: " + recognized +
+                                "\\n내용을 확인한 뒤 Gemini 질문 버튼을 눌러 줘.");
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (!disposed) log("Gemini 음성 인식 실패: " +
+                            (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+                });
+            } finally {
+                main.post(() -> {
+                    geminiSpeechBusy = false;
+                    if (geminiRecognizeButton != null) geminiRecognizeButton.setEnabled(true);
+                });
+            }
+        }, "m98-opt-in-gemini-audio").start();
     }
 
     private void recognizeBufferedAudio() {
