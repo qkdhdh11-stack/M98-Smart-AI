@@ -250,12 +250,12 @@ public class MainActivity extends Activity {
         toggle.setAllCaps(false);
         toggle.setTextSize(15);
         toggle.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        toggle.setTextColor(Color.rgb(34, 59, 88));
-        toggle.setBackground(rounded(Color.rgb(235, 241, 248), dp(14)));
+        toggle.setTextColor(Color.rgb(223, 228, 237));
+        toggle.setBackground(rounded(Color.rgb(33, 37, 46), dp(14)));
         LinearLayout contents = new LinearLayout(this);
         contents.setOrientation(LinearLayout.VERTICAL);
         contents.setPadding(dp(12), dp(8), dp(12), dp(12));
-        contents.setBackground(rounded(Color.WHITE, dp(14)));
+        contents.setBackground(rounded(Color.rgb(22, 24, 30), dp(14)));
         contents.setVisibility(initiallyOpen ? View.VISIBLE : View.GONE);
         parent.addView(contents, new LinearLayout.LayoutParams(-1, -2));
         toggle.setText((initiallyOpen ? "▾  " : "▸  ") + label);
@@ -332,20 +332,20 @@ public class MainActivity extends Activity {
         screenRoot = root;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(18), dp(18), dp(24));
-        root.setBackgroundColor(Color.rgb(247, 250, 253));
+        root.setBackgroundColor(Color.rgb(9, 10, 13));
 
         screenBackButton = button("‹  전체 메뉴", root);
         screenBackButton.setAllCaps(false);
         screenBackButton.setOnClickListener(v -> finish());
         screenTitle = new TextView(this);
         screenTitle.setTextSize(25);
-        screenTitle.setTextColor(Color.rgb(32, 48, 77));
+        screenTitle.setTextColor(Color.rgb(223, 228, 237));
         screenTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         screenTitle.setPadding(dp(4), dp(12), dp(4), dp(20));
         root.addView(screenTitle);
         TextView header = new TextView(this);
         header.setText("AI안경");
-        header.setTextColor(Color.rgb(24, 36, 52));
+        header.setTextColor(Color.rgb(223, 228, 237));
         header.setTextSize(29f);
         header.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -353,7 +353,7 @@ public class MainActivity extends Activity {
 
         TextView tagline = new TextView(this);
         tagline.setText("야! 안경  ·  내 손안의 AI 비서");
-        tagline.setTextColor(Color.rgb(91, 110, 130));
+        tagline.setTextColor(Color.rgb(165, 172, 187));
         tagline.setTextSize(14f);
         root.addView(tagline, new LinearLayout.LayoutParams(-1, dp(36)));
 
@@ -361,8 +361,8 @@ public class MainActivity extends Activity {
         statusView.setText("연결되지 않음");
         statusView.setTextSize(16f);
         statusView.setPadding(dp(14), dp(14), dp(14), dp(14));
-        statusView.setTextColor(Color.rgb(26, 64, 93));
-        statusView.setBackground(rounded(Color.rgb(232, 243, 249), dp(16)));
+        statusView.setTextColor(Color.rgb(223, 228, 237));
+        statusView.setBackground(rounded(Color.rgb(27, 33, 42), dp(16)));
         root.addView(statusView, new LinearLayout.LayoutParams(-1, -2));
 
         deviceSelector = new Spinner(this);
@@ -373,7 +373,7 @@ public class MainActivity extends Activity {
 
         reconnectToggle = new CheckBox(this);
         reconnectToggle.setText("연결이 끊기면 자동 재연결 (최대 4회 · 화면 켜진 앱)");
-        reconnectToggle.setTextColor(Color.rgb(48, 68, 95));
+        reconnectToggle.setTextColor(Color.rgb(223, 228, 237));
         reconnectToggle.setChecked(false);
         reconnectToggle.setOnCheckedChangeListener((button, checked) -> {
             if (!checked) {
@@ -393,7 +393,7 @@ public class MainActivity extends Activity {
         TextView callout = new TextView(this);
         callout.setText("말 걸기");
         callout.setTextSize(18);
-        callout.setTextColor(Color.rgb(27, 42, 67));
+        callout.setTextColor(Color.rgb(223, 228, 237));
         callout.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         callout.setPadding(0, dp(20), 0, dp(6));
         root.addView(callout);
@@ -401,7 +401,7 @@ public class MainActivity extends Activity {
         talkButton.setTextColor(Color.WHITE);
         talkButton.setTextSize(19f);
         talkButton.setAllCaps(false);
-        talkButton.setBackground(rounded(Color.rgb(54, 91, 168), dp(18)));
+        talkButton.setBackground(rounded(Color.rgb(61, 88, 145), dp(18)));
         talkButton.setOnClickListener(v -> {
             stopAiFollowUp();
             if (!isConnected || writeCharacteristic == null) {
@@ -449,7 +449,7 @@ public class MainActivity extends Activity {
         promptLabel.setText("✏️ AI에게 질문 입력 · 이 아래 큰 칸을 눌러 주세요");
         promptLabel.setTextSize(17f);
         promptLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        promptLabel.setTextColor(Color.rgb(27, 42, 67));
+        promptLabel.setTextColor(Color.rgb(165, 172, 187));
         promptLabel.setPadding(dp(10), dp(18), dp(6), dp(12));
         root.addView(promptLabel);
         promptInput = new EditText(this);
@@ -459,9 +459,11 @@ public class MainActivity extends Activity {
         promptInput.setTextSize(17f);
         promptInput.setGravity(Gravity.TOP | Gravity.START);
         promptInput.setPadding(dp(14), dp(14), dp(14), dp(14));
-        GradientDrawable inputFrame = rounded(Color.WHITE, dp(12));
-        inputFrame.setStroke(dp(2), Color.rgb(54, 91, 168));
+        GradientDrawable inputFrame = rounded(Color.rgb(24, 26, 33), dp(12));
+        inputFrame.setStroke(dp(2), Color.rgb(61, 88, 145));
         promptInput.setBackground(inputFrame);
+        promptInput.setTextColor(Color.rgb(238, 241, 245));
+        promptInput.setHintTextColor(Color.rgb(143, 151, 166));
         root.addView(promptInput, new LinearLayout.LayoutParams(-1, dp(112)));
         // Keep editable fields visible above Samsung / Google keyboard on focus.
         View.OnFocusChangeListener scrollAboveKeyboard = (view, hasFocus) -> {
@@ -484,7 +486,7 @@ public class MainActivity extends Activity {
         translationPanel = collapsibleSection(root, "여행 번역 · 한국어로 듣기", false);
         TextView translationInfo = new TextView(this);
         translationInfo.setText("번역할 문장을 입력하면 한국어로 번역해 읽어줘. 번역 API는 인터넷 연결과 Gemini 키가 필요해. 자동으로 외국어 답장을 하지 않아.");
-        translationInfo.setTextColor(Color.rgb(85, 101, 118));
+        translationInfo.setTextColor(Color.rgb(165, 172, 187));
         translationPanel.addView(translationInfo);
         translationInput = new EditText(this);
         translationInput.setHint("예: Where is the nearest station?");
@@ -494,7 +496,7 @@ public class MainActivity extends Activity {
         translationInput.setOnFocusChangeListener(scrollAboveKeyboard);
         TextView incomingHelp = new TextView(this);
         incomingHelp.setText("🎤 외국인이 말하는 문장을 한 번씩 듣고 한국어로 통역하기 (시험 기능 · 네트워크 음성인식 가능)");
-        incomingHelp.setTextColor(Color.rgb(85, 101, 118));
+        incomingHelp.setTextColor(Color.rgb(165, 172, 187));
         translationPanel.addView(incomingHelp);
         incomingLanguageSelector = new Spinner(this);
         String[] incomingNames = {"영어", "일본어", "중국어", "베트남어", "태국어"};
@@ -521,7 +523,7 @@ public class MainActivity extends Activity {
         conversationHistoryView = new TextView(this);
         conversationHistoryView.setTextSize(17f);
         conversationHistoryView.setPadding(dp(12), dp(12), dp(12), dp(12));
-        conversationHistoryView.setTextColor(Color.rgb(28, 43, 62));
+        conversationHistoryView.setTextColor(Color.rgb(223, 228, 237));
         conversationHistoryView.setText(conversationHistory.length() == 0
                 ? "대화 통역을 시작하면 원문과 한국어가 여기에 순서대로 표시돼." : conversationHistory.toString());
         conversationHistoryScroll.addView(conversationHistoryView);
@@ -536,7 +538,7 @@ public class MainActivity extends Activity {
         translationButton.setOnClickListener(v -> translateText());
         translationResult = new TextView(this);
         translationResult.setText("한국어 번역 결과가 여기에 표시돼.");
-        translationResult.setTextColor(Color.rgb(25, 66, 100));
+        translationResult.setTextColor(Color.rgb(223, 228, 237));
         translationResult.setPadding(dp(8), dp(8), dp(8), dp(8));
         translationPanel.addView(translationResult);
         shareTranslationButton = button("⌚ 워치7에서 번역 보기 (수동 알림)", translationPanel);
@@ -564,7 +566,7 @@ public class MainActivity extends Activity {
         TextView outboundInfo = new TextView(this);
         outboundInfo.setText("한국어 문장을 입력하면 Gemini가 현지어로 번역하고 안경 스피커로 말해줘. " +
                 "실제 음성 출력은 휴대폰 블루투스 미디어 설정을 따라가.");
-        outboundInfo.setTextColor(Color.rgb(85, 101, 118));
+        outboundInfo.setTextColor(Color.rgb(165, 172, 187));
         outboundPanel.addView(outboundInfo);
         outboundLanguageSelector = new Spinner(this);
         String[] languages = {"일본어", "영어", "중국어", "베트남어", "태국어"};
@@ -580,16 +582,18 @@ public class MainActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit().putBoolean("watch_send_opt_in", checked).apply();
             log(checked ? "내 말 워치 전송 사용" : "내 말 워치 전송 꺼짐 · 일반 AI 대화 유지");
         });
-        autoWatchSpeakCheck.setTextColor(Color.rgb(25, 66, 100));
+        autoWatchSpeakCheck.setTextColor(Color.rgb(223, 228, 237));
         outboundPanel.addView(autoWatchSpeakCheck);
         outboundInput = new EditText(this);
         outboundInput.setHint("예: 가장 가까운 지하철역이 어디예요?");
         outboundInput.setSingleLine(false);
         outboundInput.setMinLines(2);
         outboundInput.setPadding(dp(14), dp(14), dp(14), dp(14));
-        GradientDrawable foreignInputFrame = rounded(Color.WHITE, dp(12));
-        foreignInputFrame.setStroke(dp(2), Color.rgb(54, 91, 168));
+        GradientDrawable foreignInputFrame = rounded(Color.rgb(24, 26, 33), dp(12));
+        foreignInputFrame.setStroke(dp(2), Color.rgb(61, 88, 145));
         outboundInput.setBackground(foreignInputFrame);
+        outboundInput.setTextColor(Color.rgb(238, 241, 245));
+        outboundInput.setHintTextColor(Color.rgb(143, 151, 166));
         outboundPanel.addView(outboundInput, new LinearLayout.LayoutParams(-1, dp(108)));
         outboundInput.setOnFocusChangeListener(scrollAboveKeyboard);
         outboundTranslationButton = button("Gemini 번역 → 안경에서 현지어로 말하기", outboundPanel);
@@ -598,12 +602,12 @@ public class MainActivity extends Activity {
         glassesToWatchButton.setOnClickListener(v -> speakRecordedGlassesOnWatch());
         TextView clipHelp = new TextView(this);
         clipHelp.setText("평소에는 꺼두고 필요할 때만 켜줘. 켜면 내 안경 녹음 종료 후 현지어를 워치에 표시해 줘. 워치 소리는 🔊 말하기를 눌렀을 때만 나와.");
-        clipHelp.setTextColor(Color.rgb(85, 101, 118));
+        clipHelp.setTextColor(Color.rgb(165, 172, 187));
         outboundPanel.addView(clipHelp);
 
         outboundResult = new TextView(this);
         outboundResult.setText("현지어 번역이 여기에 표시돼.");
-        outboundResult.setTextColor(Color.rgb(25, 66, 100));
+        outboundResult.setTextColor(Color.rgb(223, 228, 237));
         outboundResult.setTextSize(16f);
         outboundResult.setTextIsSelectable(true);
         outboundResult.setPadding(dp(10), dp(12), dp(10), dp(12));
@@ -621,7 +625,7 @@ public class MainActivity extends Activity {
         });
         TextView watchHelp = new TextView(this);
         watchHelp.setText("워치 스피커 출력은 워치용 AI안경 앱을 별도로 설치한 후에 사용 가능해. 안경 음성 출력과는 별개야.");
-        watchHelp.setTextColor(Color.rgb(85, 101, 118));
+        watchHelp.setTextColor(Color.rgb(165, 172, 187));
         outboundPanel.addView(watchHelp);
         Button repeatForeign = button("방금 현지어 다시 말하기", outboundPanel);
         repeatForeign.setOnClickListener(v -> {
@@ -637,7 +641,7 @@ public class MainActivity extends Activity {
         Button inspectButton = button("통합 진단 실행 (개인정보 미포함)", diagnosticsPanel);
         diagnosticsView = new TextView(this);
         diagnosticsView.setText("통합 테스트 준비 상태를 확인할 수 있어.");
-        diagnosticsView.setTextColor(Color.rgb(28, 55, 84));
+        diagnosticsView.setTextColor(Color.rgb(223, 228, 237));
         diagnosticsView.setTextIsSelectable(true);
         diagnosticsView.setPadding(dp(10), dp(12), dp(10), dp(12));
         diagnosticsPanel.addView(diagnosticsView);
@@ -695,7 +699,7 @@ public class MainActivity extends Activity {
 
         photoLibraryStatus = new TextView(this);
         photoLibraryStatus.setText("보관함 확인 중");
-        photoLibraryStatus.setTextColor(Color.rgb(78, 98, 122));
+        photoLibraryStatus.setTextColor(Color.rgb(165, 172, 187));
         photosPanel.addView(photoLibraryStatus);
         photoLibraryList = new LinearLayout(this);
         photoLibraryList.setOrientation(LinearLayout.VERTICAL);
@@ -731,7 +735,7 @@ public class MainActivity extends Activity {
 
         photoStatus = new TextView(this);
         photoStatus.setText("안경 사진을 수신하면 자동 저장해. 기존 사진은 위 보관함에서 볼 수 있어.");
-        photoStatus.setTextColor(Color.rgb(38, 52, 77));
+        photoStatus.setTextColor(Color.rgb(165, 172, 187));
         photosPanel.addView(photoStatus);
 
         photoAnalyzeButton = button("이 사진을 Gemini로 전송해 설명 듣기 (명시적 동의)", photosPanel);
@@ -748,7 +752,7 @@ public class MainActivity extends Activity {
         });
         TextView gainLabel = new TextView(this);
         gainLabel.setText("재생 음량 증폭 (자동 클리핑 방지)");
-        gainLabel.setTextColor(Color.DKGRAY);
+        gainLabel.setTextColor(Color.rgb(165, 172, 187));
         diagnosticsPanel.addView(gainLabel);
         volumeSelector = new Spinner(this);
         ArrayAdapter<String> volumeOptions = new ArrayAdapter<>(this,
@@ -772,7 +776,7 @@ public class MainActivity extends Activity {
         // Advanced API key settings come AFTER the clearly visible question field.
         TextView assistantTitle = new TextView(this);
         assistantTitle.setText("AI 대화 (Gemini 키는 휴대폰에만 저장)");
-        assistantTitle.setTextColor(Color.rgb(24, 36, 52));
+        assistantTitle.setTextColor(Color.rgb(223, 228, 237));
         assistantTitle.setTextSize(15f);
         root.addView(assistantTitle);
         accountPanel = collapsibleSection(root, "AI 설정 · 개인 정보", false);
@@ -816,7 +820,7 @@ public class MainActivity extends Activity {
         audioRouteView = new TextView(this);
         audioRouteView.setText("휴대폰 오디오 출력 장치 확인 중...");
         audioRouteView.setTextSize(14f);
-        audioRouteView.setTextColor(Color.rgb(38, 52, 77));
+        audioRouteView.setTextColor(Color.rgb(223, 228, 237));
         audioPanel = collapsibleSection(root, "스피커 · 소리 설정", false);
         audioPanel.addView(audioRouteView);
 
@@ -843,19 +847,19 @@ public class MainActivity extends Activity {
 
         conversationView = new TextView(this);
         conversationView.setText("대화 준비됨 · 안경 마이크 녹음 후 글자로 변환하거나 직접 입력");
-        conversationView.setTextColor(Color.rgb(25, 65, 100));
+        conversationView.setTextColor(Color.rgb(223, 228, 237));
         conversationView.setTextSize(14);
         root.addView(conversationView, new LinearLayout.LayoutParams(-1, -2));
         setControlsEnabled(false);
 
         TextView logTitle = new TextView(this);
         logTitle.setText("BLE 통신 로그 (오디오 원본 미저장)");
-        logTitle.setTextColor(Color.DKGRAY);
+        logTitle.setTextColor(Color.rgb(165, 172, 187));
         diagnosticsPanel.addView(logTitle);
 
         logScroll = new ScrollView(this);
         logView = new TextView(this);
-        logView.setTextColor(Color.rgb(30, 44, 59));
+        logView.setTextColor(Color.rgb(223, 228, 237));
         logView.setTextSize(12);
         logView.setPadding(6, 6, 6, 6);
         logScroll.addView(logView);

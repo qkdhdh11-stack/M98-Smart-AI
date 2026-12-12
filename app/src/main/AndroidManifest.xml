@@ -12,7 +12,7 @@
         android:allowBackup="false"
         android:label="AI안경"
         android:icon="@drawable/ic_jaehoon_glasses"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="false">
         <activity android:name=".HomeActivity" android:exported="true">
             <intent-filter>
