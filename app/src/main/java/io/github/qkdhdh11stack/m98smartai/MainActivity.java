@@ -166,13 +166,9 @@ public class MainActivity extends Activity {
     private String lastKoreanTranslation = "";
     private Button shareTranslationButton;
     private boolean oneButtonTalkActive;
-    private boolean autoSpeechHeard;
-    private int autoSilentChecks;
-    private int autoSpeechChecks;
-    private float quietRms = 400f;
+    private VoiceEndpointDetector speechEndpoint = new VoiceEndpointDetector();
     private boolean endpointChecking;
     private static final long ENDPOINT_SAMPLE_MS = 950L;
-    private static final int SILENCE_CHECKS_TO_STOP = 3;
     private ToneGenerator callTone;
     private Button askButton;
     private EditText promptInput;
@@ -294,10 +290,7 @@ public class MainActivity extends Activity {
      * experimental VAD and must be tuned against actual noise and device firmware.
      */
     private void startAutomaticEndpointCheck() {
-        autoSpeechHeard = false;
-        autoSpeechChecks = 0;
-        autoSilentChecks = 0;
-        quietRms = 400f;
+        speechEndpoint = new VoiceEndpointDetector();
         endpointChecking = false;
         final int session = micSessionGeneration;
         main.postDelayed(() -> examineSpeechEndpoint(session), 900L);
@@ -339,22 +332,9 @@ public class MainActivity extends Activity {
                 endpointChecking = false;
                 if (disposed || session != micSessionGeneration || !oneButtonTalkActive ||
                         !micActive) return;
-                if (measured >= 0f) {
-                    // Track ambient floor conservatively. Low-level noise never triggers AI.
-                    if (!autoSpeechHeard)
-                        quietRms = Math.min(quietRms, Math.max(80f, measured));
-                    boolean voice = measured > Math.max(420f, quietRms * 2.4f);
-                    if (voice) {
-                        autoSpeechChecks++;
-                        autoSilentChecks = 0;
-                        if (autoSpeechChecks >= 2) autoSpeechHeard = true;
-                    } else if (autoSpeechHeard) {
-                        autoSilentChecks++;
-                        if (autoSilentChecks >= SILENCE_CHECKS_TO_STOP) {
-                            finishSpokenQuestion(true);
-                            return;
-                        }
-                    }
+                if (measured >= 0f && speechEndpoint.sample(measured)) {
+                    finishSpokenQuestion(true);
+                    return;
                 }
                 main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
             });
@@ -381,7 +361,7 @@ public class MainActivity extends Activity {
         final int generation = ++micSessionGeneration;
         main.postDelayed(() -> {
             if (disposed || generation != micSessionGeneration || !micActive) return;
-            if (oneButtonTalkActive && autoSpeechHeard) {
+            if (oneButtonTalkActive && speechEndpoint.hasHeardSpeech()) {
                 log("25초 제한 도달 · 수신한 질문을 자동 처리해.");
                 finishSpokenQuestion(true);
                 return;
