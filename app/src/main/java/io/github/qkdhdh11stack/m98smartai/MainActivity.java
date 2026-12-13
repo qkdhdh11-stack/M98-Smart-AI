@@ -1599,6 +1599,40 @@ public class MainActivity extends Activity {
         selector.setBackground(rounded(Color.rgb(35, 35, 40), dp(22)));
         selector.setPadding(dp(12), dp(2), dp(12), dp(2));
         selector.setPopupBackgroundDrawable(rounded(Color.rgb(35, 35, 40), dp(12)));
+        // Standard Android spinner rows are often black-on-white. Use readable
+        // text colors for both the selected value and the dropdown choices.
+        final android.widget.SpinnerAdapter original = selector.getAdapter();
+        if (original instanceof ArrayAdapter) {
+            final int count = original.getCount();
+            final java.util.List<String> choices = new java.util.ArrayList<>();
+            for (int i = 0; i < count; i++) choices.add(String.valueOf(original.getItem(i)));
+            int chosen = selector.getSelectedItemPosition();
+            ArrayAdapter<String> styled = new ArrayAdapter<String>(
+                    this, android.R.layout.simple_spinner_item, choices) {
+                @Override public View getView(int position, View convertView,
+                        android.view.ViewGroup parent) {
+                    View view = super.getView(position, convertView, parent);
+                    if (view instanceof TextView) {
+                        ((TextView) view).setTextColor(Color.WHITE);
+                        ((TextView) view).setTextSize(16f);
+                    }
+                    return view;
+                }
+                @Override public View getDropDownView(int position, View convertView,
+                        android.view.ViewGroup parent) {
+                    View view = super.getDropDownView(position, convertView, parent);
+                    if (view instanceof TextView) {
+                        ((TextView) view).setTextColor(Color.WHITE);
+                        ((TextView) view).setTextSize(16f);
+                        view.setPadding(dp(14), dp(12), dp(14), dp(12));
+                    }
+                    return view;
+                }
+            };
+            styled.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            selector.setAdapter(styled);
+            if (chosen >= 0 && chosen < count) selector.setSelection(chosen);
+        }
     }
 
     private void showSplitWatchSendScreen() {
