@@ -173,6 +173,24 @@ public class MainActivity extends Activity {
     private int featureScreen;
     private EditText translationInput;
     private Spinner incomingLanguageSelector;
+    private Spinner targetLanguageSelector;
+    private static final String[] INTERPRET_NAMES = {
+        "영어", "일본어", "중국어", "베트남어", "태국어", "한국어",
+        "스페인어", "프랑스어", "독일어", "이탈리아어", "포르투갈어",
+        "러시아어", "아랍어", "힌디어", "인도네시아어", "말레이어",
+        "필리핀어", "터키어", "네덜란드어", "폴란드어", "우크라이나어",
+        "스웨덴어", "노르웨이어", "덴마크어", "핀란드어", "그리스어",
+        "체코어", "헝가리어", "루마니아어", "히브리어", "벵골어"
+    };
+    private static final String[] INTERPRET_LOCALES = {
+        "en-US", "ja-JP", "zh-CN", "vi-VN", "th-TH", "ko-KR",
+        "es-ES", "fr-FR", "de-DE", "it-IT", "pt-PT",
+        "ru-RU", "ar-SA", "hi-IN", "id-ID", "ms-MY",
+        "fil-PH", "tr-TR", "nl-NL", "pl-PL", "uk-UA",
+        "sv-SE", "nb-NO", "da-DK", "fi-FI", "el-GR",
+        "cs-CZ", "hu-HU", "ro-RO", "he-IL", "bn-BD"
+    };
+    private static final String[] TARGET_NAMES = {"한국어", "영어", "일본어", "중국어"};
     private Button incomingMicButton;
     private SpeechRecognizer incomingRecognizer;
     private TextView translationResult;
@@ -556,8 +574,16 @@ public class MainActivity extends Activity {
         root.setPadding(dp(18), dp(18), dp(18), dp(24));
         root.setBackgroundColor(Color.rgb(9, 10, 13));
 
-        screenBackButton = button("‹  전체 메뉴", root);
+        screenBackButton = button("‹", root);
         screenBackButton.setAllCaps(false);
+        screenBackButton.setTextSize(26f);
+        screenBackButton.setTextColor(Color.WHITE);
+        screenBackButton.setBackgroundColor(Color.TRANSPARENT);
+        screenBackButton.setContentDescription("뒤로가기");
+        screenBackButton.setMinWidth(dp(44));
+        screenBackButton.setMinHeight(dp(44));
+        screenBackButton.setGravity(Gravity.CENTER);
+        screenBackButton.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
         screenBackButton.setOnClickListener(v -> finish());
         screenTitle = new TextView(this);
         screenTitle.setTextSize(25);
@@ -721,9 +747,8 @@ public class MainActivity extends Activity {
         incomingHelp.setTextColor(Color.rgb(165, 172, 187));
         translationPanel.addView(incomingHelp);
         incomingLanguageSelector = new Spinner(this);
-        String[] incomingNames = {"영어", "일본어", "중국어", "베트남어", "태국어"};
         incomingLanguageSelector.setAdapter(new ArrayAdapter<String>(
-                this, android.R.layout.simple_spinner_dropdown_item, incomingNames));
+                this, android.R.layout.simple_spinner_dropdown_item, INTERPRET_NAMES));
         translationPanel.addView(incomingLanguageSelector, new LinearLayout.LayoutParams(-1, dp(52)));
         incomingMicButton = button("🎤 한 문장 듣기", translationPanel);
         incomingMicButton.setOnClickListener(v -> startIncomingRecognition());
@@ -1594,6 +1619,47 @@ public class MainActivity extends Activity {
             aiAnswerView.setText(answer);
     }
 
+    /** Custom dark rounded language picker matching the rest of the controls. */
+    private void styleLanguageSelector(Spinner selector) {
+        selector.setBackground(rounded(Color.rgb(35, 35, 40), dp(22)));
+        selector.setPadding(dp(12), dp(2), dp(12), dp(2));
+        selector.setPopupBackgroundDrawable(rounded(Color.rgb(35, 35, 40), dp(12)));
+        // Standard Android spinner rows are often black-on-white. Use readable
+        // text colors for both the selected value and the dropdown choices.
+        final android.widget.SpinnerAdapter original = selector.getAdapter();
+        if (original instanceof ArrayAdapter) {
+            final int count = original.getCount();
+            final java.util.List<String> choices = new java.util.ArrayList<>();
+            for (int i = 0; i < count; i++) choices.add(String.valueOf(original.getItem(i)) + "  ▼");
+            int chosen = selector.getSelectedItemPosition();
+            ArrayAdapter<String> styled = new ArrayAdapter<String>(
+                    this, android.R.layout.simple_spinner_item, choices) {
+                @Override public View getView(int position, View convertView,
+                        android.view.ViewGroup parent) {
+                    View view = super.getView(position, convertView, parent);
+                    if (view instanceof TextView) {
+                        ((TextView) view).setTextColor(Color.WHITE);
+                        ((TextView) view).setTextSize(16f);
+                    }
+                    return view;
+                }
+                @Override public View getDropDownView(int position, View convertView,
+                        android.view.ViewGroup parent) {
+                    View view = super.getDropDownView(position, convertView, parent);
+                    if (view instanceof TextView) {
+                        ((TextView) view).setTextColor(Color.WHITE);
+                        ((TextView) view).setTextSize(16f);
+                        view.setPadding(dp(14), dp(12), dp(14), dp(12));
+                    }
+                    return view;
+                }
+            };
+            styled.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            selector.setAdapter(styled);
+            if (chosen >= 0 && chosen < count) selector.setSelection(chosen);
+        }
+    }
+
     private void showSplitWatchSendScreen() {
         LinearLayout page = splitPage("내 문장    ⇄    번역");
         LinearLayout source = new LinearLayout(this);
@@ -1602,6 +1668,7 @@ public class MainActivity extends Activity {
         source.setBackgroundColor(Color.rgb(12, 12, 15));
         page.addView(source, new LinearLayout.LayoutParams(-1, 0, .45f));
         ((android.view.ViewGroup) outboundLanguageSelector.getParent()).removeView(outboundLanguageSelector);
+        styleLanguageSelector(outboundLanguageSelector);
         source.addView(outboundLanguageSelector, new LinearLayout.LayoutParams(-1, dp(52)));
         ((android.view.ViewGroup) outboundInput.getParent()).removeView(outboundInput);
         source.addView(outboundInput, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -1631,41 +1698,13 @@ public class MainActivity extends Activity {
      * All image requests remain explicit taps or already recognized voice commands.
      */
     private void showSplitPhotoScreen() {
-        for (int i = 0; i < screenRoot.getChildCount(); i++)
-            screenRoot.getChildAt(i).setVisibility(View.GONE);
-        screenBackButton.setText("‹");
-        screenBackButton.setTextSize(26f);
-        screenBackButton.setGravity(Gravity.CENTER);
-        screenBackButton.setBackgroundColor(Color.TRANSPARENT);
-        ((android.view.ViewGroup) screenBackButton.getParent()).removeView(screenBackButton);
+        LinearLayout sheet = splitPage("사진   ⇄   AI 설명");
 
-        LinearLayout sheet = new LinearLayout(this);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setBackgroundColor(Color.rgb(8, 8, 10));
-        screenRoot.addView(sheet, new LinearLayout.LayoutParams(-1, -1));
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        sheet.addView(header, new LinearLayout.LayoutParams(-1, dp(56)));
-        header.addView(screenBackButton, new LinearLayout.LayoutParams(dp(48), dp(52)));
-        TextView label = new TextView(this);
-        label.setText("사진   ⇄   AI 설명");
-        label.setTextColor(Color.WHITE);
-        label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        label.setTextSize(18f);
-        label.setGravity(Gravity.CENTER);
-        header.addView(label, new LinearLayout.LayoutParams(0, dp(52), 1f));
-        View spacer = new View(this);
-        header.addView(spacer, new LinearLayout.LayoutParams(dp(48), dp(52)));
-
-        int screenDp = Math.round(getResources().getDisplayMetrics().heightPixels /
-                getResources().getDisplayMetrics().density);
-        int imageHeight = Math.max(235, Math.min(390, (screenDp - 160) / 2));
         LinearLayout imageZone = new LinearLayout(this);
         imageZone.setOrientation(LinearLayout.VERTICAL);
         imageZone.setPadding(dp(12), dp(12), dp(12), dp(8));
         imageZone.setBackgroundColor(Color.rgb(9, 9, 10));
-        sheet.addView(imageZone, new LinearLayout.LayoutParams(-1, dp(imageHeight)));
+        sheet.addView(imageZone, new LinearLayout.LayoutParams(-1, 0, 0.52f));
         LinearLayout pickerControls = new LinearLayout(this);
         pickerControls.setOrientation(LinearLayout.HORIZONTAL);
         imageZone.addView(pickerControls);
@@ -1703,8 +1742,7 @@ public class MainActivity extends Activity {
         answerZone.setOrientation(LinearLayout.VERTICAL);
         answerZone.setPadding(dp(12), dp(16), dp(12), dp(18));
         answerZone.setBackgroundColor(Color.rgb(43, 41, 8));
-        sheet.addView(answerZone, new LinearLayout.LayoutParams(-1,
-                dp(Math.max(205, screenDp - imageHeight - 240))));
+        sheet.addView(answerZone, new LinearLayout.LayoutParams(-1, 0, 0.48f));
         ((android.view.ViewGroup) photoAnswerView.getParent()).removeView(photoAnswerView);
         photoAnswerView.setTextSize(19f);
         photoAnswerView.setLineSpacing(dp(6), 1f);
@@ -1727,28 +1765,15 @@ public class MainActivity extends Activity {
      * and three compact circular actions. Existing speech/translation pipeline is reused.
      */
     private void showSplitInterpretationScreen() {
-        for (int i = 0; i < screenRoot.getChildCount(); i++)
-            screenRoot.getChildAt(i).setVisibility(View.GONE);
-        screenBackButton.setText("‹");
-        screenBackButton.setTextSize(26f);
-        screenBackButton.setGravity(Gravity.CENTER);
-        screenBackButton.setBackgroundColor(Color.TRANSPARENT);
-
-        LinearLayout sheet = new LinearLayout(this);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setBackgroundColor(Color.rgb(8, 8, 10));
-        screenRoot.addView(sheet, new LinearLayout.LayoutParams(-1, -1));
+        LinearLayout sheet = splitPage("대화 통역");
 
         LinearLayout languageBar = new LinearLayout(this);
         languageBar.setGravity(Gravity.CENTER_VERTICAL);
         languageBar.setOrientation(LinearLayout.HORIZONTAL);
         languageBar.setPadding(dp(8), dp(2), dp(8), dp(10));
         sheet.addView(languageBar, new LinearLayout.LayoutParams(-1, dp(58)));
-        ((android.view.ViewGroup) screenBackButton.getParent()).removeView(screenBackButton);
-        screenBackButton.setVisibility(View.VISIBLE);
-        languageBar.addView(screenBackButton, new LinearLayout.LayoutParams(dp(43), dp(52)));
         ((android.view.ViewGroup) incomingLanguageSelector.getParent()).removeView(incomingLanguageSelector);
-        incomingLanguageSelector.setBackgroundColor(Color.TRANSPARENT);
+        styleLanguageSelector(incomingLanguageSelector);
         languageBar.addView(incomingLanguageSelector, new LinearLayout.LayoutParams(0, dp(54), 1f));
         TextView swap = new TextView(this);
         swap.setText("⇄");
@@ -1757,24 +1782,20 @@ public class MainActivity extends Activity {
         swap.setGravity(Gravity.CENTER);
         swap.setContentDescription("외국어에서 한국어로 통역");
         languageBar.addView(swap, new LinearLayout.LayoutParams(dp(56), dp(52)));
-        TextView koreanLabel = new TextView(this);
-        koreanLabel.setText("한국어  ▾");
-        koreanLabel.setTextSize(17f);
-        koreanLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        koreanLabel.setGravity(Gravity.CENTER);
-        koreanLabel.setTextColor(Color.WHITE);
-        languageBar.addView(koreanLabel, new LinearLayout.LayoutParams(0, dp(52), 1f));
+        targetLanguageSelector = new Spinner(this);
+        targetLanguageSelector.setAdapter(new ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_dropdown_item, TARGET_NAMES));
+        styleLanguageSelector(targetLanguageSelector);
+        languageBar.addView(targetLanguageSelector, new LinearLayout.LayoutParams(0, dp(54), 1f));
+        targetLanguageSelector.setSelection(0);
 
-        int heightPx = getResources().getDisplayMetrics().heightPixels;
-        int screenDp = Math.round(heightPx / getResources().getDisplayMetrics().density);
-        int upperHeight = Math.max(170, Math.min(310, (screenDp - 190) / 2));
         LinearLayout originalZone = new LinearLayout(this);
         originalZone.setOrientation(LinearLayout.VERTICAL);
         originalZone.setBackgroundColor(Color.rgb(8, 8, 9));
         originalZone.setPadding(dp(14), dp(12), dp(14), dp(10));
-        sheet.addView(originalZone, new LinearLayout.LayoutParams(-1, dp(upperHeight)));
+        sheet.addView(originalZone, new LinearLayout.LayoutParams(-1, 0, .46f));
         ScrollView originalScroll = new ScrollView(this);
-        originalZone.addView(originalScroll, new LinearLayout.LayoutParams(-1, -1));
+        originalZone.addView(originalScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         interpretationSourceView = new TextView(this);
         interpretationSourceView.setText("상대방의 말이 여기에 표시돼요.");
         interpretationSourceView.setTextSize(17f);
@@ -1789,9 +1810,9 @@ public class MainActivity extends Activity {
         translatedZone.setOrientation(LinearLayout.VERTICAL);
         translatedZone.setBackgroundColor(Color.rgb(43, 41, 8));
         translatedZone.setPadding(dp(14), dp(20), dp(14), dp(16));
-        sheet.addView(translatedZone, new LinearLayout.LayoutParams(-1, dp(Math.max(210, screenDp - upperHeight - 275))));
+        sheet.addView(translatedZone, new LinearLayout.LayoutParams(-1, 0, .54f));
         ScrollView translatedScroll = new ScrollView(this);
-        translatedZone.addView(translatedScroll, new LinearLayout.LayoutParams(-1, -1));
+        translatedZone.addView(translatedScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         interpretationTargetView = new TextView(this);
         interpretationTargetView.setText("한국어 통역이 여기에 표시돼요.");
         interpretationTargetView.setTextSize(19f);
@@ -1804,22 +1825,10 @@ public class MainActivity extends Activity {
         controls.setOrientation(LinearLayout.HORIZONTAL);
         controls.setBackgroundColor(Color.rgb(43, 41, 8));
         sheet.addView(controls, new LinearLayout.LayoutParams(-1, dp(84)));
-        interpretationMuteButton = roundAction(controls, "◀", "통역 소리 끄기/켜기", false);
-        interpretationMuteButton.setOnClickListener(v -> {
-            interpretationMuted = !interpretationMuted;
-            if (interpretationMuted && speechOutput != null) speechOutput.stop();
-            interpretationMuteButton.setText(interpretationMuted ? "×" : "◀");
-            interpretationMuteButton.setContentDescription(interpretationMuted ? "통역 소리 켜기" : "통역 소리 끄기");
-        });
-        interpretationMainButton = roundAction(controls, "▶", "통역 시작", true);
+        interpretationMainButton = roundAction(controls, "▶", "통역 시작/종료", true);
         interpretationMainButton.setOnClickListener(v -> {
             if (conversationInterpretMode) stopConversationMode();
             else startConversationMode(false);
-        });
-        Button next = roundAction(controls, "→", "다음 문장 듣기", false);
-        next.setOnClickListener(v -> {
-            if (!conversationInterpretMode) startConversationMode(false);
-            else if (incomingRecognizer == null && !translationInProgress) startIncomingRecognition();
         });
         interpretationSourceView.setText(interpretationSources.length() == 0 ?
                 "통역 시작을 누르면 상대방의 말이 표시돼요." : interpretationSources.toString());
@@ -1838,8 +1847,9 @@ public class MainActivity extends Activity {
                 Color.rgb(238, 239, 239), dp(100)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(primary ? 66 : 48),
                 dp(primary ? 66 : 48));
-        lp.leftMargin = dp(27);
-        lp.rightMargin = dp(27);
+        // Stay inside narrow phones: distribute buttons without fixed 54dp margins.
+        lp.leftMargin = dp(9);
+        lp.rightMargin = dp(9);
         parent.addView(b, lp);
         return b;
     }
@@ -2006,14 +2016,12 @@ public class MainActivity extends Activity {
         getPreferences(MODE_PRIVATE).edit().putString("conversation_history", conversationHistory.toString()).apply();
         RecentActivityStore.record(this, 1);
         if (interpretationSourceView != null && interpretationTargetView != null) {
-            if (interpretationSources.length() > 4000) interpretationSources.delete(0, 2000);
-            if (interpretationTargets.length() > 4000) interpretationTargets.delete(0, 2000);
-            if (interpretationSources.length() > 0) interpretationSources.append("\n\n");
-            if (interpretationTargets.length() > 0) interpretationTargets.append("\n\n");
+            interpretationSources.setLength(0);
+            interpretationTargets.setLength(0);
             interpretationSources.append(foreign.trim());
             interpretationTargets.append(korean.trim());
-            interpretationSourceView.setText(interpretationSources.toString());
-            interpretationTargetView.setText(interpretationTargets.toString());
+            interpretationSourceView.setText(foreign.trim());
+            interpretationTargetView.setText(korean.trim());
         }
         if (conversationHistoryView != null) {
             conversationHistoryView.setText(conversationHistory.toString());
@@ -2642,9 +2650,8 @@ public class MainActivity extends Activity {
             log("이 휴대폰에서는 실시간 마이크 음성인식 서비스가 없어.");
             return;
         }
-        String[] locales = {"en-US", "ja-JP", "zh-CN", "vi-VN", "th-TH"};
         int index = incomingLanguageSelector.getSelectedItemPosition();
-        String lang = locales[Math.max(0, Math.min(index, locales.length - 1))];
+        String lang = INTERPRET_LOCALES[Math.max(0, Math.min(index, INTERPRET_LOCALES.length - 1))];
         try {
             incomingRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
             incomingMicButton.setEnabled(false);
@@ -2733,10 +2740,15 @@ public class MainActivity extends Activity {
         lastKoreanTranslation = "";
         if (shareTranslationButton != null) shareTranslationButton.setEnabled(false);
         translationButton.setEnabled(false);
-        translationResult.setText("한국어 번역 요청 중...");
+        final int targetIndex = targetLanguageSelector == null ? 0 :
+                Math.max(0, Math.min(targetLanguageSelector.getSelectedItemPosition(), TARGET_NAMES.length - 1));
+        final String targetName = TARGET_NAMES[targetIndex];
+        final String targetLocale = new String[]{"ko-KR", "en-US", "ja-JP", "zh-CN"}[targetIndex];
+        translationResult.setText(targetName + " 번역 요청 중...");
+        if (interpretationTargetView != null) interpretationTargetView.setText("번역 중…");
         new Thread(() -> {
             try {
-                String translated = gemini.translateToKorean(input);
+                String translated = gemini.translateToLanguage(input, targetName);
                 main.post(() -> {
                     if (disposed) return;
                     translationResult.setText(translated);
@@ -2744,7 +2756,7 @@ public class MainActivity extends Activity {
                     appendConversationHistory(input, translated);
                     if (shareTranslationButton != null) shareTranslationButton.setEnabled(true);
                     if (!interpretationMuted && speechOutput != null && speechOutput.isReady()) {
-                        speechOutput.speak(translated);
+                        speechOutput.speakInLanguage(translated, java.util.Locale.forLanguageTag(targetLocale));
                     } else if (conversationInterpretMode) {
                         scheduleConversationIdle();
                     }
