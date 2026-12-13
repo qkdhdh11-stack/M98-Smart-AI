@@ -41,9 +41,12 @@ public final class GlassesBackgroundService extends Service {
     private static final int NOTIFICATION_ID = 1016;
     private static final UUID CONTROL = uuid("AA12");
     private static final UUID PHOTO = uuid("AA15");
+    private static final UUID AUDIO = uuid("AA14");
     private static final UUID CCCD = uuid("2902");
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final BleJpegAssembler assembler = new BleJpegAssembler();
+    private final java.util.ArrayDeque<BluetoothGattDescriptor> pendingSubscriptions =
+            new java.util.ArrayDeque<>();
     private final java.util.concurrent.ExecutorService saving =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile BluetoothGatt gatt;
@@ -88,6 +91,7 @@ public final class GlassesBackgroundService extends Service {
         if (active && requested.equals(address) && gatt != null)
             return START_STICKY;
         if (gatt != null) {
+            pendingSubscriptions.clear();
             close(gatt);
             gatt = null;
         }
@@ -185,21 +189,25 @@ public final class GlassesBackgroundService extends Service {
         @Override public void onServicesDiscovered(BluetoothGatt current, int status) {
             if (!active || current != gatt || status != BluetoothGatt.GATT_SUCCESS) return;
             BluetoothGattService service = current.getService(CONTROL);
-            BluetoothGattCharacteristic characteristic = service == null ?
-                    null : service.getCharacteristic(PHOTO);
-            if (characteristic == null || !hasPermission()) return;
-            try {
-                if (!current.setCharacteristicNotification(characteristic, true)) return;
-                BluetoothGattDescriptor desc = characteristic.getDescriptor(CCCD);
-                if (desc != null) {
-                    if (Build.VERSION.SDK_INT >= 33)
-                        current.writeDescriptor(desc, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                    else {
-                        desc.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                        current.writeDescriptor(desc);
-                    }
-                }
-            } catch (SecurityException ignored) { }
+            if (service == null || !hasPermission()) return;
+            pendingSubscriptions.clear();
+            // Both channels matter: AA14 reports battery; AA15 sends image packets.
+            for (UUID type : new UUID[]{AUDIO, PHOTO}) {
+                BluetoothGattCharacteristic characteristic = service.getCharacteristic(type);
+                if (characteristic == null) continue;
+                try {
+                    if (!current.setCharacteristicNotification(characteristic, true)) continue;
+                    BluetoothGattDescriptor descriptor = characteristic.getDescriptor(CCCD);
+                    if (descriptor != null) pendingSubscriptions.add(descriptor);
+                } catch (SecurityException ignored) { }
+            }
+            enableNextSubscription(current);
+        }
+        @Override public void onDescriptorWrite(BluetoothGatt current,
+                BluetoothGattDescriptor descriptor, int status) {
+            handler.post(() -> {
+                if (active && current == gatt) enableNextSubscription(current);
+            });
         }
         @Override public void onCharacteristicChanged(BluetoothGatt current,
                 BluetoothGattCharacteristic characteristic, byte[] value) {
@@ -212,9 +220,43 @@ public final class GlassesBackgroundService extends Service {
         }
     };
 
+    @SuppressWarnings("deprecation")
+    private void enableNextSubscription(BluetoothGatt current) {
+        if (!active || current != gatt || !hasPermission()) return;
+        BluetoothGattDescriptor next = pendingSubscriptions.poll();
+        if (next == null) return;
+        boolean started = false;
+        try {
+            if (Build.VERSION.SDK_INT >= 33)
+                started = current.writeDescriptor(next,
+                        BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) ==
+                        android.bluetooth.BluetoothStatusCodes.SUCCESS;
+            else {
+                next.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                started = current.writeDescriptor(next);
+            }
+        } catch (Exception ignored) { }
+        if (!started) handler.post(() -> enableNextSubscription(current));
+    }
+
     private void receive(BluetoothGatt current, UUID source, byte[] bytes) {
-        if (!active || current != gatt || !PHOTO.equals(source) ||
-                bytes == null || bytes.length < 5) return;
+        if (!active || current != gatt || bytes == null) return;
+        if (AUDIO.equals(source)) {
+            // Verified M98 status frame previously decoded by MainActivity.
+            if (bytes.length >= 8 && (bytes[0] & 255) == 0xAC &&
+                    (bytes[1] & 255) == 0x55 && (bytes[4] & 255) == 0x53 &&
+                    (bytes[5] & 255) == 0x00) {
+                int level = bytes[6] & 255;
+                if (level <= 100) {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putInt("glasses_battery", level)
+                            .putLong("glasses_battery_measured_at", System.currentTimeMillis())
+                            .apply();
+                }
+            }
+            return;
+        }
+        if (!PHOTO.equals(source) || bytes.length < 5) return;
         BleJpegAssembler.Result image = assembler.accept(bytes);
         if (image != null) {
             byte[] original = image.jpeg;
