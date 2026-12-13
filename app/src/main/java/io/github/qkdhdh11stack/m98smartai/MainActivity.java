@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     private volatile BluetoothGatt gatt;
     private BluetoothDevice lastSelectedDevice;
     private CheckBox reconnectToggle;
+    private CheckBox keepBackgroundToggle;
     private boolean userRequestedDisconnect = true;
     private int reconnectAttempts = 0;
     private int reconnectGeneration = 0;
@@ -503,6 +504,18 @@ public class MainActivity extends Activity {
             if (isConnected || gatt != null) disconnect();
             else connectSelected();
         });
+        keepBackgroundToggle = new CheckBox(this);
+        keepBackgroundToggle.setText("백그라운드에서도 안경 사진 자동 수신 유지 (알림 표시)");
+        keepBackgroundToggle.setTextColor(Color.rgb(223, 228, 237));
+        keepBackgroundToggle.setChecked(getSharedPreferences(
+                GlassesBackgroundService.PREFS, MODE_PRIVATE).getBoolean(
+                GlassesBackgroundService.KEY_KEEP, true));
+        keepBackgroundToggle.setOnCheckedChangeListener((button, checked) -> {
+            getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
+                    .edit().putBoolean(GlassesBackgroundService.KEY_KEEP, checked).apply();
+            if (!checked) stopService(new Intent(this, GlassesBackgroundService.class));
+        });
+        root.addView(keepBackgroundToggle);
 
         TextView callout = new TextView(this);
         callout.setText("말 걸기");
@@ -2237,6 +2250,11 @@ public class MainActivity extends Activity {
                 queueNotify(target, service.getCharacteristic(PHOTO_NOTIFY), "AA15");
                 enableNextNotification();
                 status("안경 제어 준비됨");
+                if (lastSelectedDevice != null && hasBluetoothPermission()) {
+                    getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE).edit()
+                            .putString(GlassesBackgroundService.KEY_MAC,
+                                    lastSelectedDevice.getAddress()).apply();
+                }
             });
         }
 
@@ -2443,6 +2461,9 @@ public class MainActivity extends Activity {
         stopAiFollowUp();
         stopConversationMode();
         if (userInitiated) {
+            getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
+                    .edit().remove(GlassesBackgroundService.KEY_MAC).apply();
+            stopService(new Intent(this, GlassesBackgroundService.class));
             userRequestedDisconnect = true;
             reconnectGeneration++;
             reconnectAttempts = 0;
@@ -2493,11 +2514,59 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         appForeground = true;
+        stopService(new Intent(this, GlassesBackgroundService.class));
+        // Reclaim the BLE connection for foreground dialogue and camera commands.
+        if (gatt == null && hasBluetoothPermission()) {
+            String address = getSharedPreferences(
+                    GlassesBackgroundService.PREFS, MODE_PRIVATE).getString(
+                    GlassesBackgroundService.KEY_MAC, "");
+            if (address.matches("(?i)[a-f0-9]{2}(:[a-f0-9]{2}){5}")) {
+                main.postDelayed(() -> {
+                    if (disposed || !appForeground || gatt != null || !hasBluetoothPermission())
+                        return;
+                    BluetoothManager manager = (BluetoothManager)
+                            getSystemService(BLUETOOTH_SERVICE);
+                    BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+                    if (adapter == null || !adapter.isEnabled()) return;
+                    try {
+                        lastSelectedDevice = adapter.getRemoteDevice(address);
+                        userRequestedDisconnect = false;
+                        gatt = lastSelectedDevice.connectGatt(this, false, callback,
+                                BluetoothDevice.TRANSPORT_LE);
+                        if (gatt != null) scheduleConnectionTimeout(gatt);
+                    } catch (IllegalArgumentException | SecurityException error) {
+                        log("안경 자동 연결 실패 · 설정에서 다시 연결해 줘.");
+                    }
+                }, 700L);
+            }
+        }
+    }
+
+    @Override protected void onPause() {
+        // Start from a still-visible Activity: Android restricts starting foreground
+        // services from the background. The Service only receives BLE photos, never mic.
+        if (isConnected && lastSelectedDevice != null && hasBluetoothPermission() &&
+                getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
+                        .getBoolean(GlassesBackgroundService.KEY_KEEP, true)) {
+            Intent background = new Intent(this, GlassesBackgroundService.class);
+            background.putExtra(GlassesBackgroundService.EXTRA_MAC,
+                    lastSelectedDevice.getAddress());
+            try {
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(background);
+                else startService(background);
+            } catch (RuntimeException error) {
+                log("백그라운드 연결 시작 실패 · 설정을 확인해 줘.");
+            }
+        }
+        super.onPause();
     }
 
     @Override protected void onStop() {
         stopConversationMode();
         stopMicWhenLeavingScreen();
+        // Handoff to connectedDevice foreground service; do not keep a second
+        // competing GATT connection tied to a stopped Activity.
+        if (gatt != null) disconnectInternal(false);
         appForeground = false;
         reconnectGeneration++;
         super.onStop();
