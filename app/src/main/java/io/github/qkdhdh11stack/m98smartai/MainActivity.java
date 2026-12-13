@@ -151,6 +151,10 @@ public class MainActivity extends Activity {
     private TextView watchHelp;
     private LinearLayout outboundPanelRoot;
     private LinearLayout screenRoot;
+    private final java.util.IdentityHashMap<LinearLayout, java.util.ArrayList<LinearLayout>>
+            accordionSections = new java.util.IdentityHashMap<>();
+    private final java.util.IdentityHashMap<LinearLayout, Button>
+            accordionHeaders = new java.util.IdentityHashMap<>();
     private Button screenBackButton;
     private TextView screenTitle;
     private int featureScreen;
@@ -298,8 +302,28 @@ public class MainActivity extends Activity {
         contents.setVisibility(initiallyOpen ? View.VISIBLE : View.GONE);
         parent.addView(contents, new LinearLayout.LayoutParams(-1, -2));
         toggle.setText((initiallyOpen ? "▾  " : "▸  ") + label);
+        java.util.ArrayList<LinearLayout> siblings = accordionSections.get(parent);
+        if (siblings == null) {
+            siblings = new java.util.ArrayList<>();
+            accordionSections.put(parent, siblings);
+        }
+        siblings.add(contents);
+        accordionHeaders.put(contents, toggle);
         toggle.setOnClickListener(v -> {
             boolean show = contents.getVisibility() != View.VISIBLE;
+            if (show) {
+                for (LinearLayout sibling : accordionSections.get(parent)) {
+                    if (sibling == contents) continue;
+                    sibling.setVisibility(View.GONE);
+                    Button siblingToggle = accordionHeaders.get(sibling);
+                    if (siblingToggle != null) {
+                        CharSequence labelText = siblingToggle.getText();
+                        String current = labelText == null ? "" : labelText.toString();
+                        if (current.startsWith("▾  "))
+                            siblingToggle.setText("▸  " + current.substring(3));
+                    }
+                }
+            }
             contents.setVisibility(show ? View.VISIBLE : View.GONE);
             toggle.setText((show ? "▾  " : "▸  ") + label);
         });
@@ -886,6 +910,7 @@ public class MainActivity extends Activity {
         photoAnalyzeButton = button("✨ AI로 사진 설명 듣기", photosPanel);
         primaryButton(photoAnalyzeButton, Color.rgb(65, 78, 124));
         photoAnalyzeButton.setEnabled(false);
+        photoAnalyzeButton.setVisibility(View.GONE);
         photoAnalyzeButton.setOnClickListener(v -> describeSelectedPhoto());
 
         photoClearButton = button("선택 취소", photosPanel);
@@ -1117,6 +1142,7 @@ public class MainActivity extends Activity {
                             photoPreview.setImageBitmap(full);
                             photoStatus.setText("저장된 안경 사진 선택됨 · " + file.getName());
                             photoAnalyzeButton.setEnabled(!visionInProgress);
+                            if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
                         });
                     } catch (Exception e) {
                         main.post(() -> { if (!disposed) log("저장 사진 열기 실패: " + e.getMessage()); });
@@ -1240,7 +1266,7 @@ public class MainActivity extends Activity {
             translationInfo.setVisibility(View.GONE);
             incomingHelp.setVisibility(View.GONE);
             translationInput.setVisibility(View.GONE);
-            incomingMicButton.setVisibility(screen == 1 ? View.VISIBLE : View.GONE);
+            incomingMicButton.setVisibility(View.GONE);
             translationButton.setVisibility(View.GONE);
             translationResult.setVisibility(View.GONE);
             shareTranslationButton.setVisibility(View.GONE);
@@ -1306,6 +1332,7 @@ public class MainActivity extends Activity {
             photoStatus.setText("사진첩 이미지 선택됨 · " + bitmap.getWidth() + "x" +
                     bitmap.getHeight() + " · 업로드 전 · RAM 보관만");
             photoAnalyzeButton.setEnabled(!visionInProgress);
+        if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
         } catch (Exception ex) {
             log("사진 불러오기 실패: " + ex.getClass().getSimpleName() +
                     " / " + ex.getMessage());
