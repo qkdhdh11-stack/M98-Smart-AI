@@ -4,6 +4,8 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
@@ -163,6 +165,14 @@ public class MainActivity extends Activity {
     private String lastKoreanTranslation = "";
     private Button shareTranslationButton;
     private boolean oneButtonTalkActive;
+    private boolean autoSpeechHeard;
+    private int autoSilentChecks;
+    private int autoSpeechChecks;
+    private float quietRms = 400f;
+    private boolean endpointChecking;
+    private static final long ENDPOINT_SAMPLE_MS = 950L;
+    private static final int SILENCE_CHECKS_TO_STOP = 3;
+    private ToneGenerator callTone;
     private Button askButton;
     private EditText promptInput;
     private EditText apiKeyInput;
@@ -189,6 +199,8 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        try { callTone = new ToneGenerator(AudioManager.STREAM_MUSIC, 55); }
+        catch (RuntimeException ignored) { callTone = null; }
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         gemini = new GeminiClient(this);
         visionClient = new GeminiVisionClient(this);
@@ -268,10 +280,111 @@ public class MainActivity extends Activity {
         return contents;
     }
 
+    /** Short acknowledgement tone follows the system's selected media output (glasses if routed). */
+    private void playCallTone() {
+        if (callTone != null) {
+            try { callTone.startTone(ToneGenerator.TONE_PROP_BEEP, 110); }
+            catch (RuntimeException ignored) { }
+        }
+    }
+
+    /** Always use BLE-recorded Opus from the glasses, not the phone mic, for this first turn.
+     * A short, decoded PCM window estimates speech followed by silence. This is an
+     * experimental VAD and must be tuned against actual noise and device firmware.
+     */
+    private void startAutomaticEndpointCheck() {
+        autoSpeechHeard = false;
+        autoSpeechChecks = 0;
+        autoSilentChecks = 0;
+        quietRms = 400f;
+        endpointChecking = false;
+        final int session = micSessionGeneration;
+        main.postDelayed(() -> examineSpeechEndpoint(session), 900L);
+    }
+
+    private void examineSpeechEndpoint(int session) {
+        if (disposed || !oneButtonTalkActive || !micActive ||
+                session != micSessionGeneration) return;
+        if (endpointChecking) {
+            main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
+            return;
+        }
+        java.util.List<byte[]> frames = opusFrames.recentFrames(45);
+        if (frames.size() < 24) {
+            main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
+            return;
+        }
+        endpointChecking = true;
+        new Thread(() -> {
+            float level = -1f;
+            try {
+                OpusPcmDecoder.Result audio = OpusPcmDecoder.decode(frames);
+                byte[] pcm = audio.pcm;
+                double sum = 0d;
+                int count = 0;
+                // Evaluate the final 0.45 sec rather than the whole recorded question.
+                int samples = Math.min(pcm.length / 2, Math.max(1,
+                        audio.sampleRate * audio.channelCount * 45 / 100));
+                int start = Math.max(0, pcm.length - samples * 2);
+                for (int i = start; i + 1 < pcm.length; i += 2) {
+                    int value = (short) ((pcm[i] & 255) | (pcm[i + 1] << 8));
+                    sum += (double) value * value;
+                    count++;
+                }
+                if (count > 0) level = (float) Math.sqrt(sum / count);
+            } catch (Exception ignored) { /* Keep recording; manual stop still works. */ }
+            final float measured = level;
+            main.post(() -> {
+                endpointChecking = false;
+                if (disposed || session != micSessionGeneration || !oneButtonTalkActive ||
+                        !micActive) return;
+                if (measured >= 0f) {
+                    // Track ambient floor conservatively. Low-level noise never triggers AI.
+                    if (!autoSpeechHeard)
+                        quietRms = Math.min(quietRms, Math.max(80f, measured));
+                    boolean voice = measured > Math.max(420f, quietRms * 2.4f);
+                    if (voice) {
+                        autoSpeechChecks++;
+                        autoSilentChecks = 0;
+                        if (autoSpeechChecks >= 2) autoSpeechHeard = true;
+                    } else if (autoSpeechHeard) {
+                        autoSilentChecks++;
+                        if (autoSilentChecks >= SILENCE_CHECKS_TO_STOP) {
+                            finishSpokenQuestion(true);
+                            return;
+                        }
+                    }
+                }
+                main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
+            });
+        }, "glasses-voice-endpoint").start();
+    }
+
+    private void finishSpokenQuestion(boolean automatic) {
+        if (!oneButtonTalkActive || !micActive) return;
+        oneButtonTalkActive = false;
+        micActive = false;
+        micSessionGeneration++;
+        userStoppedMic = true;
+        sendCommand(new byte[]{0x56, 0x00}, "AI 질문 종료");
+        if (talkButton != null) talkButton.setText("🎙  야! 안경 · 말하기");
+        setControlsEnabled(isConnected);
+        log(automatic ? "말끝 감지 · 버튼 없이 Gemini에 질문 전달" :
+                "수동으로 질문 종료 · Gemini에 전달");
+        main.postDelayed(() -> {
+            if (!disposed && isConnected && !micActive) handleRecordedGlassesCommand();
+        }, 450L);
+    }
+
     private void armMicSafetyStop() {
         final int generation = ++micSessionGeneration;
         main.postDelayed(() -> {
             if (disposed || generation != micSessionGeneration || !micActive) return;
+            if (oneButtonTalkActive && autoSpeechHeard) {
+                log("25초 제한 도달 · 수신한 질문을 자동 처리해.");
+                finishSpokenQuestion(true);
+                return;
+            }
             micActive = false;
             oneButtonTalkActive = false;
             userStoppedMic = true;
@@ -419,6 +532,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 oneButtonTalkActive = true;
+                playCallTone();
                 opusFrames.clear();
                 audioPackets = 0;
                 micActive = true;
@@ -426,23 +540,20 @@ public class MainActivity extends Activity {
                 userStoppedMic = false;
                 dialogueGeneration++;
                 if (speechOutput != null) speechOutput.stop();
-                sendCommand(new byte[]{0x57, 0x00}, "AI 질문 시작");
-                talkButton.setText("■  질문 끝내고 AI에게 전달");
-                setControlsEnabled(isConnected);
-                log("안경 마이크로 질문하고 버튼을 다시 누르면 인식 시작");
-            } else {
-                oneButtonTalkActive = false;
-                micActive = false;
-                micSessionGeneration++;
-                userStoppedMic = true;
-                sendCommand(new byte[]{0x56, 0x00}, "AI 질문 종료");
-                talkButton.setText("🎙  야! 안경 · 말하기");
-                setControlsEnabled(isConnected);
+                // Delay microphone capture until the short feedback tone finishes.
+                final int session = micSessionGeneration;
                 main.postDelayed(() -> {
-                    if (!disposed && isConnected && !micActive) {
-                        handleRecordedGlassesCommand();
+                    if (!disposed && isConnected && micActive &&
+                            session == micSessionGeneration) {
+                        sendCommand(new byte[]{0x57, 0x00}, "AI 질문 시작");
+                        startAutomaticEndpointCheck();
                     }
-                }, 450L);
+                }, 180L);
+                talkButton.setText("■  듣는 중 · 말끝 자동 감지 (수동 종료 가능)");
+                setControlsEnabled(isConnected);
+                log("안경 마이크로 말해 줘. 말끝의 침묵을 감지하면 자동 전송해.");
+            } else {
+                finishSpokenQuestion(false);
             }
         });
 
@@ -1180,6 +1291,7 @@ public class MainActivity extends Activity {
     private void handleRecognizedGlassesSpeech(String recognized) {
         if (recognized == null || recognized.trim().isEmpty()) return;
         WakePhrase.Result wake = WakePhrase.parse(recognized);
+        if (wake.invoked) playCallTone();
         String question = wake.invoked ? wake.command : recognized.trim();
         if (question.isEmpty()) {
             if (speechOutput != null) speechOutput.speak("응, 듣고 있어.");
@@ -1617,6 +1729,7 @@ public class MainActivity extends Activity {
                             @Override public void recognized(String recognized) {
                                 WakePhrase.Result phrase = WakePhrase.parse(recognized);
                                 if (phrase.invoked) {
+                                    playCallTone();
                                     log("호출어 감지: 야! 안경");
                                     if (phrase.command.isEmpty()) {
                                         if (conversationView != null)
@@ -2396,6 +2509,7 @@ public class MainActivity extends Activity {
         releaseIncomingRecognizer();
         if (routeMonitor != null) routeMonitor.close();
         if (speechOutput != null) speechOutput.close();
+        if (callTone != null) { callTone.release(); callTone = null; }
         disconnect();
         super.onDestroy();
     }
