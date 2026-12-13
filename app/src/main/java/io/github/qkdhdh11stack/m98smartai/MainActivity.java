@@ -1502,8 +1502,8 @@ public class MainActivity extends Activity {
 
     /** All feature pages share a back-arrow, two readable panes, and few actions. */
     private LinearLayout splitPage(String heading) {
-        for (int i = 0; i < screenRoot.getChildCount(); i++)
-            screenRoot.getChildAt(i).setVisibility(View.GONE);
+        // Do not nest a MATCH_PARENT weighted page inside the original ScrollView.
+        // Its content height is otherwise unbounded and bottom controls disappear.
         screenBackButton.setText("‹");
         screenBackButton.setTextSize(26f);
         screenBackButton.setGravity(Gravity.CENTER);
@@ -1512,19 +1512,35 @@ public class MainActivity extends Activity {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(Color.rgb(9, 9, 11));
-        screenRoot.addView(page, new LinearLayout.LayoutParams(-1, -1));
-        LinearLayout headingRow = new LinearLayout(this);
-        headingRow.setGravity(Gravity.CENTER_VERTICAL);
+        page.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top, bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars() |
+                        android.view.WindowInsets.Type.displayCutout());
+                top = bars.top;
+                bottom = Math.max(bars.bottom, insets.getInsets(
+                        android.view.WindowInsets.Type.ime()).bottom);
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            view.setPadding(dp(14), top + dp(8), dp(14), bottom + dp(8));
+            return insets;
+        });
+        setContentView(page, new android.view.ViewGroup.LayoutParams(-1, -1));
+        android.widget.FrameLayout headingRow = new android.widget.FrameLayout(this);
         page.addView(headingRow, new LinearLayout.LayoutParams(-1, dp(54)));
-        headingRow.addView(screenBackButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
         TextView name = new TextView(this);
         name.setText(heading);
         name.setGravity(Gravity.CENTER);
         name.setTextColor(Color.WHITE);
         name.setTextSize(18f);
         name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        headingRow.addView(name, new LinearLayout.LayoutParams(0, dp(50), 1));
-        headingRow.addView(new View(this), new LinearLayout.LayoutParams(dp(48), dp(50)));
+        headingRow.addView(name, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        android.widget.FrameLayout.LayoutParams backParams =
+                new android.widget.FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START | Gravity.CENTER_VERTICAL);
+        headingRow.addView(screenBackButton, backParams);
         return page;
     }
 
@@ -1567,13 +1583,7 @@ public class MainActivity extends Activity {
         talkButton.setTextColor(Color.BLACK);
         talkButton.setTextSize(16f);
         controls.addView(talkButton, new LinearLayout.LayoutParams(-1, dp(62)));
-        // Typing remains optional; voice is the default interaction.
-        View accordion = screenRoot.getChildAt(screenRoot.indexOfChild(textQuestionPanel) - 1);
-        ((android.view.ViewGroup) accordion.getParent()).removeView(accordion);
-        page.addView(accordion);
-        ((android.view.ViewGroup) textQuestionPanel.getParent()).removeView(textQuestionPanel);
-        page.addView(textQuestionPanel);
-        textQuestionPanel.setVisibility(View.GONE);
+        // Keep the primary mic action pinned and visible on every phone height.
         updateAiCards("", "");
     }
 
