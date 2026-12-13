@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <queries><intent><action android:name="android.speech.RecognitionService" /></intent></queries>
     <application
         android:allowBackup="false"
@@ -20,6 +22,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".GlassesBackgroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <activity android:name=".MainActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize" />
     </application>
