@@ -485,7 +485,7 @@ public class MainActivity extends Activity {
             else connectSelected();
         });
         keepBackgroundToggle = new CheckBox(this);
-        keepBackgroundToggle.setText("백그라운드에서도 안경 사진 자동 수신 유지 (알림 표시)");
+        keepBackgroundToggle.setText("휴대폰 재시작·백그라운드에서 안경 자동 연결 (알림 표시)");
         keepBackgroundToggle.setTextColor(Color.rgb(223, 228, 237));
         keepBackgroundToggle.setChecked(getSharedPreferences(
                 GlassesBackgroundService.PREFS, MODE_PRIVATE).getBoolean(
