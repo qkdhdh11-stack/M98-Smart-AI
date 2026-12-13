@@ -95,6 +95,7 @@ public class MainActivity extends Activity {
     private static final int PHOTO_PICK_REQUEST = 1901;
     private ImageView photoPreview;
     private TextView photoStatus;
+    private TextView photoAnswerView;
     private Button photoAnalyzeButton;
     private volatile byte[] selectedJpeg;
     private boolean voicePhotoPending;
@@ -880,6 +881,7 @@ public class MainActivity extends Activity {
             photoPackets = 0;
             selectedJpeg = null;
             photoAnalyzeButton.setVisibility(View.GONE);
+            photoAnswerView.setVisibility(View.GONE);
             photoPreview.setImageDrawable(null);
             photoStatus.setText("안경 촬영 요청 · 사진 수신 후 내 사진에 자동 저장");
             captureEndElapsed = android.os.SystemClock.elapsedRealtime() + 20000L;
@@ -914,6 +916,13 @@ public class MainActivity extends Activity {
         photoAnalyzeButton.setEnabled(false);
         photoAnalyzeButton.setVisibility(View.GONE);
         photoAnalyzeButton.setOnClickListener(v -> describeSelectedPhoto());
+        photoAnswerView = new TextView(this);
+        photoAnswerView.setTextSize(16f);
+        photoAnswerView.setTextColor(Color.rgb(230, 234, 241));
+        photoAnswerView.setPadding(dp(16), dp(16), dp(16), dp(16));
+        photoAnswerView.setBackground(rounded(Color.rgb(26, 32, 44), dp(16)));
+        photoAnswerView.setVisibility(View.GONE);
+        photosPanel.addView(photoAnswerView, new LinearLayout.LayoutParams(-1, -2));
 
         photoClearButton = button("선택 취소", photosPanel);
         photoClearButton.setOnClickListener(v -> {
@@ -1167,6 +1176,7 @@ public class MainActivity extends Activity {
                                 return;
                             }
                             selectedJpeg = stored;
+                            photoAnswerView.setVisibility(View.GONE);
                             photoPreview.setImageBitmap(full);
                             photoStatus.setText("저장된 안경 사진 선택됨 · " + file.getName());
                             photoAnalyzeButton.setEnabled(!visionInProgress);
@@ -1323,6 +1333,7 @@ public class MainActivity extends Activity {
             photoPreview.setVisibility(View.GONE);
             photoStatus.setVisibility(View.GONE);
             photoAnalyzeButton.setVisibility(View.GONE);
+            photoAnswerView.setVisibility(View.GONE);
             photoClearButton.setVisibility(View.GONE);
             refreshPhotoLibrary();
             RecentActivityStore.record(this, 7);
@@ -1360,6 +1371,7 @@ public class MainActivity extends Activity {
             if (converted.length > 1500000)
                 throw new IllegalArgumentException("이미지가 1.5MB를 넘어서 분석할 수 없음");
             selectedJpeg = converted;
+            photoAnswerView.setVisibility(View.GONE);
             photoPreview.setImageBitmap(bitmap);
             photoStatus.setText("사진첩 이미지 선택됨 · " + bitmap.getWidth() + "x" +
                     bitmap.getHeight() + " · 업로드 전 · RAM 보관만");
@@ -1715,6 +1727,7 @@ public class MainActivity extends Activity {
             return;
         }
         visionInProgress = true;
+        photoAnswerView.setVisibility(View.GONE);
         photoAnalyzeButton.setEnabled(false);
         photoStatus.setText("사용자 승인: JPEG 사진 1장 Gemini에 전송 중...");
         String prompt = promptInput == null ? "" : promptInput.getText().toString().trim();
@@ -1727,6 +1740,8 @@ public class MainActivity extends Activity {
                     if (disposed) return;
                     photoStatus.setText("사진 분석 완료 · 원본 보존 · 분석용 밝기·대비·선명도 보정 적용");
                     conversationView.setText("사진 분석: " + answer);
+                    photoAnswerView.setText(answer);
+                    if (featureScreen == 4) photoAnswerView.setVisibility(View.VISIBLE);
                     RecentActivityStore.record(this, 4);
                     if (speechOutput != null) speechOutput.speak(answer);
                 });
@@ -2215,7 +2230,7 @@ public class MainActivity extends Activity {
         if (question == null || question.trim().isEmpty()) return;
         String local = OfflineQuickAnswer.answer(question, lastGlassesBattery);
         if (local != null) {
-            if (conversationView != null) conversationView.setText("나: " + question + "\\n안경: " + local);
+            if (conversationView != null) conversationView.setText("나: " + question + "\n안경: " + local);
             RecentActivityStore.record(this, 0);
             if (speechOutput != null) speechOutput.speak(local);
             log("인터넷 없이 로컬 기능으로 답변");
@@ -2230,7 +2245,7 @@ public class MainActivity extends Activity {
         aiRequestInProgress = true;
         final int requestGeneration = dialogueGeneration;
         if (askButton != null) askButton.setEnabled(false);
-        conversationView.setText("질문: " + question + "\\nGemini 답변 요청 중...");
+        conversationView.setText("질문: " + question + "\nGemini 답변 요청 중...");
         log("Gemini 질문 전송 (키/개인정보는 로그에 남기지 않음)");
         new Thread(() -> {
             try {
@@ -2240,7 +2255,7 @@ public class MainActivity extends Activity {
                         log("새 음성 입력으로 이전 AI 응답 재생 취소");
                         return;
                     }
-                    conversationView.setText("나: " + question + "\\nAI: " + answer);
+                    conversationView.setText("나: " + question + "\nAI: " + answer);
                     RecentActivityStore.record(this, 0);
                     log("Gemini 답변 수신 완료");
                     if (speechOutput != null) speechOutput.speak(answer);
@@ -2251,7 +2266,7 @@ public class MainActivity extends Activity {
                 main.post(() -> {
                     if (disposed || requestGeneration != dialogueGeneration) return;
                     log("Gemini 요청 중단: " + reason);
-                    conversationView.setText("질문: " + question + "\\n연결 실패: " + reason);
+                    conversationView.setText("질문: " + question + "\n연결 실패: " + reason);
                 });
             } finally {
                 main.post(() -> {
@@ -2541,6 +2556,7 @@ public class MainActivity extends Activity {
                 main.post(() -> {
                     if (disposed) return;
                     selectedJpeg = image.jpeg;
+                    photoAnswerView.setVisibility(View.GONE);
                     photoPreview.setImageBitmap(image.bitmap);
                     photoStatus.setText("안경 사진 수신 · 보관함에 저장 중: " +
                             image.bitmap.getWidth() + "x" + image.bitmap.getHeight());
