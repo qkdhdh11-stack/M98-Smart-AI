@@ -134,6 +134,7 @@ public class MainActivity extends Activity {
     private Button talkButton;
     private LinearLayout diagnosticsPanel;
     private LinearLayout settingsConnectionPanel;
+    private LinearLayout textQuestionPanel;
     private Button repeatForeign;
     private TextView photoLibraryHeading;
     private Button photoGalleryRefresh;
@@ -1046,6 +1047,12 @@ public class MainActivity extends Activity {
         organizeDiagnostics();
         // The device selector and BLE controls belong only inside the collapsed
         // Settings / Device section, never between the page title and actions.
+        textQuestionPanel = collapsibleSection(root, "⌨  직접 입력해서 질문", false);
+        View[] questionControls = {promptInput, askButton};
+        for (View control : questionControls) {
+            ((android.view.ViewGroup) control.getParent()).removeView(control);
+            textQuestionPanel.addView(control);
+        }
         settingsConnectionPanel = collapsibleSection(root, "안경 연결", false);
         View[] deviceControls = {deviceSelector, reloadButton,
                 reconnectToggle, connectButton, keepBackgroundToggle};
@@ -1229,6 +1236,9 @@ public class MainActivity extends Activity {
             // Watch Send accepts typed input; do not show unrelated microphone controls.
             if (screen == 0 && child == conversationView) visible = true;
             if (screen == 0 && child == statusView) visible = false;
+            if (screen == 0 && child == textQuestionPanel) visible = false;
+            if (screen == 0 && child == screenRoot.getChildAt(
+                    screenRoot.indexOfChild(textQuestionPanel) - 1)) visible = true;
             if (selectedPanel != null) {
                 int index = screenRoot.indexOfChild(selectedPanel);
                 if (i == index || i == index - 1) visible = true;
@@ -2010,8 +2020,8 @@ public class MainActivity extends Activity {
                         watchSpeechSender.speak(result, code, (success, status) ->
                                 main.post(() -> {
                                     if (!disposed) outboundResult.setText(success ?
-                                            result + "\\n\\n⌚ 전송 완료" :
-                                            result + "\\n\\n" + status);
+                                            result + "\n\n⌚ 전송 요청 완료" :
+                                            result + "\n\n" + status);
                                 }));
                     } else if (speechOutput != null) {
                         speechOutput.speakInLanguage(result, locale);
