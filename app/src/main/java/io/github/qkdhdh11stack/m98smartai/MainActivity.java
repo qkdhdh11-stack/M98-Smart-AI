@@ -133,6 +133,8 @@ public class MainActivity extends Activity {
     private boolean geminiSpeechBusy;
     private Button talkButton;
     private LinearLayout diagnosticsPanel;
+    private LinearLayout settingsConnectionPanel;
+    private Button repeatForeign;
     private TextView photoLibraryHeading;
     private Button photoGalleryRefresh;
     private Button photoPickerButton;
@@ -250,8 +252,25 @@ public class MainActivity extends Activity {
     private Button button(String name, LinearLayout parent) {
         Button b = new Button(this);
         b.setText(name);
-        parent.addView(b, new LinearLayout.LayoutParams(-1, -2));
+        b.setAllCaps(false);
+        b.setTextSize(15f);
+        b.setTextColor(Color.rgb(233, 237, 246));
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(dp(52));
+        b.setPadding(dp(14), dp(12), dp(14), dp(12));
+        b.setBackground(rounded(Color.rgb(34, 39, 51), dp(16)));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(9);
+        parent.addView(b, params);
         return b;
+    }
+
+    private void primaryButton(Button b, int color) {
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(17f);
+        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        b.setMinHeight(dp(64));
+        b.setBackground(rounded(color, dp(18)));
     }
 
     private int dp(int value) {
@@ -518,7 +537,7 @@ public class MainActivity extends Activity {
         talkButton.setTextColor(Color.WHITE);
         talkButton.setTextSize(19f);
         talkButton.setAllCaps(false);
-        talkButton.setBackground(rounded(Color.rgb(61, 88, 145), dp(18)));
+        primaryButton(talkButton, Color.rgb(57, 87, 151));
         talkButton.setOnClickListener(v -> {
             stopAiFollowUp();
             if (!isConnected || writeCharacteristic == null) {
@@ -562,6 +581,7 @@ public class MainActivity extends Activity {
 
         TextView promptLabel = new TextView(this);
         promptLabel.setText("직접 질문하기");
+        promptLabel.setVisibility(View.GONE);
         promptLabel.setTextSize(17f);
         promptLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         promptLabel.setTextColor(Color.rgb(165, 172, 187));
@@ -590,6 +610,7 @@ public class MainActivity extends Activity {
         promptInput.setOnFocusChangeListener(scrollAboveKeyboard);
 
         askButton = button("질문 보내기", root);
+        primaryButton(askButton, Color.rgb(39, 47, 67));
         askButton.setOnClickListener(v -> {
             String prompt = promptInput.getText().toString().trim();
             if (!prompt.isEmpty()) askGemini(prompt);
@@ -621,11 +642,13 @@ public class MainActivity extends Activity {
         incomingMicButton = button("🎤 한 문장 듣기", translationPanel);
         incomingMicButton.setOnClickListener(v -> startIncomingRecognition());
         conversationModeButton = button("🗣 대화 통역 시작", translationPanel);
+        primaryButton(conversationModeButton, Color.rgb(29, 96, 88));
         conversationModeButton.setOnClickListener(v -> {
             if (conversationInterpretMode) stopConversationMode();
             else startConversationMode(false);
         });
         broadcastModeButton = button("📺 실시간 통역 시작", translationPanel);
+        primaryButton(broadcastModeButton, Color.rgb(106, 76, 42));
         broadcastModeButton.setOnClickListener(v -> {
             if (conversationInterpretMode) stopConversationMode();
             else startConversationMode(true);
@@ -634,6 +657,7 @@ public class MainActivity extends Activity {
         historyLabel.setText("통역 기록");
         historyLabel.setTextSize(13f);
         translationPanel.addView(historyLabel);
+        historyLabel.setVisibility(View.GONE);
         conversationHistoryScroll = new ScrollView(this);
         conversationHistoryView = new TextView(this);
         conversationHistoryView.setTextSize(17f);
@@ -644,6 +668,7 @@ public class MainActivity extends Activity {
         conversationHistoryScroll.addView(conversationHistoryView);
         translationPanel.addView(conversationHistoryScroll, new LinearLayout.LayoutParams(-1, dp(240)));
         Button clearHistory = button("🗑 통역 이력 지우기", translationPanel);
+        clearHistory.setVisibility(View.GONE);
         clearHistory.setOnClickListener(v -> {
             conversationHistory.setLength(0);
             getPreferences(MODE_PRIVATE).edit().remove("conversation_history").apply();
@@ -711,6 +736,7 @@ public class MainActivity extends Activity {
         outboundPanel.addView(outboundInput, new LinearLayout.LayoutParams(-1, dp(108)));
         outboundInput.setOnFocusChangeListener(scrollAboveKeyboard);
         outboundTranslationButton = button("⌚ 워치로 보내기", outboundPanel);
+        primaryButton(outboundTranslationButton, Color.rgb(76, 62, 124));
         outboundTranslationButton.setOnClickListener(v -> translateAndSpeakOutbound());
         glassesToWatchButton = button("🎤 안경 음성 → 워치로", outboundPanel);
         glassesToWatchButton.setOnClickListener(v -> speakRecordedGlassesOnWatch());
@@ -741,7 +767,7 @@ public class MainActivity extends Activity {
         watchHelp.setText("");
         watchHelp.setTextColor(Color.rgb(165, 172, 187));
         outboundPanel.addView(watchHelp);
-        Button repeatForeign = button("방금 현지어 다시 말하기", outboundPanel);
+        repeatForeign = button("다시 듣기", outboundPanel);
         repeatForeign.setOnClickListener(v -> {
             if (lastOutboundText.isEmpty()) {
                 outboundResult.setText("먼저 현지어 번역을 해 줘.");
@@ -751,7 +777,7 @@ public class MainActivity extends Activity {
         });
 
         photosPanel = collapsibleSection(root, "사진 · 사물 알아보기", false);
-        diagnosticsPanel = collapsibleSection(root, "개발자 테스트 · 상세 기능", false);
+        diagnosticsPanel = collapsibleSection(root, "고급 진단", false);
         Button inspectButton = button("통합 진단 실행 (개인정보 미포함)", diagnosticsPanel);
         diagnosticsView = new TextView(this);
         diagnosticsView.setText("통합 테스트 준비 상태를 확인할 수 있어.");
@@ -823,6 +849,7 @@ public class MainActivity extends Activity {
         refreshPhotoLibrary();
 
         photoButton = button("안경으로 사진 촬영", photosPanel);
+        primaryButton(photoButton, Color.rgb(112, 60, 80));
         photoButton.setOnClickListener(v -> {
             photoAssembler.reset();
             photoPackets = 0;
@@ -857,6 +884,7 @@ public class MainActivity extends Activity {
         photosPanel.addView(photoStatus);
 
         photoAnalyzeButton = button("✨ AI로 사진 설명 듣기", photosPanel);
+        primaryButton(photoAnalyzeButton, Color.rgb(65, 78, 124));
         photoAnalyzeButton.setEnabled(false);
         photoAnalyzeButton.setOnClickListener(v -> describeSelectedPhoto());
 
@@ -892,12 +920,8 @@ public class MainActivity extends Activity {
 
 
         // Advanced API key settings come AFTER the clearly visible question field.
-        TextView assistantTitle = new TextView(this);
-        assistantTitle.setText("AI 설정");
-        assistantTitle.setTextColor(Color.rgb(223, 228, 237));
-        assistantTitle.setTextSize(15f);
-        root.addView(assistantTitle);
-        accountPanel = collapsibleSection(root, "AI 설정 · 개인 정보", false);
+
+        accountPanel = collapsibleSection(root, "AI 계정", false);
 
         apiKeyInput = new EditText(this);
         apiKeyInput.setSingleLine(true);
@@ -939,7 +963,7 @@ public class MainActivity extends Activity {
         audioRouteView.setText("휴대폰 오디오 출력 장치 확인 중...");
         audioRouteView.setTextSize(14f);
         audioRouteView.setTextColor(Color.rgb(223, 228, 237));
-        audioPanel = collapsibleSection(root, "스피커 · 소리 설정", false);
+        audioPanel = collapsibleSection(root, "소리 설정", false);
         audioPanel.addView(audioRouteView);
 
         Button refreshRoute = button("안경 스피커 연결 상태 확인", audioPanel);
@@ -969,7 +993,6 @@ public class MainActivity extends Activity {
         conversationView.setTextSize(16f);
         conversationView.setBackground(rounded(Color.rgb(24, 27, 36), dp(16)));
         conversationView.setTextColor(Color.rgb(223, 228, 237));
-        conversationView.setTextSize(14);
         root.addView(conversationView, new LinearLayout.LayoutParams(-1, -2));
         setControlsEnabled(false);
 
@@ -992,6 +1015,15 @@ public class MainActivity extends Activity {
             logView.setText("");
         });
         organizeDiagnostics();
+        // The device selector and BLE controls belong only inside the collapsed
+        // Settings / Device section, never between the page title and actions.
+        settingsConnectionPanel = collapsibleSection(root, "안경 연결", false);
+        View[] deviceControls = {deviceSelector, reloadButton,
+                reconnectToggle, connectButton, keepBackgroundToggle};
+        for (View control : deviceControls) {
+            ((android.view.ViewGroup) control.getParent()).removeView(control);
+            settingsConnectionPanel.addView(control);
+        }
         fullPage.addView(root);
         setContentView(fullPage);
         showRequestedFeature();
@@ -1153,7 +1185,7 @@ public class MainActivity extends Activity {
         else if (screen == 4 || screen == 7) selectedPanel = photosPanel;
         int firstSectionIndex = screenRoot.indexOfChild(translationPanel) - 1;
         int talkIndex = screenRoot.indexOfChild(talkButton);
-        int settingsStart = screenRoot.indexOfChild(deviceSelector);
+        // The device selector lives within Settings, never in feature pages.
         // Keep each feature as one focused, uncluttered screen.
         View appHeader = screenRoot.getChildAt(screenRoot.indexOfChild(screenTitle) + 1);
         View appTagline = screenRoot.getChildAt(screenRoot.indexOfChild(screenTitle) + 2);
@@ -1163,15 +1195,15 @@ public class MainActivity extends Activity {
             // AI conversation: never show BLE pairing, reconnect or diagnostic controls.
             if (screen == 0 && i >= talkIndex && i < firstSectionIndex) visible = true;
             if (child == appHeader || child == appTagline) visible = false;
-            if (screen == 5 && i >= settingsStart && i < talkIndex - 1) visible = true;
-            if (screen == 3 && child == talkButton) visible = true;
+            if (screen == 5 && child == settingsConnectionPanel) visible = true;
+            // Watch Send accepts typed input; do not show unrelated microphone controls.
             if (screen == 0 && child == conversationView) visible = true;
             if (screen == 0 && child == statusView) visible = false;
             if (selectedPanel != null) {
                 int index = screenRoot.indexOfChild(selectedPanel);
                 if (i == index || i == index - 1) visible = true;
             }
-            if (screen == 6 && i >= settingsStart && i < talkIndex - 1) visible = true;
+            if (screen == 6 && child == settingsConnectionPanel) visible = false;
             if (screen == 6) {
                 for (LinearLayout panel : new LinearLayout[] {accountPanel, audioPanel, diagnosticsPanel}) {
                     int index = screenRoot.indexOfChild(panel);
@@ -1193,9 +1225,12 @@ public class MainActivity extends Activity {
                 broadcastModeButton.setVisibility(screen == 2 ? View.VISIBLE : View.GONE);
         }
         if (screen == 6) {
-            for (LinearLayout panel : new LinearLayout[] {accountPanel, audioPanel, diagnosticsPanel}) {
-                panel.setVisibility(View.VISIBLE);
-                screenRoot.getChildAt(screenRoot.indexOfChild(panel) - 1).setVisibility(View.GONE);
+            // Show four plain setting rows. Only the tapped section expands.
+            for (LinearLayout panel : new LinearLayout[] {
+                    settingsConnectionPanel, accountPanel, audioPanel, diagnosticsPanel}) {
+                panel.setVisibility(View.GONE);
+                int index = screenRoot.indexOfChild(panel);
+                if (index > 0) screenRoot.getChildAt(index - 1).setVisibility(View.VISIBLE);
             }
         }
         // Consumer-first UI inspired by wearable companion apps:
@@ -1218,6 +1253,7 @@ public class MainActivity extends Activity {
             // One primary action: translate the currently typed Korean and send it.
             // Hide the old second-send action to avoid a confusing two-step flow.
             watchSpeak.setVisibility(View.GONE);
+            repeatForeign.setVisibility(View.GONE);
         } else if (screen == 4) {
             photoLibraryHeading.setVisibility(View.GONE);
             photoLibraryStatus.setVisibility(View.GONE);
