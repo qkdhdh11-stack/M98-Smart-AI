@@ -878,6 +878,7 @@ public class MainActivity extends Activity {
             photoAssembler.reset();
             photoPackets = 0;
             selectedJpeg = null;
+            photoAnalyzeButton.setVisibility(View.GONE);
             photoPreview.setImageDrawable(null);
             photoStatus.setText("안경 촬영 요청 · 사진 수신 후 내 사진에 자동 저장");
             captureEndElapsed = android.os.SystemClock.elapsedRealtime() + 20000L;
@@ -919,7 +920,10 @@ public class MainActivity extends Activity {
             photoAssembler.reset();
             photoPreview.setImageDrawable(null);
             photoStatus.setText("미리보기만 닫았어 · 보관함 원본 사진은 그대로 있어.");
-            if (photoAnalyzeButton != null) photoAnalyzeButton.setEnabled(false);
+            if (photoAnalyzeButton != null) {
+                photoAnalyzeButton.setEnabled(false);
+                photoAnalyzeButton.setVisibility(View.GONE);
+            }
         });
         TextView gainLabel = new TextView(this);
         gainLabel.setText("재생 음량 증폭 (자동 클리핑 방지)");
@@ -1332,7 +1336,7 @@ public class MainActivity extends Activity {
             photoStatus.setText("사진첩 이미지 선택됨 · " + bitmap.getWidth() + "x" +
                     bitmap.getHeight() + " · 업로드 전 · RAM 보관만");
             photoAnalyzeButton.setEnabled(!visionInProgress);
-        if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
+            if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
         } catch (Exception ex) {
             log("사진 불러오기 실패: " + ex.getClass().getSimpleName() +
                     " / " + ex.getMessage());
@@ -2508,6 +2512,7 @@ public class MainActivity extends Activity {
                             image.bitmap.getWidth() + "x" + image.bitmap.getHeight());
                     saveReceivedPhoto(image.jpeg);
                     photoAnalyzeButton.setEnabled(!visionInProgress);
+                    if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
                     if (voicePhotoPending) {
                         voicePhotoPending = false;
                         log("음성 사진 질문에 따라 Gemini 사진 설명을 요청해.");
