@@ -1000,6 +1000,13 @@ public class MainActivity extends Activity {
             if (featureScreen == 4) photoAnswerView.setText("사진을 기다리는 중...");
             captureEndElapsed = android.os.SystemClock.elapsedRealtime() + 20000L;
             sendCommand(new byte[]{0x22, 0x31}, "사진 촬영");
+            // The media AP should start after the shutter has had time to finish.
+            // A user can also manually tap "원본 가져오기" for hardware shutter shots.
+            final int captureSession = ++wifiImportGeneration;
+            main.postDelayed(() -> {
+                if (!disposed && featureScreen == 4 && isConnected &&
+                        captureSession == wifiImportGeneration) requestWifiPhotoImport();
+            }, 3000L);
         });
 
         photoPickerButton = button("휴대폰 사진 고르기", photosPanel);
@@ -3191,7 +3198,7 @@ public class MainActivity extends Activity {
                         if (featureScreen == 4) photoAnswerView.setText(
                                 "이 사진은 낮은 해상도의 BLE 미리보기야. 고화질 원본을 가져와 줘.");
                     }
-                    if (voicePhotoPending) {
+                    if (voicePhotoPending && selectedJpeg != null) {
                         voicePhotoPending = false;
                         log("음성 사진 질문에 따라 Gemini 사진 설명을 요청해.");
                         describeSelectedPhoto();
