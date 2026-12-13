@@ -56,7 +56,8 @@ final class BleJpegAssembler {
         }
         if (packets >= MAX_PACKETS) {
             lastStatus = "사진 패킷 상한 초과 · 촬영 재시도 필요";
-            candidates.clear();
+            // Recover for the next photo rather than becoming permanently blocked.
+            reset();
             return null;
         }
         packets++;
@@ -116,8 +117,11 @@ final class BleJpegAssembler {
                 if (bitmap != null) {
                     lastStatus = "JPEG 복원 성공 " + bitmap.getWidth() + "x" +
                             bitmap.getHeight() + " (" + packets + "패킷)";
+                    int completedPackets = packets;
                     candidates.clear();
-                    return new Result(jpeg, bitmap, packets);
+                    packets = 0;
+                    invalid = 0;
+                    return new Result(jpeg, bitmap, completedPackets);
                 }
             }
         }
