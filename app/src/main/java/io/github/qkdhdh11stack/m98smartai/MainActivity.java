@@ -134,6 +134,7 @@ public class MainActivity extends Activity {
     private Button talkButton;
     private LinearLayout diagnosticsPanel;
     private LinearLayout settingsConnectionPanel;
+    private LinearLayout textQuestionPanel;
     private Button repeatForeign;
     private TextView photoLibraryHeading;
     private Button photoGalleryRefresh;
@@ -151,6 +152,10 @@ public class MainActivity extends Activity {
     private TextView watchHelp;
     private LinearLayout outboundPanelRoot;
     private LinearLayout screenRoot;
+    private final java.util.IdentityHashMap<LinearLayout, java.util.ArrayList<LinearLayout>>
+            accordionSections = new java.util.IdentityHashMap<>();
+    private final java.util.IdentityHashMap<LinearLayout, Button>
+            accordionHeaders = new java.util.IdentityHashMap<>();
     private Button screenBackButton;
     private TextView screenTitle;
     private int featureScreen;
@@ -298,8 +303,28 @@ public class MainActivity extends Activity {
         contents.setVisibility(initiallyOpen ? View.VISIBLE : View.GONE);
         parent.addView(contents, new LinearLayout.LayoutParams(-1, -2));
         toggle.setText((initiallyOpen ? "▾  " : "▸  ") + label);
+        java.util.ArrayList<LinearLayout> siblings = accordionSections.get(parent);
+        if (siblings == null) {
+            siblings = new java.util.ArrayList<>();
+            accordionSections.put(parent, siblings);
+        }
+        siblings.add(contents);
+        accordionHeaders.put(contents, toggle);
         toggle.setOnClickListener(v -> {
             boolean show = contents.getVisibility() != View.VISIBLE;
+            if (show) {
+                for (LinearLayout sibling : accordionSections.get(parent)) {
+                    if (sibling == contents) continue;
+                    sibling.setVisibility(View.GONE);
+                    Button siblingToggle = accordionHeaders.get(sibling);
+                    if (siblingToggle != null) {
+                        CharSequence labelText = siblingToggle.getText();
+                        String current = labelText == null ? "" : labelText.toString();
+                        if (current.startsWith("▾  "))
+                            siblingToggle.setText("▸  " + current.substring(3));
+                    }
+                }
+            }
             contents.setVisibility(show ? View.VISIBLE : View.GONE);
             toggle.setText((show ? "▾  " : "▸  ") + label);
         });
@@ -854,6 +879,7 @@ public class MainActivity extends Activity {
             photoAssembler.reset();
             photoPackets = 0;
             selectedJpeg = null;
+            photoAnalyzeButton.setVisibility(View.GONE);
             photoPreview.setImageDrawable(null);
             photoStatus.setText("안경 촬영 요청 · 사진 수신 후 내 사진에 자동 저장");
             captureEndElapsed = android.os.SystemClock.elapsedRealtime() + 20000L;
@@ -886,6 +912,7 @@ public class MainActivity extends Activity {
         photoAnalyzeButton = button("✨ AI로 사진 설명 듣기", photosPanel);
         primaryButton(photoAnalyzeButton, Color.rgb(65, 78, 124));
         photoAnalyzeButton.setEnabled(false);
+        photoAnalyzeButton.setVisibility(View.GONE);
         photoAnalyzeButton.setOnClickListener(v -> describeSelectedPhoto());
 
         photoClearButton = button("선택 취소", photosPanel);
@@ -894,7 +921,10 @@ public class MainActivity extends Activity {
             photoAssembler.reset();
             photoPreview.setImageDrawable(null);
             photoStatus.setText("미리보기만 닫았어 · 보관함 원본 사진은 그대로 있어.");
-            if (photoAnalyzeButton != null) photoAnalyzeButton.setEnabled(false);
+            if (photoAnalyzeButton != null) {
+                photoAnalyzeButton.setEnabled(false);
+                photoAnalyzeButton.setVisibility(View.GONE);
+            }
         });
         TextView gainLabel = new TextView(this);
         gainLabel.setText("재생 음량 증폭 (자동 클리핑 방지)");
@@ -1017,6 +1047,12 @@ public class MainActivity extends Activity {
         organizeDiagnostics();
         // The device selector and BLE controls belong only inside the collapsed
         // Settings / Device section, never between the page title and actions.
+        textQuestionPanel = collapsibleSection(root, "⌨  직접 입력해서 질문", false);
+        View[] questionControls = {promptInput, askButton};
+        for (View control : questionControls) {
+            ((android.view.ViewGroup) control.getParent()).removeView(control);
+            textQuestionPanel.addView(control);
+        }
         settingsConnectionPanel = collapsibleSection(root, "안경 연결", false);
         View[] deviceControls = {deviceSelector, reloadButton,
                 reconnectToggle, connectButton, keepBackgroundToggle};
@@ -1117,6 +1153,7 @@ public class MainActivity extends Activity {
                             photoPreview.setImageBitmap(full);
                             photoStatus.setText("저장된 안경 사진 선택됨 · " + file.getName());
                             photoAnalyzeButton.setEnabled(!visionInProgress);
+                            if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
                         });
                     } catch (Exception e) {
                         main.post(() -> { if (!disposed) log("저장 사진 열기 실패: " + e.getMessage()); });
@@ -1199,6 +1236,9 @@ public class MainActivity extends Activity {
             // Watch Send accepts typed input; do not show unrelated microphone controls.
             if (screen == 0 && child == conversationView) visible = true;
             if (screen == 0 && child == statusView) visible = false;
+            if (screen == 0 && child == textQuestionPanel) visible = false;
+            if (screen == 0 && child == screenRoot.getChildAt(
+                    screenRoot.indexOfChild(textQuestionPanel) - 1)) visible = true;
             if (selectedPanel != null) {
                 int index = screenRoot.indexOfChild(selectedPanel);
                 if (i == index || i == index - 1) visible = true;
@@ -1240,7 +1280,7 @@ public class MainActivity extends Activity {
             translationInfo.setVisibility(View.GONE);
             incomingHelp.setVisibility(View.GONE);
             translationInput.setVisibility(View.GONE);
-            incomingMicButton.setVisibility(screen == 1 ? View.VISIBLE : View.GONE);
+            incomingMicButton.setVisibility(View.GONE);
             translationButton.setVisibility(View.GONE);
             translationResult.setVisibility(View.GONE);
             shareTranslationButton.setVisibility(View.GONE);
@@ -1306,6 +1346,7 @@ public class MainActivity extends Activity {
             photoStatus.setText("사진첩 이미지 선택됨 · " + bitmap.getWidth() + "x" +
                     bitmap.getHeight() + " · 업로드 전 · RAM 보관만");
             photoAnalyzeButton.setEnabled(!visionInProgress);
+            if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
         } catch (Exception ex) {
             log("사진 불러오기 실패: " + ex.getClass().getSimpleName() +
                     " / " + ex.getMessage());
@@ -1979,8 +2020,8 @@ public class MainActivity extends Activity {
                         watchSpeechSender.speak(result, code, (success, status) ->
                                 main.post(() -> {
                                     if (!disposed) outboundResult.setText(success ?
-                                            result + "\\n\\n⌚ 전송 완료" :
-                                            result + "\\n\\n" + status);
+                                            result + "\n\n⌚ 전송 요청 완료" :
+                                            result + "\n\n" + status);
                                 }));
                     } else if (speechOutput != null) {
                         speechOutput.speakInLanguage(result, locale);
@@ -2481,6 +2522,7 @@ public class MainActivity extends Activity {
                             image.bitmap.getWidth() + "x" + image.bitmap.getHeight());
                     saveReceivedPhoto(image.jpeg);
                     photoAnalyzeButton.setEnabled(!visionInProgress);
+                    if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
                     if (voicePhotoPending) {
                         voicePhotoPending = false;
                         log("음성 사진 질문에 따라 Gemini 사진 설명을 요청해.");
