@@ -1664,6 +1664,11 @@ public class MainActivity extends Activity {
     @Override @SuppressWarnings("deprecation")
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == EXPORT_PHOTO_REQUEST) {
+            if (resultCode == RESULT_OK && data != null) finishLegacyPhotoExport(data.getData());
+            else pendingGalleryExportName = null;
+            return;
+        }
         if (requestCode != PHOTO_PICK_REQUEST || resultCode != RESULT_OK ||
                 data == null || data.getData() == null) return;
         Uri uri = data.getData();
