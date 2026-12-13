@@ -88,14 +88,9 @@ public final class HomeActivity extends Activity {
         connectionInfo.setTextSize(12);
         connectionInfo.setTextColor(Color.rgb(155, 166, 187));
         connectionText.addView(connectionInfo);
-        TextView connectionArrow = new TextView(this);
-        connectionArrow.setText("›");
-        connectionArrow.setTextSize(28);
-        connectionArrow.setTextColor(Color.rgb(155, 166, 187));
-        connection.addView(connectionArrow);
-        connection.setOnClickListener(v -> openFeature(6));
-        connection.setClickable(true);
-        connection.setFocusable(true);
+        // Read-only status. The Settings tile alone opens connection controls.
+        connection.setClickable(false);
+        connection.setFocusable(false);
 
         // Second approved dark layout: only the functions people actually use.
         addRow(body,
@@ -178,13 +173,18 @@ public final class HomeActivity extends Activity {
         boolean enabled = preferences.getBoolean(GlassesBackgroundService.KEY_KEEP, true);
         String state = preferences.getString(GlassesBackgroundService.KEY_STATUS, "대기");
         if (mac.isEmpty()) {
-            connectionInfoView.setText("설정에서 안경을 연결해 줘");
+            connectionInfoView.setText("안경 연결 안 됨 · 배터리 확인 불가\n워치 · 연결 및 배터리 확인 불가");
             connectionDotView.setTextColor(Color.rgb(130, 135, 147));
         } else if (!enabled) {
-            connectionInfoView.setText("자동 연결 꺼짐 · 설정에서 변경");
+            connectionInfoView.setText("안경 자동 연결 꺼짐\n워치 · 연결 및 배터리 확인 불가");
             connectionDotView.setTextColor(Color.rgb(130, 135, 147));
         } else {
-            connectionInfoView.setText(state + " · 눌러서 설정");
+            int battery = preferences.getInt("glasses_battery", -1);
+            String glasses = "연결됨".equals(state) ?
+                    "안경 연결됨" + (battery >= 0 && battery <= 100 ?
+                    " · " + battery + "%" : " · 배터리 확인 불가") :
+                    "안경 " + state + " · 배터리 확인 불가";
+            connectionInfoView.setText(glasses + "\n워치 · 연결 및 배터리 확인 불가");
             connectionDotView.setTextColor("연결됨".equals(state) ?
                     Color.rgb(88, 201, 152) : Color.rgb(110, 158, 231));
         }
