@@ -21,6 +21,8 @@ import android.widget.TextView;
 public final class HomeActivity extends Activity {
     private LinearLayout recentPhotoRow;
     private TextView recentPhotoNote;
+    private TextView connectionInfoView;
+    private TextView connectionDotView;
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
@@ -85,7 +87,8 @@ public final class HomeActivity extends Activity {
         connectionParams.bottomMargin = dp(8);
         body.addView(connection, connectionParams);
         TextView connectionIcon = new TextView(this);
-        connectionIcon.setText("◉");
+        connectionIcon.setText("●");
+        connectionDotView = connectionIcon;
         connectionIcon.setTextColor(Color.rgb(110, 158, 231));
         connectionIcon.setTextSize(23);
         connection.addView(connectionIcon, new LinearLayout.LayoutParams(dp(34), -2));
@@ -93,13 +96,14 @@ public final class HomeActivity extends Activity {
         connectionText.setOrientation(LinearLayout.VERTICAL);
         connection.addView(connectionText, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView connectionHeading = new TextView(this);
-        connectionHeading.setText("안경 연결");
+        connectionHeading.setText("내 안경");
         connectionHeading.setTextColor(Color.rgb(231, 236, 247));
         connectionHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         connectionHeading.setTextSize(15);
         connectionText.addView(connectionHeading);
         TextView connectionInfo = new TextView(this);
-        connectionInfo.setText("연결 상태와 배터리 확인하기");
+        connectionInfo.setText("연결 상태 확인 중");
+        connectionInfoView = connectionInfo;
         connectionInfo.setTextSize(12);
         connectionInfo.setTextColor(Color.rgb(155, 166, 187));
         connectionText.addView(connectionInfo);
@@ -108,7 +112,7 @@ public final class HomeActivity extends Activity {
         connectionArrow.setTextSize(28);
         connectionArrow.setTextColor(Color.rgb(155, 166, 187));
         connection.addView(connectionArrow);
-        connection.setOnClickListener(v -> openFeature(5));
+        connection.setOnClickListener(v -> openFeature(6));
         connection.setClickable(true);
         connection.setFocusable(true);
 
@@ -119,8 +123,8 @@ public final class HomeActivity extends Activity {
                 "📺", "실시간 통역", "TV·주변 외국어를 한국어로", 2, 0xFF32271E,
                 "⌚", "워치 전송", "직전 한국말을 현지어로", 3, 0xFF292337);
         addRow(body,
-                "📷", "사진 설명", "이게 뭐야? · 사물 알아보기", 4, 0xFF33232C,
-                "🔗", "안경 연결", "연결 상태 · 블루투스", 5, 0xFF1B2A33);
+                "📷", "사진 설명", "사진 촬영 · AI 분석", 4, 0xFF33232C,
+                "⚙", "설정", "연결 · 계정 · 진단", 6, 0xFF1B2A33);
         TextView galleryHeading = new TextView(this);
         galleryHeading.setText("최근 사진");
         galleryHeading.setTextColor(Color.rgb(230, 233, 243));
@@ -139,6 +143,7 @@ public final class HomeActivity extends Activity {
         recentPhotoNote.setPadding(dp(5), dp(4), 0, 0);
         body.addView(recentPhotoNote);
         refreshRecentPhotos();
+        refreshConnectionState();
 
         TextView footer = new TextView(this);
         footer.setText("설정 및 도구");
@@ -156,7 +161,7 @@ public final class HomeActivity extends Activity {
         settings.setClickable(true);
         settings.setFocusable(true);
         TextView settingsLabel = new TextView(this);
-        settingsLabel.setText("⚙  AI 설정 · 스피커 · 진단");
+        settingsLabel.setText("⚙  고급 설정 · 진단");
         settingsLabel.setTextColor(Color.rgb(218, 222, 233));
         settingsLabel.setTextSize(16);
         settings.addView(settingsLabel);
@@ -207,6 +212,27 @@ public final class HomeActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (recentPhotoRow != null) refreshRecentPhotos();
+        refreshConnectionState();
+    }
+
+    private void refreshConnectionState() {
+        if (connectionInfoView == null || connectionDotView == null) return;
+        android.content.SharedPreferences preferences = getSharedPreferences(
+                GlassesBackgroundService.PREFS, MODE_PRIVATE);
+        String mac = preferences.getString(GlassesBackgroundService.KEY_MAC, "");
+        boolean enabled = preferences.getBoolean(GlassesBackgroundService.KEY_KEEP, true);
+        String state = preferences.getString(GlassesBackgroundService.KEY_STATUS, "대기");
+        if (mac.isEmpty()) {
+            connectionInfoView.setText("설정에서 안경을 연결해 줘");
+            connectionDotView.setTextColor(Color.rgb(130, 135, 147));
+        } else if (!enabled) {
+            connectionInfoView.setText("자동 연결 꺼짐 · 설정에서 변경");
+            connectionDotView.setTextColor(Color.rgb(130, 135, 147));
+        } else {
+            connectionInfoView.setText(state + " · 눌러서 설정");
+            connectionDotView.setTextColor("연결됨".equals(state) ?
+                    Color.rgb(88, 201, 152) : Color.rgb(110, 158, 231));
+        }
     }
 
     private void refreshRecentPhotos() {
