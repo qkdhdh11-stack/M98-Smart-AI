@@ -35,6 +35,7 @@ public final class GlassesBackgroundService extends Service {
     public static final String PREFS = "ai_glasses_background";
     public static final String KEY_MAC = "selected_mac";
     public static final String KEY_KEEP = "keep_connected";
+    public static final String KEY_STATUS = "connection_state";
     public static final String EXTRA_MAC = "bluetooth_mac";
     private static final String CHANNEL = "glasses_connection";
     private static final int NOTIFICATION_ID = 1016;
@@ -52,6 +53,11 @@ public final class GlassesBackgroundService extends Service {
     private int connectionGeneration;
     private static final long MAX_RETRY_MS = 5 * 60_000L;
     private GlassesPhotoLibrary photos;
+
+    private void updateStatus(String status) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(KEY_STATUS, status).apply();
+    }
 
     private static UUID uuid(String code) {
         return UUID.fromString("0000" + code.toLowerCase() + "-0000-1000-8000-00805f9b34fb");
@@ -88,6 +94,7 @@ public final class GlassesBackgroundService extends Service {
         address = requested;
         attempt = 0;
         active = true;
+        updateStatus("연결 중");
         Intent open = new Intent(this, HomeActivity.class);
         PendingIntent click = PendingIntent.getActivity(this, 1, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -142,6 +149,7 @@ public final class GlassesBackgroundService extends Service {
 
     private void reconnect() {
         if (!active) return;
+        updateStatus("재연결 대기");
         attempt = Math.min(attempt + 1, 16);
         int token = ++connectionGeneration;
         // Back off gradually, but keep listening for the glasses after a reboot.
@@ -159,6 +167,7 @@ public final class GlassesBackgroundService extends Service {
                 if (!active || current != gatt) { close(current); return; }
                 if (status == BluetoothGatt.GATT_SUCCESS &&
                         state == BluetoothProfile.STATE_CONNECTED) {
+                    updateStatus("연결됨");
                     attempt = 0;
                     try { if (hasPermission()) current.discoverServices(); }
                     catch (SecurityException ignored) {
@@ -227,6 +236,7 @@ public final class GlassesBackgroundService extends Service {
 
     @Override public void onDestroy() {
         active = false;
+        updateStatus("대기");
         ++connectionGeneration;
         handler.removeCallbacksAndMessages(null);
         close(gatt);
