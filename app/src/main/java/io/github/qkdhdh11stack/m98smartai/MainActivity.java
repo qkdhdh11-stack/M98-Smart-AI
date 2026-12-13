@@ -1325,6 +1325,7 @@ public class MainActivity extends Activity {
             photoAnalyzeButton.setVisibility(View.GONE);
             photoClearButton.setVisibility(View.GONE);
             refreshPhotoLibrary();
+            RecentActivityStore.record(this, 7);
         }
     }
 
@@ -1465,6 +1466,7 @@ public class MainActivity extends Activity {
             if (trimAt > 0) conversationHistory.delete(0, trimAt + 4);
         }
         getPreferences(MODE_PRIVATE).edit().putString("conversation_history", conversationHistory.toString()).apply();
+        RecentActivityStore.record(this, 1);
         if (conversationHistoryView != null) {
             conversationHistoryView.setText(conversationHistory.toString());
             conversationHistoryScroll.post(() -> conversationHistoryScroll.fullScroll(View.FOCUS_DOWN));
@@ -1725,6 +1727,7 @@ public class MainActivity extends Activity {
                     if (disposed) return;
                     photoStatus.setText("사진 분석 완료 · 원본 보존 · 분석용 밝기·대비·선명도 보정 적용");
                     conversationView.setText("사진 분석: " + answer);
+                    RecentActivityStore.record(this, 4);
                     if (speechOutput != null) speechOutput.speak(answer);
                 });
             } catch (Exception ex) {
@@ -2036,7 +2039,9 @@ public class MainActivity extends Activity {
                             (autoWatchSpeakCheck != null && autoWatchSpeakCheck.isChecked())) {
                         watchSpeechSender.speak(result, code, (success, status) ->
                                 main.post(() -> {
-                                    if (!disposed) outboundResult.setText(success ?
+                                    if (disposed) return;
+                                    if (success) RecentActivityStore.record(this, 3);
+                                    outboundResult.setText(success ?
                                             result + "\n\n⌚ 전송 요청 완료" :
                                             result + "\n\n" + status);
                                 }));
@@ -2211,6 +2216,7 @@ public class MainActivity extends Activity {
         String local = OfflineQuickAnswer.answer(question, lastGlassesBattery);
         if (local != null) {
             if (conversationView != null) conversationView.setText("나: " + question + "\\n안경: " + local);
+            RecentActivityStore.record(this, 0);
             if (speechOutput != null) speechOutput.speak(local);
             log("인터넷 없이 로컬 기능으로 답변");
             return;
@@ -2235,6 +2241,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     conversationView.setText("나: " + question + "\\nAI: " + answer);
+                    RecentActivityStore.record(this, 0);
                     log("Gemini 답변 수신 완료");
                     if (speechOutput != null) speechOutput.speak(answer);
                 });

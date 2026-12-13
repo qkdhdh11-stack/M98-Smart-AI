@@ -230,19 +230,6 @@ public final class HomeActivity extends Activity {
     }
 
     private void openFeature(int feature) {
-        if (feature != 6) {
-            android.content.SharedPreferences pref = getSharedPreferences(
-                    "recent_feature_history", MODE_PRIVATE);
-            String prior = pref.getString("latest", "");
-            java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
-            ids.add(Integer.toString(feature));
-            for (String id : prior.split(",")) {
-                if (!id.isEmpty()) ids.add(id);
-                if (ids.size() >= 2) break;
-            }
-            pref.edit().putString("latest", android.text.TextUtils.join(",", ids)).apply();
-            refreshRecentActivity();
-        }
         Intent intent = new Intent(this, MainActivity.class);
         intent.putExtra("feature", feature);
         startActivity(intent);
