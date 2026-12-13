@@ -173,6 +173,24 @@ public class MainActivity extends Activity {
     private int featureScreen;
     private EditText translationInput;
     private Spinner incomingLanguageSelector;
+    private Spinner targetLanguageSelector;
+    private static final String[] INTERPRET_NAMES = {
+        "영어", "일본어", "중국어", "베트남어", "태국어", "한국어",
+        "스페인어", "프랑스어", "독일어", "이탈리아어", "포르투갈어",
+        "러시아어", "아랍어", "힌디어", "인도네시아어", "말레이어",
+        "필리핀어", "터키어", "네덜란드어", "폴란드어", "우크라이나어",
+        "스웨덴어", "노르웨이어", "덴마크어", "핀란드어", "그리스어",
+        "체코어", "헝가리어", "루마니아어", "히브리어", "벵골어"
+    };
+    private static final String[] INTERPRET_LOCALES = {
+        "en-US", "ja-JP", "zh-CN", "vi-VN", "th-TH", "ko-KR",
+        "es-ES", "fr-FR", "de-DE", "it-IT", "pt-PT",
+        "ru-RU", "ar-SA", "hi-IN", "id-ID", "ms-MY",
+        "fil-PH", "tr-TR", "nl-NL", "pl-PL", "uk-UA",
+        "sv-SE", "nb-NO", "da-DK", "fi-FI", "el-GR",
+        "cs-CZ", "hu-HU", "ro-RO", "he-IL", "bn-BD"
+    };
+    private static final String[] TARGET_NAMES = {"한국어", "영어", "일본어", "중국어"};
     private Button incomingMicButton;
     private SpeechRecognizer incomingRecognizer;
     private TextView translationResult;
@@ -721,9 +739,8 @@ public class MainActivity extends Activity {
         incomingHelp.setTextColor(Color.rgb(165, 172, 187));
         translationPanel.addView(incomingHelp);
         incomingLanguageSelector = new Spinner(this);
-        String[] incomingNames = {"영어", "일본어", "중국어", "베트남어", "태국어"};
         incomingLanguageSelector.setAdapter(new ArrayAdapter<String>(
-                this, android.R.layout.simple_spinner_dropdown_item, incomingNames));
+                this, android.R.layout.simple_spinner_dropdown_item, INTERPRET_NAMES));
         translationPanel.addView(incomingLanguageSelector, new LinearLayout.LayoutParams(-1, dp(52)));
         incomingMicButton = button("🎤 한 문장 듣기", translationPanel);
         incomingMicButton.setOnClickListener(v -> startIncomingRecognition());
@@ -1605,7 +1622,7 @@ public class MainActivity extends Activity {
         if (original instanceof ArrayAdapter) {
             final int count = original.getCount();
             final java.util.List<String> choices = new java.util.ArrayList<>();
-            for (int i = 0; i < count; i++) choices.add(String.valueOf(original.getItem(i)));
+            for (int i = 0; i < count; i++) choices.add(String.valueOf(original.getItem(i)) + "  ▼");
             int chosen = selector.getSelectedItemPosition();
             ArrayAdapter<String> styled = new ArrayAdapter<String>(
                     this, android.R.layout.simple_spinner_item, choices) {
@@ -1757,13 +1774,12 @@ public class MainActivity extends Activity {
         swap.setGravity(Gravity.CENTER);
         swap.setContentDescription("외국어에서 한국어로 통역");
         languageBar.addView(swap, new LinearLayout.LayoutParams(dp(56), dp(52)));
-        TextView koreanLabel = new TextView(this);
-        koreanLabel.setText("한국어  ▾");
-        koreanLabel.setTextSize(17f);
-        koreanLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        koreanLabel.setGravity(Gravity.CENTER);
-        koreanLabel.setTextColor(Color.WHITE);
-        languageBar.addView(koreanLabel, new LinearLayout.LayoutParams(0, dp(52), 1f));
+        targetLanguageSelector = new Spinner(this);
+        targetLanguageSelector.setAdapter(new ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_dropdown_item, TARGET_NAMES));
+        styleLanguageSelector(targetLanguageSelector);
+        languageBar.addView(targetLanguageSelector, new LinearLayout.LayoutParams(0, dp(54), 1f));
+        targetLanguageSelector.setSelection(0);
 
         LinearLayout originalZone = new LinearLayout(this);
         originalZone.setOrientation(LinearLayout.VERTICAL);
@@ -1801,22 +1817,10 @@ public class MainActivity extends Activity {
         controls.setOrientation(LinearLayout.HORIZONTAL);
         controls.setBackgroundColor(Color.rgb(43, 41, 8));
         sheet.addView(controls, new LinearLayout.LayoutParams(-1, dp(84)));
-        interpretationMuteButton = roundAction(controls, "◀", "통역 소리 끄기/켜기", false);
-        interpretationMuteButton.setOnClickListener(v -> {
-            interpretationMuted = !interpretationMuted;
-            if (interpretationMuted && speechOutput != null) speechOutput.stop();
-            interpretationMuteButton.setText(interpretationMuted ? "×" : "◀");
-            interpretationMuteButton.setContentDescription(interpretationMuted ? "통역 소리 켜기" : "통역 소리 끄기");
-        });
-        interpretationMainButton = roundAction(controls, "▶", "통역 시작", true);
+        interpretationMainButton = roundAction(controls, "▶", "통역 시작/종료", true);
         interpretationMainButton.setOnClickListener(v -> {
             if (conversationInterpretMode) stopConversationMode();
             else startConversationMode(false);
-        });
-        Button next = roundAction(controls, "→", "다음 문장 듣기", false);
-        next.setOnClickListener(v -> {
-            if (!conversationInterpretMode) startConversationMode(false);
-            else if (incomingRecognizer == null && !translationInProgress) startIncomingRecognition();
         });
         interpretationSourceView.setText(interpretationSources.length() == 0 ?
                 "통역 시작을 누르면 상대방의 말이 표시돼요." : interpretationSources.toString());
@@ -2004,14 +2008,12 @@ public class MainActivity extends Activity {
         getPreferences(MODE_PRIVATE).edit().putString("conversation_history", conversationHistory.toString()).apply();
         RecentActivityStore.record(this, 1);
         if (interpretationSourceView != null && interpretationTargetView != null) {
-            if (interpretationSources.length() > 4000) interpretationSources.delete(0, 2000);
-            if (interpretationTargets.length() > 4000) interpretationTargets.delete(0, 2000);
-            if (interpretationSources.length() > 0) interpretationSources.append("\n\n");
-            if (interpretationTargets.length() > 0) interpretationTargets.append("\n\n");
+            interpretationSources.setLength(0);
+            interpretationTargets.setLength(0);
             interpretationSources.append(foreign.trim());
             interpretationTargets.append(korean.trim());
-            interpretationSourceView.setText(interpretationSources.toString());
-            interpretationTargetView.setText(interpretationTargets.toString());
+            interpretationSourceView.setText(foreign.trim());
+            interpretationTargetView.setText(korean.trim());
         }
         if (conversationHistoryView != null) {
             conversationHistoryView.setText(conversationHistory.toString());
@@ -2640,9 +2642,8 @@ public class MainActivity extends Activity {
             log("이 휴대폰에서는 실시간 마이크 음성인식 서비스가 없어.");
             return;
         }
-        String[] locales = {"en-US", "ja-JP", "zh-CN", "vi-VN", "th-TH"};
         int index = incomingLanguageSelector.getSelectedItemPosition();
-        String lang = locales[Math.max(0, Math.min(index, locales.length - 1))];
+        String lang = INTERPRET_LOCALES[Math.max(0, Math.min(index, INTERPRET_LOCALES.length - 1))];
         try {
             incomingRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
             incomingMicButton.setEnabled(false);
@@ -2731,10 +2732,15 @@ public class MainActivity extends Activity {
         lastKoreanTranslation = "";
         if (shareTranslationButton != null) shareTranslationButton.setEnabled(false);
         translationButton.setEnabled(false);
-        translationResult.setText("한국어 번역 요청 중...");
+        final int targetIndex = targetLanguageSelector == null ? 0 :
+                Math.max(0, Math.min(targetLanguageSelector.getSelectedItemPosition(), TARGET_NAMES.length - 1));
+        final String targetName = TARGET_NAMES[targetIndex];
+        final String targetLocale = new String[]{"ko-KR", "en-US", "ja-JP", "zh-CN"}[targetIndex];
+        translationResult.setText(targetName + " 번역 요청 중...");
+        if (interpretationTargetView != null) interpretationTargetView.setText("번역 중…");
         new Thread(() -> {
             try {
-                String translated = gemini.translateToKorean(input);
+                String translated = gemini.translateToLanguage(input, targetName);
                 main.post(() -> {
                     if (disposed) return;
                     translationResult.setText(translated);
@@ -2742,7 +2748,7 @@ public class MainActivity extends Activity {
                     appendConversationHistory(input, translated);
                     if (shareTranslationButton != null) shareTranslationButton.setEnabled(true);
                     if (!interpretationMuted && speechOutput != null && speechOutput.isReady()) {
-                        speechOutput.speak(translated);
+                        speechOutput.speakInLanguage(translated, java.util.Locale.forLanguageTag(targetLocale));
                     } else if (conversationInterpretMode) {
                         scheduleConversationIdle();
                     }
