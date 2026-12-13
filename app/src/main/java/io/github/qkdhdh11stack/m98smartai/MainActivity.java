@@ -138,6 +138,11 @@ public class MainActivity extends Activity {
     private Button startButton;
     private Button stopButton;
     private Button photoButton;
+    private Button photoWifiButton;
+    private EyevueWifiImporter wifiImporter;
+    private boolean awaitingWifiSsid;
+    private int wifiImportGeneration;
+    private long wifiImportRequestedAt;
     private Button playButton;
     private Button recognizeButton;
     private Button systemRecognizeButton;
@@ -256,6 +261,23 @@ public class MainActivity extends Activity {
         watchNotifier = new WatchTranslationNotifier(this);
         watchSpeechSender = new WatchSpeechSender(this);
         photoLibrary = new GlassesPhotoLibrary(this);
+        wifiImporter = new EyevueWifiImporter(this, new EyevueWifiImporter.Listener() {
+            @Override public void status(String message) {
+                main.post(() -> {
+                    if (!disposed && photoStatus != null) photoStatus.setText(message);
+                });
+            }
+            @Override public void original(byte[] jpeg, String name, long elapsedMs) {
+                handleWifiOriginal(jpeg, name, elapsedMs);
+            }
+            @Override public void failed(String message) {
+                if (disposed) return;
+                if (photoWifiButton != null) photoWifiButton.setEnabled(true);
+                if (photoStatus != null) photoStatus.setText("원본 가져오기 실패: " + message);
+                log("안경 원본 Wi-Fi: " + message);
+                finishWifiTransferSafely();
+            }
+        });
         conversationHistory.append(getPreferences(MODE_PRIVATE).getString("conversation_history", ""));
         featureScreen = getIntent().getIntExtra("feature", 0);
         buildUi();
@@ -959,6 +981,9 @@ public class MainActivity extends Activity {
         photosPanel.addView(photoLibraryList);
         photoGalleryRefresh = button("↻ 새로고침", photosPanel);
         photoGalleryRefresh.setOnClickListener(v -> refreshPhotoLibrary());
+        photoWifiButton = button("📥  안경 고화질 원본 가져오기 (Wi-Fi)", photosPanel);
+        photoWifiButton.setAllCaps(false);
+        photoWifiButton.setOnClickListener(v -> requestWifiPhotoImport());
         refreshPhotoLibrary();
 
         photoButton = button("안경으로 사진 촬영", photosPanel);
@@ -1731,6 +1756,11 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams take = new LinearLayout.LayoutParams(0, dp(52), 1f);
         take.leftMargin = dp(5);
         pickerControls.addView(photoButton, take);
+        ((android.view.ViewGroup) photoWifiButton.getParent()).removeView(photoWifiButton);
+        photoWifiButton.setBackground(rounded(Color.rgb(255, 210, 24), dp(24)));
+        photoWifiButton.setTextColor(Color.BLACK);
+        photoWifiButton.setTextSize(14f);
+        imageZone.addView(photoWifiButton, new LinearLayout.LayoutParams(-1, dp(52)));
 
         ((android.view.ViewGroup) photoPreview.getParent()).removeView(photoPreview);
         photoPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -3113,6 +3143,22 @@ public class MainActivity extends Activity {
             }
             return;
         }
+        if (source.equals(AUDIO_NOTIFY) && bytes.length >= 7 &&
+                (bytes[0] & 255) == 0xAC && (bytes[1] & 255) == 0x55 &&
+                (bytes[4] & 255) == 0x25) {
+            if (awaitingWifiSsid) {
+                awaitingWifiSsid = false;
+                String ssid = new String(bytes, 5, bytes.length - 6,
+                        java.nio.charset.StandardCharsets.UTF_8).replace("\\u0000", "").trim();
+                main.post(() -> {
+                    if (!disposed && wifiImporter != null) {
+                        photoStatus.setText("안경 Wi-Fi 준비됨 · 원본 가져오는 중");
+                        wifiImporter.begin(ssid);
+                    }
+                });
+            }
+            return;
+        }
         if (source.equals(PHOTO_NOTIFY) && bytes.length > 4 &&
                 (bytes[0] & 255) == 0x52 && (bytes[1] & 255) == 0x58) {
             // Listen for all valid incoming JPEG chunks while connected, including
@@ -3130,11 +3176,21 @@ public class MainActivity extends Activity {
                         photoPreview.setVisibility(View.VISIBLE);
                         photoAnswerView.setText("아래 버튼을 누르면 사진을 설명해 줄게.");
                     }
-                    photoStatus.setText("안경 사진 수신 · 보관함에 저장 중: " +
-                            image.bitmap.getWidth() + "x" + image.bitmap.getHeight());
-                    saveReceivedPhoto(image.jpeg);
-                    photoAnalyzeButton.setEnabled(!visionInProgress);
-                    if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
+                    photoStatus.setText("BLE 미리보기 " + image.bitmap.getWidth() + "×" +
+                            image.bitmap.getHeight() + " · 고화질은 Wi-Fi 원본 가져오기 사용");
+                    // The experimental BLE assembler produces broken 320x180 previews on M98.
+                    // Never persist or submit those as original photos.
+                    if (image.bitmap.getWidth() >= 800 && image.bitmap.getHeight() >= 600) {
+                        saveReceivedPhoto(image.jpeg);
+                        photoAnalyzeButton.setEnabled(!visionInProgress);
+                        if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
+                    } else {
+                        selectedJpeg = null;
+                        photoAnalyzeButton.setEnabled(false);
+                        photoAnalyzeButton.setVisibility(View.GONE);
+                        if (featureScreen == 4) photoAnswerView.setText(
+                                "이 사진은 낮은 해상도의 BLE 미리보기야. 고화질 원본을 가져와 줘.");
+                    }
                     if (voicePhotoPending) {
                         voicePhotoPending = false;
                         log("음성 사진 질문에 따라 Gemini 사진 설명을 요청해.");
@@ -3212,6 +3268,93 @@ public class MainActivity extends Activity {
         } catch (SecurityException e) {
             log("전송 권한 오류");
         }
+    }
+
+    /** Open the glasses' media AP only after an explicit user tap. */
+    private void requestWifiPhotoImport() {
+        if (wifiImporter == null || photoWifiButton == null) return;
+        if (!isConnected || writeCharacteristic == null) {
+            photoStatus.setText("먼저 안경을 연결해 줘.");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 29 &&
+                checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
+                        PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, 171);
+            photoStatus.setText("Wi-Fi 탐색에 위치 권한이 필요해. 허용 후 다시 눌러줘.");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission("android.permission.NEARBY_WIFI_DEVICES") !=
+                        PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.NEARBY_WIFI_DEVICES"}, 172);
+            photoStatus.setText("주변 Wi-Fi 권한을 허용하고 다시 눌러줘.");
+            return;
+        }
+        photoWifiButton.setEnabled(false);
+        wifiImporter.cancel();
+        awaitingWifiSsid = true;
+        final int request = ++wifiImportGeneration;
+        wifiImportRequestedAt = android.os.SystemClock.elapsedRealtime();
+        photoStatus.setText("안경에 원본 전송 요청 중…");
+        // E09/TK8 OPEN_WIFI(AP=0x30); M98 will be hardware-validated.
+        sendCommand(new byte[]{0x39, 0x30}, "원본 사진 Wi-Fi 열기");
+        // If the firmware omits its SSID response, probe the known DH-WIFI prefix.
+        main.postDelayed(() -> {
+            if (disposed || request != wifiImportGeneration || !awaitingWifiSsid) return;
+            awaitingWifiSsid = false;
+            log("Wi-Fi SSID 응답 없음 · DH-WIFI 검색으로 전환");
+            wifiImporter.begin(null);
+        }, 3000L);
+    }
+
+    /** The receiver has already validated a high-resolution JPEG marker and bounds. */
+    private void handleWifiOriginal(byte[] jpeg, String remoteName, long elapsedMs) {
+        if (disposed) return;
+        new Thread(() -> {
+            try {
+                String saved = photoLibrary.save(jpeg);
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = 2;
+                android.graphics.Bitmap preview = BitmapFactory.decodeByteArray(
+                        jpeg, 0, jpeg.length, opts);
+                if (preview == null) throw new IllegalStateException("사진 미리보기 해독 실패");
+                main.post(() -> {
+                    if (disposed) return;
+                    if (photoWifiButton != null) photoWifiButton.setEnabled(true);
+                    selectedJpeg = jpeg;
+                    photoPreview.setImageBitmap(preview);
+                    if (featureScreen == 4) {
+                        photoPreview.setVisibility(View.VISIBLE);
+                        photoAnswerView.setText("고화질 원본이 준비됐어. 사진 설명 버튼을 눌러줘.");
+                        photoAnalyzeButton.setVisibility(View.VISIBLE);
+                    }
+                    photoAnswerView.setVisibility(View.VISIBLE);
+                    photoAnalyzeButton.setEnabled(!visionInProgress);
+                    photoStatus.setText("고화질 원본 저장 성공 · " +
+                            preview.getWidth() * 2 + "px급 · " + elapsedMs + "ms");
+                    log("안경 Wi-Fi 원본 수신 성공 · " + remoteName + " → " + saved +
+                            " · " + elapsedMs + "ms");
+                    refreshPhotoLibrary();
+                    finishWifiTransferSafely();
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (photoWifiButton != null) photoWifiButton.setEnabled(true);
+                    if (photoStatus != null) photoStatus.setText(
+                            "원본 저장 실패: " + error.getMessage());
+                    finishWifiTransferSafely();
+                });
+            }
+        }, "eyevue-wifi-original-save").start();
+    }
+
+    /** Explicitly non-destructive: never clear/delete the glasses' stored media. */
+    private void finishWifiTransferSafely() {
+        awaitingWifiSsid = false;
+        ++wifiImportGeneration;
+        if (isConnected && writeCharacteristic != null)
+            sendCommand(new byte[]{0x44, 0x30, 0x01}, "원본 전송 종료 · 안경 사진 유지");
     }
 
     private void setControlsEnabled(boolean enabled) {
@@ -3358,6 +3501,9 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         disposed = true;
+        awaitingWifiSsid = false;
+        ++wifiImportGeneration;
+        if (wifiImporter != null) wifiImporter.cancel();
         selectedJpeg = null;
         captureEndElapsed = 0;
         dialogueGeneration++;
