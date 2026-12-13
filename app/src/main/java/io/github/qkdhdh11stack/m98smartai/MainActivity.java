@@ -1428,6 +1428,14 @@ public class MainActivity extends Activity {
             View toggle = screenRoot.getChildAt(screenRoot.indexOfChild(selectedPanel) - 1);
             toggle.setVisibility(View.GONE);
         }
+        if (screen == 0) {
+            showSplitAiScreen();
+            return;
+        }
+        if (screen == 3) {
+            showSplitWatchSendScreen();
+            return;
+        }
         if (screen == 1) {
             showSplitInterpretationScreen();
             return;
@@ -1490,6 +1498,122 @@ public class MainActivity extends Activity {
             refreshPhotoLibrary();
             RecentActivityStore.record(this, 7);
         }
+    }
+
+    /** All feature pages share a back-arrow, two readable panes, and few actions. */
+    private LinearLayout splitPage(String heading) {
+        for (int i = 0; i < screenRoot.getChildCount(); i++)
+            screenRoot.getChildAt(i).setVisibility(View.GONE);
+        screenBackButton.setText("‹");
+        screenBackButton.setTextSize(26f);
+        screenBackButton.setGravity(Gravity.CENTER);
+        screenBackButton.setBackgroundColor(Color.TRANSPARENT);
+        ((android.view.ViewGroup) screenBackButton.getParent()).removeView(screenBackButton);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(Color.rgb(9, 9, 11));
+        screenRoot.addView(page, new LinearLayout.LayoutParams(-1, -1));
+        LinearLayout headingRow = new LinearLayout(this);
+        headingRow.setGravity(Gravity.CENTER_VERTICAL);
+        page.addView(headingRow, new LinearLayout.LayoutParams(-1, dp(54)));
+        headingRow.addView(screenBackButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView name = new TextView(this);
+        name.setText(heading);
+        name.setGravity(Gravity.CENTER);
+        name.setTextColor(Color.WHITE);
+        name.setTextSize(18f);
+        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        headingRow.addView(name, new LinearLayout.LayoutParams(0, dp(50), 1));
+        headingRow.addView(new View(this), new LinearLayout.LayoutParams(dp(48), dp(50)));
+        return page;
+    }
+
+    private TextView splitText(LinearLayout pane, String placeholder, int textSize) {
+        ScrollView scroll = new ScrollView(this);
+        pane.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        TextView result = new TextView(this);
+        result.setText(placeholder);
+        result.setTextColor(Color.WHITE);
+        result.setTextSize(textSize);
+        result.setLineSpacing(dp(6), 1f);
+        result.setPadding(dp(10), dp(12), dp(10), dp(12));
+        scroll.addView(result);
+        return result;
+    }
+
+    private void showSplitAiScreen() {
+        LinearLayout page = splitPage("질문    ⇄    AI 답변");
+        LinearLayout question = new LinearLayout(this);
+        question.setOrientation(LinearLayout.VERTICAL);
+        question.setBackgroundColor(Color.rgb(13, 13, 16));
+        question.setPadding(dp(12), dp(8), dp(12), dp(8));
+        page.addView(question, new LinearLayout.LayoutParams(-1, 0, 0.43f));
+        aiQuestionView = splitText(question, "질문을 말해 줘.", 18);
+        View line = new View(this);
+        line.setBackgroundColor(Color.rgb(244, 201, 16));
+        page.addView(line, new LinearLayout.LayoutParams(-1, dp(4)));
+        LinearLayout answer = new LinearLayout(this);
+        answer.setOrientation(LinearLayout.VERTICAL);
+        answer.setBackgroundColor(Color.rgb(43, 41, 8));
+        answer.setPadding(dp(12), dp(8), dp(12), dp(8));
+        page.addView(answer, new LinearLayout.LayoutParams(-1, 0, 0.57f));
+        aiAnswerView = splitText(answer, "AI 답변이 여기에 표시돼.", 20);
+        LinearLayout controls = new LinearLayout(this);
+        controls.setGravity(Gravity.CENTER);
+        controls.setBackgroundColor(Color.rgb(43, 41, 8));
+        answer.addView(controls, new LinearLayout.LayoutParams(-1, dp(82)));
+        ((android.view.ViewGroup) talkButton.getParent()).removeView(talkButton);
+        talkButton.setBackground(rounded(Color.rgb(255, 210, 24), dp(60)));
+        talkButton.setTextColor(Color.BLACK);
+        talkButton.setTextSize(16f);
+        controls.addView(talkButton, new LinearLayout.LayoutParams(-1, dp(62)));
+        // Typing remains optional; voice is the default interaction.
+        View accordion = screenRoot.getChildAt(screenRoot.indexOfChild(textQuestionPanel) - 1);
+        ((android.view.ViewGroup) accordion.getParent()).removeView(accordion);
+        page.addView(accordion);
+        ((android.view.ViewGroup) textQuestionPanel.getParent()).removeView(textQuestionPanel);
+        page.addView(textQuestionPanel);
+        textQuestionPanel.setVisibility(View.GONE);
+        updateAiCards("", "");
+    }
+
+    private void updateAiCards(String question, String answer) {
+        if (aiQuestionView != null && question != null && !question.trim().isEmpty())
+            aiQuestionView.setText(question);
+        if (aiAnswerView != null && answer != null && !answer.trim().isEmpty())
+            aiAnswerView.setText(answer);
+    }
+
+    private void showSplitWatchSendScreen() {
+        LinearLayout page = splitPage("내 문장    ⇄    번역");
+        LinearLayout source = new LinearLayout(this);
+        source.setOrientation(LinearLayout.VERTICAL);
+        source.setPadding(dp(14), dp(12), dp(14), dp(12));
+        source.setBackgroundColor(Color.rgb(12, 12, 15));
+        page.addView(source, new LinearLayout.LayoutParams(-1, 0, .45f));
+        ((android.view.ViewGroup) outboundLanguageSelector.getParent()).removeView(outboundLanguageSelector);
+        source.addView(outboundLanguageSelector, new LinearLayout.LayoutParams(-1, dp(52)));
+        ((android.view.ViewGroup) outboundInput.getParent()).removeView(outboundInput);
+        source.addView(outboundInput, new LinearLayout.LayoutParams(-1, 0, 1f));
+        View line = new View(this);
+        line.setBackgroundColor(Color.rgb(244, 201, 16));
+        page.addView(line, new LinearLayout.LayoutParams(-1, dp(4)));
+        LinearLayout translated = new LinearLayout(this);
+        translated.setOrientation(LinearLayout.VERTICAL);
+        translated.setPadding(dp(14), dp(14), dp(14), dp(14));
+        translated.setBackgroundColor(Color.rgb(43, 41, 8));
+        page.addView(translated, new LinearLayout.LayoutParams(-1, 0, .55f));
+        ((android.view.ViewGroup) outboundResult.getParent()).removeView(outboundResult);
+        outboundResult.setTextSize(19f);
+        outboundResult.setBackgroundColor(Color.TRANSPARENT);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(outboundResult);
+        translated.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        ((android.view.ViewGroup) outboundTranslationButton.getParent()).removeView(outboundTranslationButton);
+        outboundTranslationButton.setText("⌚  워치로 보내기");
+        outboundTranslationButton.setBackground(rounded(Color.rgb(255, 210, 24), dp(35)));
+        outboundTranslationButton.setTextColor(Color.BLACK);
+        translated.addView(outboundTranslationButton, new LinearLayout.LayoutParams(-1, dp(62)));
     }
 
     /** Dedicated image/answer screen: upper half image selection and preview,
@@ -1898,6 +2022,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (promptInput != null) promptInput.setText(question);
+        updateAiCards(question, "답변 준비 중…");
         String compact = question.replaceAll("[\\s?!？！.,]", "");
         if (compact.contains("워치로보내") || compact.contains("시계로보내")) {
             aiFollowUpEnabled = true;
@@ -2639,6 +2764,7 @@ public class MainActivity extends Activity {
         String local = OfflineQuickAnswer.answer(question, lastGlassesBattery);
         if (local != null) {
             if (conversationView != null) conversationView.setText("나: " + question + "\n안경: " + local);
+            updateAiCards(question, local);
             RecentActivityStore.record(this, 0);
             if (speechOutput != null) speechOutput.speak(local);
             log("인터넷 없이 로컬 기능으로 답변");
@@ -2654,6 +2780,7 @@ public class MainActivity extends Activity {
         final int requestGeneration = dialogueGeneration;
         if (askButton != null) askButton.setEnabled(false);
         conversationView.setText("질문: " + question + "\nGemini 답변 요청 중...");
+        updateAiCards(question, "답변 준비 중…");
         log("Gemini 질문 전송 (키/개인정보는 로그에 남기지 않음)");
         new Thread(() -> {
             try {
@@ -2664,6 +2791,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     conversationView.setText("나: " + question + "\nAI: " + answer);
+                    updateAiCards(question, answer);
                     RecentActivityStore.record(this, 0);
                     log("Gemini 답변 수신 완료");
                     if (speechOutput != null) speechOutput.speak(answer);
@@ -2675,6 +2803,7 @@ public class MainActivity extends Activity {
                     if (disposed || requestGeneration != dialogueGeneration) return;
                     log("Gemini 요청 중단: " + reason);
                     conversationView.setText("질문: " + question + "\n연결 실패: " + reason);
+                    updateAiCards(question, "연결에 실패했어. 잠시 후 다시 질문해 줘.");
                 });
             } finally {
                 main.post(() -> {
