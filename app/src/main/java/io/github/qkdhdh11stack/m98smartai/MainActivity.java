@@ -133,6 +133,10 @@ public class MainActivity extends Activity {
     private boolean geminiSpeechBusy;
     private Button talkButton;
     private LinearLayout diagnosticsPanel;
+    private TextView photoLibraryHeading;
+    private Button photoGalleryRefresh;
+    private Button photoPickerButton;
+    private Button photoClearButton;
     private TextView diagnosticsView;
     private LinearLayout photosPanel;
     private LinearLayout accountPanel;
@@ -705,7 +709,7 @@ public class MainActivity extends Activity {
         outboundInput.setHintTextColor(Color.rgb(143, 151, 166));
         outboundPanel.addView(outboundInput, new LinearLayout.LayoutParams(-1, dp(108)));
         outboundInput.setOnFocusChangeListener(scrollAboveKeyboard);
-        outboundTranslationButton = button("번역하고 말하기", outboundPanel);
+        outboundTranslationButton = button("⌚ 번역해서 워치로 보내기", outboundPanel);
         outboundTranslationButton.setOnClickListener(v -> translateAndSpeakOutbound());
         glassesToWatchButton = button("🎤 안경 음성 → 워치로", outboundPanel);
         glassesToWatchButton.setOnClickListener(v -> speakRecordedGlassesOnWatch());
@@ -799,12 +803,12 @@ public class MainActivity extends Activity {
                 }, 450L);
             }
         });
-        TextView libraryHeading = new TextView(this);
-        libraryHeading.setText("내 사진 · 안경에서 수신하면 자동 보관");
-        libraryHeading.setTextSize(19);
-        libraryHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        libraryHeading.setPadding(0, dp(8), 0, dp(8));
-        photosPanel.addView(libraryHeading);
+        photoLibraryHeading = new TextView(this);
+        photoLibraryHeading.setText("사진첩");
+        photoLibraryHeading.setTextSize(19);
+        photoLibraryHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        photoLibraryHeading.setPadding(0, dp(8), 0, dp(8));
+        photosPanel.addView(photoLibraryHeading);
 
         photoLibraryStatus = new TextView(this);
         photoLibraryStatus.setText("사진 불러오는 중");
@@ -813,8 +817,8 @@ public class MainActivity extends Activity {
         photoLibraryList = new LinearLayout(this);
         photoLibraryList.setOrientation(LinearLayout.VERTICAL);
         photosPanel.addView(photoLibraryList);
-        Button refreshPhotos = button("↻ 내 사진 새로고침", photosPanel);
-        refreshPhotos.setOnClickListener(v -> refreshPhotoLibrary());
+        photoGalleryRefresh = button("↻ 새로고침", photosPanel);
+        photoGalleryRefresh.setOnClickListener(v -> refreshPhotoLibrary());
         refreshPhotoLibrary();
 
         photoButton = button("안경으로 사진 촬영", photosPanel);
@@ -828,8 +832,8 @@ public class MainActivity extends Activity {
             sendCommand(new byte[]{0x22, 0x31}, "사진 촬영");
         });
 
-        Button galleryPick = button("사진첩에서 고르기", photosPanel);
-        galleryPick.setOnClickListener(v -> {
+        photoPickerButton = button("휴대폰 사진 고르기", photosPanel);
+        photoPickerButton.setOnClickListener(v -> {
             Intent picker = new Intent(Intent.ACTION_GET_CONTENT);
             picker.setType("image/*");
             picker.addCategory(Intent.CATEGORY_OPENABLE);
@@ -855,8 +859,8 @@ public class MainActivity extends Activity {
         photoAnalyzeButton.setEnabled(false);
         photoAnalyzeButton.setOnClickListener(v -> describeSelectedPhoto());
 
-        Button photoClear = button("선택한 사진 지우기", photosPanel);
-        photoClear.setOnClickListener(v -> {
+        photoClearButton = button("선택 취소", photosPanel);
+        photoClearButton.setOnClickListener(v -> {
             selectedJpeg = null;
             photoAssembler.reset();
             photoPreview.setImageDrawable(null);
@@ -986,9 +990,39 @@ public class MainActivity extends Activity {
             messages.setLength(0);
             logView.setText("");
         });
+        organizeDiagnostics();
         fullPage.addView(root);
         setContentView(fullPage);
         showRequestedFeature();
+    }
+
+    private void moveDiagnosticView(View child, LinearLayout destination) {
+        if (child.getParent() instanceof android.view.ViewGroup)
+            ((android.view.ViewGroup) child.getParent()).removeView(child);
+        destination.addView(child, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    /** One tap opens exactly one group. Unopened test controls remain hidden. */
+    private void organizeDiagnostics() {
+        java.util.ArrayList<View> old = new java.util.ArrayList<>();
+        for (int i = 0; i < diagnosticsPanel.getChildCount(); i++)
+            old.add(diagnosticsPanel.getChildAt(i));
+        if (old.size() != 14) return; // Avoid breaking diagnostics if widgets change.
+        LinearLayout check = collapsibleSection(diagnosticsPanel, "연결 상태 · 점검", false);
+        LinearLayout microphone = collapsibleSection(diagnosticsPanel, "마이크 · 음성", false);
+        LinearLayout logs = collapsibleSection(diagnosticsPanel, "통신 기록", false);
+        for (int i = 0; i < old.size(); i++) {
+            if (i < 3) moveDiagnosticView(old.get(i), check);
+            else if (i < 11) moveDiagnosticView(old.get(i), microphone);
+            else {
+                View child = old.get(i);
+                if (child == logScroll) {
+                    ((android.view.ViewGroup) child.getParent()).removeView(child);
+                    logs.addView(child, new LinearLayout.LayoutParams(-1, dp(230)));
+                } else moveDiagnosticView(child, logs);
+            }
+        }
+        diagnosticsPanel.setPadding(dp(10), dp(6), dp(10), dp(8));
     }
 
     /** All file operations run off the UI thread; original camera JPEG is preserved. */
@@ -1042,6 +1076,10 @@ public class MainActivity extends Activity {
                         Bitmap full = BitmapFactory.decodeByteArray(stored, 0, stored.length, opts);
                         main.post(() -> {
                             if (disposed) return;
+                            if (featureScreen == 7) {
+                                showPhotoFullscreen(stored);
+                                return;
+                            }
                             selectedJpeg = stored;
                             photoPreview.setImageBitmap(full);
                             photoStatus.setText("저장된 안경 사진 선택됨 · " + file.getName());
@@ -1105,13 +1143,13 @@ public class MainActivity extends Activity {
 
     private void showRequestedFeature() {
         String[] labels = {"AI 대화", "대화 통역", "실시간 통역",
-                "워치로 말하기", "사진 설명", "안경 연결", "AI 설정 · 소리 · 진단"};
+                "워치 전송", "AI 사진 설명", "안경 연결", "설정", "사진첩"};
         int screen = Math.max(0, Math.min(featureScreen, labels.length - 1));
         screenTitle.setText(labels[screen]);
         LinearLayout selectedPanel = null;
         if (screen == 1 || screen == 2) selectedPanel = translationPanel;
         else if (screen == 3) selectedPanel = outboundPanelRoot;
-        else if (screen == 4) selectedPanel = photosPanel;
+        else if (screen == 4 || screen == 7) selectedPanel = photosPanel;
         int firstSectionIndex = screenRoot.indexOfChild(translationPanel) - 1;
         int talkIndex = screenRoot.indexOfChild(talkButton);
         int settingsStart = screenRoot.indexOfChild(deviceSelector);
@@ -1175,6 +1213,21 @@ public class MainActivity extends Activity {
             clipHelp.setVisibility(View.GONE);
             watchHelp.setVisibility(View.GONE);
             glassesToWatchButton.setVisibility(View.GONE);
+            autoWatchSpeakCheck.setVisibility(View.GONE);
+        } else if (screen == 4) {
+            photoLibraryHeading.setVisibility(View.GONE);
+            photoLibraryStatus.setVisibility(View.GONE);
+            photoLibraryList.setVisibility(View.GONE);
+            photoGalleryRefresh.setVisibility(View.GONE);
+            photoClearButton.setVisibility(View.GONE);
+        } else if (screen == 7) {
+            photoButton.setVisibility(View.GONE);
+            photoPickerButton.setVisibility(View.GONE);
+            photoPreview.setVisibility(View.GONE);
+            photoStatus.setVisibility(View.GONE);
+            photoAnalyzeButton.setVisibility(View.GONE);
+            photoClearButton.setVisibility(View.GONE);
+            refreshPhotoLibrary();
         }
     }
 
@@ -1881,9 +1934,14 @@ public class MainActivity extends Activity {
                     lastOutboundCode = code;
                     lastOutboundLocale = locale;
                     outboundResult.setText(result);
-                    if (autoWatchSpeakCheck != null && autoWatchSpeakCheck.isChecked()) {
+                    if (featureScreen == 3 ||
+                            (autoWatchSpeakCheck != null && autoWatchSpeakCheck.isChecked())) {
                         watchSpeechSender.speak(result, code, (success, status) ->
-                                main.post(() -> { if (!disposed) log(status); }));
+                                main.post(() -> {
+                                    if (!disposed) outboundResult.setText(success ?
+                                            result + "\\n\\n⌚ 전송 완료" :
+                                            result + "\\n\\n" + status);
+                                }));
                     } else if (speechOutput != null) {
                         speechOutput.speakInLanguage(result, locale);
                     }
