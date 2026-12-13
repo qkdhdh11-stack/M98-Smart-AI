@@ -197,7 +197,12 @@ public class MainActivity extends Activity {
     private boolean oneButtonTalkActive;
     private VoiceEndpointDetector speechEndpoint = new VoiceEndpointDetector();
     private boolean endpointChecking;
-    private static final long ENDPOINT_SAMPLE_MS = 950L;
+    // Faster, still conservative sampling: two consecutive silent windows (~1 sec).
+    private static final long ENDPOINT_SAMPLE_MS = 480L;
+    private boolean automaticFollowUpCapture;
+    private boolean aiSpeechPlaying;
+    private TextView aiQuestionView;
+    private TextView aiAnswerView;
     private ToneGenerator callTone;
     private Button askButton;
     private EditText promptInput;
@@ -239,8 +244,16 @@ public class MainActivity extends Activity {
         speechOutput = new SpeechOutput(this, message -> main.post(() -> {
             if (disposed) return;
             log(message);
-            if (aiFollowUpEnabled && !conversationInterpretMode && "AI 음성 재생 완료".equals(message)) {
-                armAiFollowUp();
+            if ("AI 음성 재생 시작".equals(message) && featureScreen == 0) {
+                aiSpeechPlaying = true;
+                if (talkButton != null) talkButton.setText("■  답변 중지");
+                setControlsEnabled(isConnected);
+            }
+            if ("AI 음성 재생 완료".equals(message) && featureScreen == 0) {
+                aiSpeechPlaying = false;
+                if (talkButton != null) talkButton.setText("🎙  AI 대화 시작");
+                setControlsEnabled(isConnected);
+                if (aiFollowUpEnabled && !conversationInterpretMode) armAiFollowUp();
             }
             if (conversationInterpretMode && "AI 음성 재생 완료".equals(message)) {
                 scheduleConversationIdle();
@@ -359,7 +372,7 @@ public class MainActivity extends Activity {
         speechEndpoint = new VoiceEndpointDetector();
         endpointChecking = false;
         final int session = micSessionGeneration;
-        main.postDelayed(() -> examineSpeechEndpoint(session), 900L);
+        main.postDelayed(() -> examineSpeechEndpoint(session), 480L);
     }
 
     private void examineSpeechEndpoint(int session) {
@@ -414,13 +427,14 @@ public class MainActivity extends Activity {
         micSessionGeneration++;
         userStoppedMic = true;
         sendCommand(new byte[]{0x56, 0x00}, "AI 질문 종료");
-        if (talkButton != null) talkButton.setText("🎙  AI 대화 시작");
+        if (talkButton != null) talkButton.setText("답변 준비 중…");
         setControlsEnabled(isConnected);
+        automaticFollowUpCapture = false;
         log(automatic ? "말끝 감지 · 버튼 없이 Gemini에 질문 전달" :
                 "수동으로 질문 종료 · Gemini에 전달");
         main.postDelayed(() -> {
             if (!disposed && isConnected && !micActive) handleRecordedGlassesCommand();
-        }, 450L);
+        }, 180L);
     }
 
     private void armMicSafetyStop() {
@@ -436,14 +450,61 @@ public class MainActivity extends Activity {
             oneButtonTalkActive = false;
             userStoppedMic = true;
             sendCommand(new byte[]{0x56, 0x00}, "안전 제한으로 마이크 종료");
-            if (talkButton != null) talkButton.setText("🎙  야! 안경 · 말하기");
+            if (talkButton != null) talkButton.setText("🎙  AI 대화 시작");
             setControlsEnabled(isConnected);
             log("마이크 25초 안전 제한으로 자동 종료 · 클라우드 자동 전송 없음");
         }, MAX_MIC_SESSION_MS);
     }
 
+    private void startGlassesAiCapture(boolean followUp) {
+        if (disposed || !isConnected || writeCharacteristic == null || micActive) return;
+        oneButtonTalkActive = true;
+        automaticFollowUpCapture = followUp;
+        if (!followUp) playCallTone(); // One start tone; one tone after each AI reply.
+        opusFrames.clear();
+        audioPackets = 0;
+        micActive = true;
+        armMicSafetyStop();
+        userStoppedMic = false;
+        if (!followUp) dialogueGeneration++;
+        final int session = micSessionGeneration;
+        main.postDelayed(() -> {
+            if (!disposed && isConnected && micActive && session == micSessionGeneration) {
+                sendCommand(new byte[]{0x57, 0x00}, "AI 질문 시작");
+                startAutomaticEndpointCheck();
+            }
+        }, followUp ? 50L : 180L);
+        if (talkButton != null) talkButton.setText("■  질문 끝내기");
+        setControlsEnabled(isConnected);
+        if (followUp) {
+            final int idleSession = session;
+            // Never send an empty 20-second recording to the cloud.
+            main.postDelayed(() -> {
+                if (idleSession == micSessionGeneration && automaticFollowUpCapture &&
+                        micActive && !speechEndpoint.hasHeardSpeech()) {
+                    cancelActiveAiCapture();
+                    stopAiFollowUp();
+                    log("20초 동안 다음 질문 없음 · 조용히 대화 종료");
+                }
+            }, FOLLOW_UP_TIMEOUT_MS);
+        }
+    }
+
+    private void cancelActiveAiCapture() {
+        ++micSessionGeneration;
+        micActive = false;
+        oneButtonTalkActive = false;
+        automaticFollowUpCapture = false;
+        userStoppedMic = true;
+        if (isConnected && writeCharacteristic != null)
+            sendCommand(new byte[]{0x56, 0x00}, "AI 듣기 중지");
+        if (talkButton != null) talkButton.setText("🎙  AI 대화 시작");
+        setControlsEnabled(isConnected);
+    }
+
     private void stopMicWhenLeavingScreen() {
         stopAiFollowUp();
+        automaticFollowUpCapture = false;
         if (!micActive) return;
         ++micSessionGeneration;
         micActive = false;
@@ -576,45 +637,33 @@ public class MainActivity extends Activity {
         talkButton.setAllCaps(false);
         primaryButton(talkButton, Color.rgb(57, 87, 151));
         talkButton.setOnClickListener(v -> {
-            stopAiFollowUp();
-            if (!isConnected || writeCharacteristic == null) {
-                log("안경 연결을 먼저 완료해 주세요.");
-                return;
-            }
-            if (playbackInProgress || aiRequestInProgress) {
-                log("오디오 재생/AI 처리 중이야. 잠시 뒤 다시 눌러 줘.");
-                return;
-            }
-            if (!oneButtonTalkActive) {
-                if (transcriber != null && transcriber.isBusy()) {
-                    log("음성인식 중에는 다음 입력을 시작할 수 없어.");
-                    return;
-                }
-                oneButtonTalkActive = true;
-                playCallTone();
-                opusFrames.clear();
-                audioPackets = 0;
-                micActive = true;
-                armMicSafetyStop();
-                userStoppedMic = false;
+            // A user can stop a long spoken answer with one tap.
+            if (aiSpeechPlaying) {
+                aiSpeechPlaying = false;
+                stopAiFollowUp();
                 dialogueGeneration++;
                 if (speechOutput != null) speechOutput.stop();
-                // Delay microphone capture until the short feedback tone finishes.
-                final int session = micSessionGeneration;
-                main.postDelayed(() -> {
-                    if (!disposed && isConnected && micActive &&
-                            session == micSessionGeneration) {
-                        sendCommand(new byte[]{0x57, 0x00}, "AI 질문 시작");
-                        startAutomaticEndpointCheck();
-                    }
-                }, 180L);
-                talkButton.setText("■  질문 끝내기");
+                talkButton.setText("🎙  AI 대화 시작");
                 setControlsEnabled(isConnected);
-                log("안경 마이크로 말해 줘. 말끝의 침묵을 감지하면 자동 전송해.");
-            } else {
-                finishSpokenQuestion(false);
+                return;
             }
-        });
+            // Stopping an active microphone must always work, including after a BLE loss.
+            if (oneButtonTalkActive) {
+                if (isConnected && writeCharacteristic != null) finishSpokenQuestion(false);
+                else cancelActiveAiCapture();
+                return;
+            }
+            stopAiFollowUp();
+            if (!isConnected || writeCharacteristic == null) {
+                log("안경 연결을 확인해 줘.");
+                return;
+            }
+            if (aiRequestInProgress || voiceCommandBusy) {
+                log("질문 처리 중이야.");
+                return;
+            }
+            startGlassesAiCapture(false);
+        });;
 
         TextView promptLabel = new TextView(this);
         promptLabel.setText("직접 질문하기");
@@ -1379,6 +1428,14 @@ public class MainActivity extends Activity {
             View toggle = screenRoot.getChildAt(screenRoot.indexOfChild(selectedPanel) - 1);
             toggle.setVisibility(View.GONE);
         }
+        if (screen == 0) {
+            showSplitAiScreen();
+            return;
+        }
+        if (screen == 3) {
+            showSplitWatchSendScreen();
+            return;
+        }
         if (screen == 1) {
             showSplitInterpretationScreen();
             return;
@@ -1441,6 +1498,122 @@ public class MainActivity extends Activity {
             refreshPhotoLibrary();
             RecentActivityStore.record(this, 7);
         }
+    }
+
+    /** All feature pages share a back-arrow, two readable panes, and few actions. */
+    private LinearLayout splitPage(String heading) {
+        for (int i = 0; i < screenRoot.getChildCount(); i++)
+            screenRoot.getChildAt(i).setVisibility(View.GONE);
+        screenBackButton.setText("‹");
+        screenBackButton.setTextSize(26f);
+        screenBackButton.setGravity(Gravity.CENTER);
+        screenBackButton.setBackgroundColor(Color.TRANSPARENT);
+        ((android.view.ViewGroup) screenBackButton.getParent()).removeView(screenBackButton);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(Color.rgb(9, 9, 11));
+        screenRoot.addView(page, new LinearLayout.LayoutParams(-1, -1));
+        LinearLayout headingRow = new LinearLayout(this);
+        headingRow.setGravity(Gravity.CENTER_VERTICAL);
+        page.addView(headingRow, new LinearLayout.LayoutParams(-1, dp(54)));
+        headingRow.addView(screenBackButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView name = new TextView(this);
+        name.setText(heading);
+        name.setGravity(Gravity.CENTER);
+        name.setTextColor(Color.WHITE);
+        name.setTextSize(18f);
+        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        headingRow.addView(name, new LinearLayout.LayoutParams(0, dp(50), 1));
+        headingRow.addView(new View(this), new LinearLayout.LayoutParams(dp(48), dp(50)));
+        return page;
+    }
+
+    private TextView splitText(LinearLayout pane, String placeholder, int textSize) {
+        ScrollView scroll = new ScrollView(this);
+        pane.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        TextView result = new TextView(this);
+        result.setText(placeholder);
+        result.setTextColor(Color.WHITE);
+        result.setTextSize(textSize);
+        result.setLineSpacing(dp(6), 1f);
+        result.setPadding(dp(10), dp(12), dp(10), dp(12));
+        scroll.addView(result);
+        return result;
+    }
+
+    private void showSplitAiScreen() {
+        LinearLayout page = splitPage("질문    ⇄    AI 답변");
+        LinearLayout question = new LinearLayout(this);
+        question.setOrientation(LinearLayout.VERTICAL);
+        question.setBackgroundColor(Color.rgb(13, 13, 16));
+        question.setPadding(dp(12), dp(8), dp(12), dp(8));
+        page.addView(question, new LinearLayout.LayoutParams(-1, 0, 0.43f));
+        aiQuestionView = splitText(question, "질문을 말해 줘.", 18);
+        View line = new View(this);
+        line.setBackgroundColor(Color.rgb(244, 201, 16));
+        page.addView(line, new LinearLayout.LayoutParams(-1, dp(4)));
+        LinearLayout answer = new LinearLayout(this);
+        answer.setOrientation(LinearLayout.VERTICAL);
+        answer.setBackgroundColor(Color.rgb(43, 41, 8));
+        answer.setPadding(dp(12), dp(8), dp(12), dp(8));
+        page.addView(answer, new LinearLayout.LayoutParams(-1, 0, 0.57f));
+        aiAnswerView = splitText(answer, "AI 답변이 여기에 표시돼.", 20);
+        LinearLayout controls = new LinearLayout(this);
+        controls.setGravity(Gravity.CENTER);
+        controls.setBackgroundColor(Color.rgb(43, 41, 8));
+        answer.addView(controls, new LinearLayout.LayoutParams(-1, dp(82)));
+        ((android.view.ViewGroup) talkButton.getParent()).removeView(talkButton);
+        talkButton.setBackground(rounded(Color.rgb(255, 210, 24), dp(60)));
+        talkButton.setTextColor(Color.BLACK);
+        talkButton.setTextSize(16f);
+        controls.addView(talkButton, new LinearLayout.LayoutParams(-1, dp(62)));
+        // Typing remains optional; voice is the default interaction.
+        View accordion = screenRoot.getChildAt(screenRoot.indexOfChild(textQuestionPanel) - 1);
+        ((android.view.ViewGroup) accordion.getParent()).removeView(accordion);
+        page.addView(accordion);
+        ((android.view.ViewGroup) textQuestionPanel.getParent()).removeView(textQuestionPanel);
+        page.addView(textQuestionPanel);
+        textQuestionPanel.setVisibility(View.GONE);
+        updateAiCards("", "");
+    }
+
+    private void updateAiCards(String question, String answer) {
+        if (aiQuestionView != null && question != null && !question.trim().isEmpty())
+            aiQuestionView.setText(question);
+        if (aiAnswerView != null && answer != null && !answer.trim().isEmpty())
+            aiAnswerView.setText(answer);
+    }
+
+    private void showSplitWatchSendScreen() {
+        LinearLayout page = splitPage("내 문장    ⇄    번역");
+        LinearLayout source = new LinearLayout(this);
+        source.setOrientation(LinearLayout.VERTICAL);
+        source.setPadding(dp(14), dp(12), dp(14), dp(12));
+        source.setBackgroundColor(Color.rgb(12, 12, 15));
+        page.addView(source, new LinearLayout.LayoutParams(-1, 0, .45f));
+        ((android.view.ViewGroup) outboundLanguageSelector.getParent()).removeView(outboundLanguageSelector);
+        source.addView(outboundLanguageSelector, new LinearLayout.LayoutParams(-1, dp(52)));
+        ((android.view.ViewGroup) outboundInput.getParent()).removeView(outboundInput);
+        source.addView(outboundInput, new LinearLayout.LayoutParams(-1, 0, 1f));
+        View line = new View(this);
+        line.setBackgroundColor(Color.rgb(244, 201, 16));
+        page.addView(line, new LinearLayout.LayoutParams(-1, dp(4)));
+        LinearLayout translated = new LinearLayout(this);
+        translated.setOrientation(LinearLayout.VERTICAL);
+        translated.setPadding(dp(14), dp(14), dp(14), dp(14));
+        translated.setBackgroundColor(Color.rgb(43, 41, 8));
+        page.addView(translated, new LinearLayout.LayoutParams(-1, 0, .55f));
+        ((android.view.ViewGroup) outboundResult.getParent()).removeView(outboundResult);
+        outboundResult.setTextSize(19f);
+        outboundResult.setBackgroundColor(Color.TRANSPARENT);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(outboundResult);
+        translated.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        ((android.view.ViewGroup) outboundTranslationButton.getParent()).removeView(outboundTranslationButton);
+        outboundTranslationButton.setText("⌚  워치로 보내기");
+        outboundTranslationButton.setBackground(rounded(Color.rgb(255, 210, 24), dp(35)));
+        outboundTranslationButton.setTextColor(Color.BLACK);
+        translated.addView(outboundTranslationButton, new LinearLayout.LayoutParams(-1, dp(62)));
     }
 
     /** Dedicated image/answer screen: upper half image selection and preview,
@@ -1841,13 +2014,15 @@ public class MainActivity extends Activity {
     private void handleRecognizedGlassesSpeech(String recognized) {
         if (recognized == null || recognized.trim().isEmpty()) return;
         WakePhrase.Result wake = WakePhrase.parse(recognized);
-        if (wake.invoked) playCallTone();
+        // The start/turn-completion cues already acknowledge the voice session.
+        // Avoid repeated beeps for a single spoken question.
         String question = wake.invoked ? wake.command : recognized.trim();
         if (question.isEmpty()) {
             if (speechOutput != null) speechOutput.speak("응, 듣고 있어.");
             return;
         }
         if (promptInput != null) promptInput.setText(question);
+        updateAiCards(question, "답변 준비 중…");
         String compact = question.replaceAll("[\\s?!？！.,]", "");
         if (compact.contains("워치로보내") || compact.contains("시계로보내")) {
             aiFollowUpEnabled = true;
@@ -1889,19 +2064,15 @@ public class MainActivity extends Activity {
      * Android chooses the input microphone, which might be the phone rather than M98.
      */
     private void armAiFollowUp() {
-        if (!aiFollowUpEnabled || disposed || !appForeground || conversationInterpretMode) return;
-        releaseFollowUpRecognizer();
-        followUpIdleDeadline = android.os.SystemClock.elapsedRealtime() + FOLLOW_UP_TIMEOUT_MS;
-        final int generation = ++followUpGeneration;
-        log("추가 질문 대기 · 20초 동안 '야! 안경' 없이 이어서 말할 수 있어.");
-        main.postDelayed(() -> {
-            if (generation == followUpGeneration && aiFollowUpEnabled &&
-                    android.os.SystemClock.elapsedRealtime() >= followUpIdleDeadline) {
-                stopAiFollowUp();
-                log("20초 무응답 · AI 대기 모드로 전환해 마이크를 종료했어.");
-            }
-        }, FOLLOW_UP_TIMEOUT_MS + 80L);
-        listenForFollowUp(generation);
+        if (!aiFollowUpEnabled || disposed || !appForeground ||
+                conversationInterpretMode || !isConnected || writeCharacteristic == null) return;
+        // Use the proven M98 BLE microphone, NOT Android's phone-microphone recognizer.
+        // Trigger only once after each completed AI utterance: no retry tones.
+        if (micActive || automaticFollowUpCapture) return;
+        stopAiFollowUp();
+        aiFollowUpEnabled = true;
+        playCallTone();
+        startGlassesAiCapture(true);
     }
 
     private void listenForFollowUp(int generation) {
@@ -2593,6 +2764,7 @@ public class MainActivity extends Activity {
         String local = OfflineQuickAnswer.answer(question, lastGlassesBattery);
         if (local != null) {
             if (conversationView != null) conversationView.setText("나: " + question + "\n안경: " + local);
+            updateAiCards(question, local);
             RecentActivityStore.record(this, 0);
             if (speechOutput != null) speechOutput.speak(local);
             log("인터넷 없이 로컬 기능으로 답변");
@@ -2608,6 +2780,7 @@ public class MainActivity extends Activity {
         final int requestGeneration = dialogueGeneration;
         if (askButton != null) askButton.setEnabled(false);
         conversationView.setText("질문: " + question + "\nGemini 답변 요청 중...");
+        updateAiCards(question, "답변 준비 중…");
         log("Gemini 질문 전송 (키/개인정보는 로그에 남기지 않음)");
         new Thread(() -> {
             try {
@@ -2618,6 +2791,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     conversationView.setText("나: " + question + "\nAI: " + answer);
+                    updateAiCards(question, answer);
                     RecentActivityStore.record(this, 0);
                     log("Gemini 답변 수신 완료");
                     if (speechOutput != null) speechOutput.speak(answer);
@@ -2629,6 +2803,7 @@ public class MainActivity extends Activity {
                     if (disposed || requestGeneration != dialogueGeneration) return;
                     log("Gemini 요청 중단: " + reason);
                     conversationView.setText("질문: " + question + "\n연결 실패: " + reason);
+                    updateAiCards(question, "연결에 실패했어. 잠시 후 다시 질문해 줘.");
                 });
             } finally {
                 main.post(() -> {
@@ -2953,6 +3128,9 @@ public class MainActivity extends Activity {
                     (bytes[0] & 0xff) == 0xAC && (bytes[1] & 0xff) == 0x55 &&
                     (bytes[4] & 0xff) == 0x53 && (bytes[5] & 0xff) == 0x00) {
                 lastGlassesBattery = bytes[6] & 0xff;
+                if (lastGlassesBattery >= 0 && lastGlassesBattery <= 100)
+                    getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
+                            .edit().putInt("glasses_battery", lastGlassesBattery).apply();
                 status("안경 배터리 " + lastGlassesBattery + "%");
             }
         });
@@ -3004,8 +3182,11 @@ public class MainActivity extends Activity {
     }
 
     private void setControlsEnabled(boolean enabled) {
-        if (talkButton != null) talkButton.setEnabled(enabled && !playbackInProgress
-                && !aiRequestInProgress);
+        if (talkButton != null) {
+            talkButton.setEnabled(oneButtonTalkActive || aiSpeechPlaying ||
+                    (enabled && writeCharacteristic != null && !playbackInProgress &&
+                            !aiRequestInProgress && !voiceCommandBusy));
+        }
         if (startButton != null) startButton.setEnabled(enabled);
         if (stopButton != null) stopButton.setEnabled(enabled);
         if (photoButton != null) photoButton.setEnabled(enabled);
@@ -3042,13 +3223,17 @@ public class MainActivity extends Activity {
         pendingNotifications.clear();
         opusFrames.clear();
         lastGlassesBattery = -1;
+        getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
+                .edit().remove("glasses_battery").apply();
         photoAssembler.reset();
         captureEndElapsed = 0;
         micActive = false;
         micSessionGeneration++;
         userStoppedMic = true;
         oneButtonTalkActive = false;
-        if (talkButton != null) talkButton.setText("AI와 대화 시작 (한 번 더 누르면 질문 종료)");
+        aiSpeechPlaying = false;
+        automaticFollowUpCapture = false;
+        if (talkButton != null) talkButton.setText("🎙  AI 대화 시작");
         setControlsEnabled(false);
         if (old != null) {
             try {
