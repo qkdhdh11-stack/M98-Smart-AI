@@ -62,6 +62,17 @@ final class OpusFrameBuffer {
 
     synchronized String firstRejection() { return rejectionSample; }
 
+    /** Recent frames only: low-memory sample for end-of-speech detection. */
+    synchronized java.util.List<byte[]> recentFrames(int maxFrames) {
+        java.util.ArrayList<byte[]> copy = new java.util.ArrayList<>();
+        int skip = Math.max(0, frames.size() - Math.max(1, maxFrames));
+        for (byte[] frame : frames) {
+            if (skip-- > 0) continue;
+            copy.add(Arrays.copyOf(frame, frame.length));
+        }
+        return copy;
+    }
+
     synchronized java.util.List<byte[]> snapshot() {
         java.util.ArrayList<byte[]> copy = new java.util.ArrayList<>(frames.size());
         for (byte[] frame : frames) copy.add(Arrays.copyOf(frame, frame.length));
