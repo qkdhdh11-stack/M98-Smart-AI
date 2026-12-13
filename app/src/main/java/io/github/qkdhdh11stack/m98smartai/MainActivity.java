@@ -574,8 +574,16 @@ public class MainActivity extends Activity {
         root.setPadding(dp(18), dp(18), dp(18), dp(24));
         root.setBackgroundColor(Color.rgb(9, 10, 13));
 
-        screenBackButton = button("‹  전체 메뉴", root);
+        screenBackButton = button("‹", root);
         screenBackButton.setAllCaps(false);
+        screenBackButton.setTextSize(26f);
+        screenBackButton.setTextColor(Color.WHITE);
+        screenBackButton.setBackgroundColor(Color.TRANSPARENT);
+        screenBackButton.setContentDescription("뒤로가기");
+        screenBackButton.setMinWidth(dp(44));
+        screenBackButton.setMinHeight(dp(44));
+        screenBackButton.setGravity(Gravity.CENTER);
+        screenBackButton.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
         screenBackButton.setOnClickListener(v -> finish());
         screenTitle = new TextView(this);
         screenTitle.setTextSize(25);
