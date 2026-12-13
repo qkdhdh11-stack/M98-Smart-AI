@@ -2582,7 +2582,8 @@ public class MainActivity extends Activity {
         if (routeMonitor != null) routeMonitor.close();
         if (speechOutput != null) speechOutput.close();
         if (callTone != null) { callTone.release(); callTone = null; }
-        disconnect();
+        // Do not clear the selected device or stop the background photo receiver.
+        disconnectInternal(false);
         super.onDestroy();
     }
 }
