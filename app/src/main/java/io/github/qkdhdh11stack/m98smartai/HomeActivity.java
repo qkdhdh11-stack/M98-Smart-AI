@@ -3,10 +3,6 @@ package io.github.qkdhdh11stack.m98smartai;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.widget.ImageView;
-import java.io.File;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -19,8 +15,7 @@ import android.widget.TextView;
 
 /** A simple home screen. Each tile opens a focused view in MainActivity. */
 public final class HomeActivity extends Activity {
-    private LinearLayout recentPhotoRow;
-    private TextView recentPhotoNote;
+    private LinearLayout recentActivityArea;
     private TextView connectionInfoView;
     private TextView connectionDotView;
     private int dp(float value) {
@@ -116,56 +111,30 @@ public final class HomeActivity extends Activity {
         connection.setClickable(true);
         connection.setFocusable(true);
 
+        // Second approved dark layout: only the functions people actually use.
         addRow(body,
-                "🎙", "AI 대화", "야! 안경 · 질문과 답변", 0, 0xFF1D2637,
-                "🌐", "대화 통역", "원문·한국어 이력", 1, 0xFF182B29);
+                "🎙", "AI 대화", "말하고 답변 듣기", 0, 0xFF1D2637,
+                "🌐", "대화 통역", "상대방 말 번역", 1, 0xFF182B29);
         addRow(body,
-                "📺", "실시간 통역", "TV·주변 외국어를 한국어로", 2, 0xFF32271E,
-                "⌚", "워치 전송", "직전 한국말을 현지어로", 3, 0xFF292337);
+                "📷", "AI 사진 설명", "사진 보고 알려주기", 4, 0xFF33232C,
+                "🖼", "사진첩", "보관한 사진 보기", 7, 0xFF25283C);
         addRow(body,
-                "📷", "사진 설명", "사진 촬영 · AI 분석", 4, 0xFF33232C,
-                "⚙", "설정", "연결 · 계정 · 진단", 6, 0xFF1B2A33);
-        TextView galleryHeading = new TextView(this);
-        galleryHeading.setText("최근 사진");
-        galleryHeading.setTextColor(Color.rgb(230, 233, 243));
-        galleryHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        galleryHeading.setTextSize(17);
-        galleryHeading.setPadding(dp(4), dp(22), 0, dp(8));
-        body.addView(galleryHeading);
+                "⌚", "워치 전송", "내가 먼저 하고 싶은 말", 3, 0xFF292337,
+                "⚙", "설정", "연결 · 진단", 6, 0xFF1B2A33);
 
-        recentPhotoRow = new LinearLayout(this);
-        recentPhotoRow.setOrientation(LinearLayout.HORIZONTAL);
-        recentPhotoRow.setGravity(Gravity.CENTER_VERTICAL);
-        body.addView(recentPhotoRow, new LinearLayout.LayoutParams(-1, dp(94)));
-        recentPhotoNote = new TextView(this);
-        recentPhotoNote.setTextColor(Color.rgb(153, 164, 184));
-        recentPhotoNote.setTextSize(12);
-        recentPhotoNote.setPadding(dp(5), dp(4), 0, 0);
-        body.addView(recentPhotoNote);
-        refreshRecentPhotos();
+        TextView recentHeading = new TextView(this);
+        recentHeading.setText("최근 활동");
+        recentHeading.setTextColor(Color.rgb(230, 233, 243));
+        recentHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        recentHeading.setTextSize(16);
+        recentHeading.setPadding(dp(6), dp(22), 0, dp(9));
+        body.addView(recentHeading);
+
+        recentActivityArea = new LinearLayout(this);
+        recentActivityArea.setOrientation(LinearLayout.VERTICAL);
+        body.addView(recentActivityArea, new LinearLayout.LayoutParams(-1, -2));
+        refreshRecentActivity();
         refreshConnectionState();
-
-        TextView footer = new TextView(this);
-        footer.setText("설정 및 도구");
-        footer.setTextColor(Color.rgb(230, 232, 239));
-        footer.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        footer.setTextSize(17);
-        footer.setPadding(dp(4), dp(25), 0, dp(10));
-        body.addView(footer);
-        LinearLayout settings = new LinearLayout(this);
-        settings.setOrientation(LinearLayout.HORIZONTAL);
-        settings.setGravity(Gravity.CENTER_VERTICAL);
-        settings.setPadding(dp(18), dp(17), dp(18), dp(17));
-        settings.setBackground(round(Color.rgb(25, 27, 33), 18));
-        settings.setOnClickListener(v -> openFeature(6));
-        settings.setClickable(true);
-        settings.setFocusable(true);
-        TextView settingsLabel = new TextView(this);
-        settingsLabel.setText("⚙  고급 설정 · 진단");
-        settingsLabel.setTextColor(Color.rgb(218, 222, 233));
-        settingsLabel.setTextSize(16);
-        settings.addView(settingsLabel);
-        body.addView(settings, new LinearLayout.LayoutParams(-1, -2));
         setContentView(scroll);
     }
     private void addRow(LinearLayout parent,
@@ -211,7 +180,7 @@ public final class HomeActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
-        if (recentPhotoRow != null) refreshRecentPhotos();
+        refreshRecentActivity();
         refreshConnectionState();
     }
 
@@ -235,45 +204,59 @@ public final class HomeActivity extends Activity {
         }
     }
 
-    private void refreshRecentPhotos() {
-        if (recentPhotoRow == null || recentPhotoNote == null) return;
-        recentPhotoRow.removeAllViews();
-        File directory = new File(getFilesDir(), "glasses_photos");
-        File[] photos = directory.listFiles(file ->
-                file.isFile() && file.getName().endsWith(".jpg"));
-        if (photos == null || photos.length == 0) {
-            TextView empty = new TextView(this);
-            empty.setText("📷  안경에서 받은 사진이 여기에 표시돼요.");
-            empty.setTextColor(Color.rgb(166, 177, 197));
-            empty.setTextSize(13f);
-            empty.setGravity(Gravity.CENTER_VERTICAL);
-            empty.setPadding(dp(14), 0, dp(12), 0);
-            empty.setBackground(round(Color.rgb(25, 29, 39), 18));
-            empty.setOnClickListener(v -> openFeature(4));
-            recentPhotoRow.addView(empty, new LinearLayout.LayoutParams(-1, -1));
-            recentPhotoNote.setText("사진을 수신하면 앱 안의 보관함에 저장해요.");
+    private void refreshRecentActivity() {
+        if (recentActivityArea == null) return;
+        recentActivityArea.removeAllViews();
+        String[] names = {"AI 대화", "대화 통역", "", "워치 전송",
+                "AI 사진 설명", "", "설정", "사진첩"};
+        android.content.SharedPreferences pref = getSharedPreferences(
+                "recent_feature_history", MODE_PRIVATE);
+        String saved = pref.getString("latest", "");
+        if (saved.isEmpty()) {
+            TextView note = new TextView(this);
+            note.setText("최근 사용한 기능이 여기에 표시돼.");
+            note.setTextSize(13);
+            note.setTextColor(Color.rgb(151, 160, 177));
+            note.setPadding(dp(14), dp(12), 0, dp(12));
+            recentActivityArea.addView(note);
             return;
         }
-        java.util.Arrays.sort(photos, (a, b) -> b.getName().compareTo(a.getName()));
-        int count = Math.min(photos.length, 3);
-        for (int i = 0; i < count; i++) {
-            ImageView photo = new ImageView(this);
-            photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = 8;
-            Bitmap thumbnail = BitmapFactory.decodeFile(photos[i].getAbsolutePath(), opts);
-            if (thumbnail != null) photo.setImageBitmap(thumbnail);
-            photo.setBackground(round(Color.rgb(28, 33, 43), 14));
-            photo.setClipToOutline(true);
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1f);
-            p.setMargins(dp(4), 0, dp(4), 0);
-            recentPhotoRow.addView(photo, p);
-            photo.setOnClickListener(v -> openFeature(4));
+        int shown = 0;
+        for (String value : saved.split(",")) {
+            if (shown >= 2) break;
+            int feature;
+            try { feature = Integer.parseInt(value); }
+            catch (NumberFormatException ignored) { continue; }
+            if (feature < 0 || feature >= names.length || names[feature].isEmpty()) continue;
+            TextView recent = new TextView(this);
+            recent.setText("↗  " + names[feature] + "                              ›");
+            recent.setTextSize(14);
+            recent.setTextColor(Color.rgb(223, 228, 238));
+            recent.setPadding(dp(16), dp(12), dp(12), dp(12));
+            recent.setBackground(round(Color.rgb(23, 26, 34), 12));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+            params.bottomMargin = dp(6);
+            recentActivityArea.addView(recent, params);
+            final int id = feature;
+            recent.setOnClickListener(v -> openFeature(id));
+            shown++;
         }
-        recentPhotoNote.setText("저장된 사진 " + photos.length + "장 · 누르면 사진 보관함 열기");
     }
 
     private void openFeature(int feature) {
+        if (feature != 6) {
+            android.content.SharedPreferences pref = getSharedPreferences(
+                    "recent_feature_history", MODE_PRIVATE);
+            String prior = pref.getString("latest", "");
+            java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+            ids.add(Integer.toString(feature));
+            for (String id : prior.split(",")) {
+                if (!id.isEmpty()) ids.add(id);
+                if (ids.size() >= 2) break;
+            }
+            pref.edit().putString("latest", android.text.TextUtils.join(",", ids)).apply();
+            refreshRecentActivity();
+        }
         Intent intent = new Intent(this, MainActivity.class);
         intent.putExtra("feature", feature);
         startActivity(intent);
