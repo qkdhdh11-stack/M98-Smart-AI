@@ -2210,6 +2210,8 @@ public class MainActivity extends Activity {
                 } else {
                     log("연결 종료: GATT status=" + status + ", state=" + newState);
                     status("연결되지 않음");
+        getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE).edit()
+                .putString(GlassesBackgroundService.KEY_STATUS, "대기").apply();
                     // Unexpected disconnect: clean the old GATT without marking it user initiated.
                     boolean shouldRetry = !userRequestedDisconnect;
                     disconnectInternal(false);
@@ -2241,6 +2243,8 @@ public class MainActivity extends Activity {
                 queueNotify(target, service.getCharacteristic(PHOTO_NOTIFY), "AA15");
                 enableNextNotification();
                 status("안경 제어 준비됨");
+                getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE).edit()
+                        .putString(GlassesBackgroundService.KEY_STATUS, "연결됨").apply();
                 if (lastSelectedDevice != null && hasBluetoothPermission()) {
                     getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE).edit()
                             .putString(GlassesBackgroundService.KEY_MAC,
