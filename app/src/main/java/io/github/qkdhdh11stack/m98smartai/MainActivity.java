@@ -1185,7 +1185,8 @@ public class MainActivity extends Activity {
                                 return;
                             }
                             selectedJpeg = stored;
-                            photoAnswerView.setVisibility(View.GONE);
+                            photoAnswerView.setVisibility(View.VISIBLE);
+                            if (featureScreen == 4) photoAnswerView.setText("아래 버튼을 누르면 사진을 설명해 줄게.");
                             photoPreview.setImageBitmap(full);
                             photoStatus.setText("저장된 안경 사진 선택됨 · " + file.getName());
                             photoAnalyzeButton.setEnabled(!visionInProgress);
@@ -1606,7 +1607,7 @@ public class MainActivity extends Activity {
             if (converted.length > 1500000)
                 throw new IllegalArgumentException("이미지가 1.5MB를 넘어서 분석할 수 없음");
             selectedJpeg = converted;
-            photoAnswerView.setVisibility(View.GONE);
+            photoAnswerView.setVisibility(View.VISIBLE);
             photoPreview.setImageBitmap(bitmap);
             if (featureScreen == 4) {
                 photoPreview.setVisibility(View.VISIBLE);
@@ -1625,7 +1626,13 @@ public class MainActivity extends Activity {
     private boolean isVisualQuestion(String question) {
         String compact = question == null ? "" : question.replaceAll("[\\s?!？！.,]", "");
         return compact.contains("이게뭐야") || compact.contains("이거뭐야")
-                || compact.contains("이게뭔지") || compact.contains("이거설명해줘");
+                || compact.contains("이게뭔지") || compact.contains("이거설명해줘")
+                || compact.contains("지금보고있는게뭐야")
+                || compact.contains("내가보고있는게뭐야")
+                || compact.contains("지금뭐보고있어")
+                || compact.contains("눈앞에뭐가있어")
+                || compact.contains("앞에뭐가보여")
+                || compact.contains("보이는거설명해줘");
     }
 
     private boolean isConversationRequest(String question) {
@@ -2821,7 +2828,7 @@ public class MainActivity extends Activity {
                 main.post(() -> {
                     if (disposed) return;
                     selectedJpeg = image.jpeg;
-                    photoAnswerView.setVisibility(View.GONE);
+                    photoAnswerView.setVisibility(View.VISIBLE);
                     photoPreview.setImageBitmap(image.bitmap);
                     if (featureScreen == 4) {
                         photoPreview.setVisibility(View.VISIBLE);
