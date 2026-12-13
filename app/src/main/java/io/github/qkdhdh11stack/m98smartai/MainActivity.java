@@ -1358,15 +1358,10 @@ public class MainActivity extends Activity {
     private void showSplitInterpretationScreen() {
         for (int i = 0; i < screenRoot.getChildCount(); i++)
             screenRoot.getChildAt(i).setVisibility(View.GONE);
-        screenBackButton.setVisibility(View.VISIBLE);
         screenBackButton.setText("‹");
         screenBackButton.setTextSize(26f);
-        screenBackButton.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        screenBackButton.setGravity(Gravity.CENTER);
         screenBackButton.setBackgroundColor(Color.TRANSPARENT);
-        LinearLayout.LayoutParams backSize = (LinearLayout.LayoutParams) screenBackButton.getLayoutParams();
-        backSize.width = dp(52);
-        backSize.height = dp(44);
-        screenBackButton.setLayoutParams(backSize);
 
         LinearLayout sheet = new LinearLayout(this);
         sheet.setOrientation(LinearLayout.VERTICAL);
@@ -1378,6 +1373,9 @@ public class MainActivity extends Activity {
         languageBar.setOrientation(LinearLayout.HORIZONTAL);
         languageBar.setPadding(dp(8), dp(2), dp(8), dp(10));
         sheet.addView(languageBar, new LinearLayout.LayoutParams(-1, dp(58)));
+        ((android.view.ViewGroup) screenBackButton.getParent()).removeView(screenBackButton);
+        screenBackButton.setVisibility(View.VISIBLE);
+        languageBar.addView(screenBackButton, new LinearLayout.LayoutParams(dp(43), dp(52)));
         ((android.view.ViewGroup) incomingLanguageSelector.getParent()).removeView(incomingLanguageSelector);
         incomingLanguageSelector.setBackgroundColor(Color.TRANSPARENT);
         languageBar.addView(incomingLanguageSelector, new LinearLayout.LayoutParams(0, dp(54), 1f));
@@ -1453,9 +1451,9 @@ public class MainActivity extends Activity {
             else if (incomingRecognizer == null && !translationInProgress) startIncomingRecognition();
         });
         interpretationSourceView.setText(interpretationSources.length() == 0 ?
-                "상대방의 말이 여기에 표시돼요." : interpretationSources.toString());
+                "통역 시작을 누르면 상대방의 말이 표시돼요." : interpretationSources.toString());
         interpretationTargetView.setText(interpretationTargets.length() == 0 ?
-                "한국어 통역이 여기에 표시돼요." : interpretationTargets.toString());
+                "한국어 통역" : interpretationTargets.toString());
     }
 
     private Button roundAction(LinearLayout parent, String symbol, String description, boolean primary) {
@@ -2279,6 +2277,8 @@ public class MainActivity extends Activity {
                 @Override public void onError(int error) {
                     releaseIncomingRecognizer();
                     if (conversationInterpretMode) scheduleConversationIdle();
+                    if (interpretationSourceView != null && interpretationSources.length() == 0)
+                        interpretationSourceView.setText("음성을 인식하지 못했어. 다시 시도해 줘.");
                     log("상대방 음성인식 오류 " + error + " · 언어팩 또는 마이크 경로를 확인해 줘.");
                     if (conversationInterpretMode && appForeground && !disposed)
                         main.postDelayed(() -> {
@@ -2302,6 +2302,8 @@ public class MainActivity extends Activity {
                     String spoken = matches.get(0).trim();
                     if (conversationInterpretMode) pauseConversationIdle();
                     translationInput.setText(spoken);
+                    if (interpretationSourceView != null && interpretationSources.length() == 0)
+                        interpretationSourceView.setText(spoken);
                     log("상대방 말 인식됨 · Gemini 한국어 통역 시작");
                     translateText();
                 }
@@ -2366,7 +2368,11 @@ public class MainActivity extends Activity {
                 String reason = error.getMessage() == null ?
                         error.getClass().getSimpleName() : error.getMessage();
                 main.post(() -> {
-                    if (!disposed) translationResult.setText("번역 실패: " + reason);
+                    if (!disposed) {
+                        translationResult.setText("번역 실패: " + reason);
+                        if (interpretationTargetView != null)
+                            interpretationTargetView.setText("번역에 실패했어. 다시 시도해 줘.");
+                    }
                 });
             } finally {
                 main.post(() -> {
