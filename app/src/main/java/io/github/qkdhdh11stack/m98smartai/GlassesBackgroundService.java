@@ -50,6 +50,7 @@ public final class GlassesBackgroundService extends Service {
     private int attempt;
     private String address;
     private int connectionGeneration;
+    private static final long MAX_RETRY_MS = 5 * 60_000L;
     private GlassesPhotoLibrary photos;
 
     private static UUID uuid(String code) {
@@ -71,11 +72,21 @@ public final class GlassesBackgroundService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        address = intent == null ? null : intent.getStringExtra(EXTRA_MAC);
-        if (address == null || !address.matches("(?i)[a-f0-9]{2}(:[a-f0-9]{2}){5}")) {
+        String requested = intent == null ? null : intent.getStringExtra(EXTRA_MAC);
+        if (requested == null || requested.isEmpty()) requested =
+                getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_MAC, "");
+        if (requested == null || !requested.matches("(?i)[a-f0-9]{2}(:[a-f0-9]{2}){5}")) {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (active && requested.equals(address) && gatt != null)
+            return START_STICKY;
+        if (gatt != null) {
+            close(gatt);
+            gatt = null;
+        }
+        address = requested;
+        attempt = 0;
         active = true;
         Intent open = new Intent(this, HomeActivity.class);
         PendingIntent click = PendingIntent.getActivity(this, 1, open,
@@ -98,7 +109,7 @@ public final class GlassesBackgroundService extends Service {
         }
         int token = ++connectionGeneration;
         handler.postDelayed(() -> connect(token), 800L);
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
 
     private boolean hasPermission() {
@@ -108,13 +119,18 @@ public final class GlassesBackgroundService extends Service {
     }
 
     private void connect(int token) {
-        if (!active || token != connectionGeneration || !hasPermission()) return;
+        if (!active || token != connectionGeneration) return;
+        if (!hasPermission()) { reconnect(); return; }
         BluetoothManager manager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
-        if (adapter == null || !adapter.isEnabled()) return;
+        if (adapter == null || !adapter.isEnabled()) {
+            reconnect();
+            return;
+        }
         try {
             BluetoothDevice device = adapter.getRemoteDevice(address);
-            BluetoothGatt next = device.connectGatt(this, false, callback,
+            // autoConnect lets Android wait for the paired glasses to be in BLE range.
+            BluetoothGatt next = device.connectGatt(this, true, callback,
                     BluetoothDevice.TRANSPORT_LE);
             if (next == null) reconnect();
             else gatt = next;
@@ -125,26 +141,37 @@ public final class GlassesBackgroundService extends Service {
     }
 
     private void reconnect() {
-        if (!active || ++attempt > 4) return;
+        if (!active) return;
+        attempt = Math.min(attempt + 1, 16);
         int token = ++connectionGeneration;
-        long delay = Math.min(24000L, 1500L * (1L << (attempt - 1)));
+        // Back off gradually, but keep listening for the glasses after a reboot.
+        // A user can switch this off from Settings; do not poll the microphone.
+        long delay = Math.min(MAX_RETRY_MS, 2000L * (1L << Math.min(attempt - 1, 8)));
         handler.postDelayed(() -> connect(token), delay);
     }
 
     private final BluetoothGattCallback callback = new BluetoothGattCallback() {
         @Override public void onConnectionStateChange(BluetoothGatt current,
                 int status, int state) {
-            if (!active || current != gatt) { close(current); return; }
-            if (status == BluetoothGatt.GATT_SUCCESS &&
-                    state == BluetoothProfile.STATE_CONNECTED) {
-                attempt = 0;
-                try { if (hasPermission()) current.discoverServices(); }
-                catch (SecurityException ignored) { close(current); }
-            } else {
-                close(current);
-                if (gatt == current) gatt = null;
-                reconnect();
-            }
+            // Some handsets deliver the connection callback immediately, before
+            // connectGatt returns; serialize state handling on the main handler.
+            handler.post(() -> {
+                if (!active || current != gatt) { close(current); return; }
+                if (status == BluetoothGatt.GATT_SUCCESS &&
+                        state == BluetoothProfile.STATE_CONNECTED) {
+                    attempt = 0;
+                    try { if (hasPermission()) current.discoverServices(); }
+                    catch (SecurityException ignored) {
+                        close(current);
+                        gatt = null;
+                        reconnect();
+                    }
+                } else {
+                    close(current);
+                    if (gatt == current) gatt = null;
+                    reconnect();
+                }
+            });
         }
         @Override public void onServicesDiscovered(BluetoothGatt current, int status) {
             if (!active || current != gatt || status != BluetoothGatt.GATT_SUCCESS) return;
@@ -201,6 +228,7 @@ public final class GlassesBackgroundService extends Service {
     @Override public void onDestroy() {
         active = false;
         ++connectionGeneration;
+        handler.removeCallbacksAndMessages(null);
         close(gatt);
         gatt = null;
         saving.shutdown();
