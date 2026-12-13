@@ -521,9 +521,9 @@ public class MainActivity extends Activity {
         reloadButton.setOnClickListener(v -> listBondedDevices());
 
         reconnectToggle = new CheckBox(this);
-        reconnectToggle.setText("연결이 끊기면 자동 재연결 (최대 4회 · 화면 켜진 앱)");
+        reconnectToggle.setText("연결이 끊기면 다시 연결");
         reconnectToggle.setTextColor(Color.rgb(223, 228, 237));
-        reconnectToggle.setChecked(false);
+        reconnectToggle.setChecked(true);
         reconnectToggle.setOnCheckedChangeListener((button, checked) -> {
             if (!checked) {
                 reconnectGeneration++;
@@ -1060,6 +1060,23 @@ public class MainActivity extends Activity {
             ((android.view.ViewGroup) control.getParent()).removeView(control);
             settingsConnectionPanel.addView(control);
         }
+        // Settings order: device → AI account → audio → diagnostics.
+        // Reorder section pairs without rebuilding controls or losing callbacks.
+        int connectionIndex = root.indexOfChild(settingsConnectionPanel);
+        View connectionToggle = root.getChildAt(connectionIndex - 1);
+        root.removeView(settingsConnectionPanel);
+        root.removeView(connectionToggle);
+        int beforeAccount = root.indexOfChild(accountPanel) - 1;
+        root.addView(connectionToggle, beforeAccount);
+        root.addView(settingsConnectionPanel, beforeAccount + 1);
+
+        int diagnosticsIndex = root.indexOfChild(diagnosticsPanel);
+        View diagnosticsToggle = root.getChildAt(diagnosticsIndex - 1);
+        root.removeView(diagnosticsPanel);
+        root.removeView(diagnosticsToggle);
+        int afterAudio = root.indexOfChild(audioPanel) + 1;
+        root.addView(diagnosticsToggle, afterAudio);
+        root.addView(diagnosticsPanel, afterAudio + 1);
         fullPage.addView(root);
         setContentView(fullPage);
         showRequestedFeature();
