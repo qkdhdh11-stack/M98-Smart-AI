@@ -1114,17 +1114,20 @@ public class MainActivity extends Activity {
         else if (screen == 4) selectedPanel = photosPanel;
         int firstSectionIndex = screenRoot.indexOfChild(translationPanel) - 1;
         int talkIndex = screenRoot.indexOfChild(talkButton);
+        int settingsStart = screenRoot.indexOfChild(deviceSelector);
         for (int i = 0; i < screenRoot.getChildCount(); ++i) {
             View child = screenRoot.getChildAt(i);
             boolean visible = (child == screenBackButton || child == screenTitle || child == statusView);
-            if (screen == 0 && i > 1 && i < firstSectionIndex) visible = true;
-            if (screen == 5 && i > 1 && i < talkIndex - 1) visible = true;
+            // AI conversation: never show BLE pairing, reconnect or diagnostic controls.
+            if (screen == 0 && i >= talkIndex - 1 && i < firstSectionIndex) visible = true;
+            if (screen == 5 && i >= settingsStart && i < talkIndex - 1) visible = true;
             if (screen == 3 && child == talkButton) visible = true;
             if (screen == 0 && child == conversationView) visible = true;
             if (selectedPanel != null) {
                 int index = screenRoot.indexOfChild(selectedPanel);
                 if (i == index || i == index - 1) visible = true;
             }
+            if (screen == 6 && i >= settingsStart && i < talkIndex - 1) visible = true;
             if (screen == 6) {
                 for (LinearLayout panel : new LinearLayout[] {accountPanel, audioPanel, diagnosticsPanel}) {
                     int index = screenRoot.indexOfChild(panel);
