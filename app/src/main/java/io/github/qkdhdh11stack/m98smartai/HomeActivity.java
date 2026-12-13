@@ -172,22 +172,30 @@ public final class HomeActivity extends Activity {
         String mac = preferences.getString(GlassesBackgroundService.KEY_MAC, "");
         boolean enabled = preferences.getBoolean(GlassesBackgroundService.KEY_KEEP, true);
         String state = preferences.getString(GlassesBackgroundService.KEY_STATUS, "대기");
-        if (mac.isEmpty()) {
-            connectionInfoView.setText("안경 연결 안 됨 · 배터리 확인 불가\n워치 · 연결 및 배터리 확인 불가");
-            connectionDotView.setTextColor(Color.rgb(130, 135, 147));
-        } else if (!enabled) {
-            connectionInfoView.setText("안경 자동 연결 꺼짐\n워치 · 연결 및 배터리 확인 불가");
-            connectionDotView.setTextColor(Color.rgb(130, 135, 147));
+        int battery = preferences.getInt("glasses_battery", -1);
+        long measuredAt = preferences.getLong("glasses_battery_measured_at", 0L);
+        boolean knownBattery = battery >= 0 && battery <= 100 && measuredAt > 0L &&
+                measuredAt <= System.currentTimeMillis();
+        String batteryText;
+        if (!knownBattery) {
+            batteryText = "배터리 확인 불가";
         } else {
-            int battery = preferences.getInt("glasses_battery", -1);
-            String glasses = "연결됨".equals(state) ?
-                    "안경 연결됨" + (battery >= 0 && battery <= 100 ?
-                    " · " + battery + "%" : " · 배터리 확인 불가") :
-                    "안경 " + state + " · 배터리 확인 불가";
-            connectionInfoView.setText(glasses + "\n워치 · 연결 및 배터리 확인 불가");
-            connectionDotView.setTextColor("연결됨".equals(state) ?
-                    Color.rgb(88, 201, 152) : Color.rgb(110, 158, 231));
+            java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
+                    "MM/dd HH:mm", java.util.Locale.KOREA);
+            batteryText = "마지막 측정 " + battery + "% (" +
+                    fmt.format(new java.util.Date(measuredAt)) + ")";
         }
+        String glasses;
+        if (mac.isEmpty()) {
+            glasses = "안경 연결 안 됨 · " + batteryText;
+        } else if (!enabled) {
+            glasses = "안경 자동 연결 꺼짐 · " + batteryText;
+        } else {
+            glasses = "안경 " + state + " · " + batteryText;
+        }
+        connectionInfoView.setText(glasses + "\n워치 · 연결 및 배터리 확인 불가");
+        connectionDotView.setTextColor("연결됨".equals(state) && !mac.isEmpty() && enabled ?
+                Color.rgb(88, 201, 152) : Color.rgb(130, 135, 147));
     }
 
     private void refreshRecentActivity() {
