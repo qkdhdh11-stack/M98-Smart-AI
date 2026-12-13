@@ -4,6 +4,8 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
@@ -69,6 +71,7 @@ public class MainActivity extends Activity {
     private volatile BluetoothGatt gatt;
     private BluetoothDevice lastSelectedDevice;
     private CheckBox reconnectToggle;
+    private CheckBox keepBackgroundToggle;
     private boolean userRequestedDisconnect = true;
     private int reconnectAttempts = 0;
     private int reconnectGeneration = 0;
@@ -163,6 +166,14 @@ public class MainActivity extends Activity {
     private String lastKoreanTranslation = "";
     private Button shareTranslationButton;
     private boolean oneButtonTalkActive;
+    private boolean autoSpeechHeard;
+    private int autoSilentChecks;
+    private int autoSpeechChecks;
+    private float quietRms = 400f;
+    private boolean endpointChecking;
+    private static final long ENDPOINT_SAMPLE_MS = 950L;
+    private static final int SILENCE_CHECKS_TO_STOP = 3;
+    private ToneGenerator callTone;
     private Button askButton;
     private EditText promptInput;
     private EditText apiKeyInput;
@@ -189,6 +200,8 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        try { callTone = new ToneGenerator(AudioManager.STREAM_MUSIC, 55); }
+        catch (RuntimeException ignored) { callTone = null; }
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         gemini = new GeminiClient(this);
         visionClient = new GeminiVisionClient(this);
@@ -268,10 +281,111 @@ public class MainActivity extends Activity {
         return contents;
     }
 
+    /** Short acknowledgement tone follows the system's selected media output (glasses if routed). */
+    private void playCallTone() {
+        if (callTone != null) {
+            try { callTone.startTone(ToneGenerator.TONE_PROP_BEEP, 110); }
+            catch (RuntimeException ignored) { }
+        }
+    }
+
+    /** Always use BLE-recorded Opus from the glasses, not the phone mic, for this first turn.
+     * A short, decoded PCM window estimates speech followed by silence. This is an
+     * experimental VAD and must be tuned against actual noise and device firmware.
+     */
+    private void startAutomaticEndpointCheck() {
+        autoSpeechHeard = false;
+        autoSpeechChecks = 0;
+        autoSilentChecks = 0;
+        quietRms = 400f;
+        endpointChecking = false;
+        final int session = micSessionGeneration;
+        main.postDelayed(() -> examineSpeechEndpoint(session), 900L);
+    }
+
+    private void examineSpeechEndpoint(int session) {
+        if (disposed || !oneButtonTalkActive || !micActive ||
+                session != micSessionGeneration) return;
+        if (endpointChecking) {
+            main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
+            return;
+        }
+        java.util.List<byte[]> frames = opusFrames.recentFrames(45);
+        if (frames.size() < 24) {
+            main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
+            return;
+        }
+        endpointChecking = true;
+        new Thread(() -> {
+            float level = -1f;
+            try {
+                OpusPcmDecoder.Result audio = OpusPcmDecoder.decode(frames);
+                byte[] pcm = audio.pcm;
+                double sum = 0d;
+                int count = 0;
+                // Evaluate the final 0.45 sec rather than the whole recorded question.
+                int samples = Math.min(pcm.length / 2, Math.max(1,
+                        audio.sampleRate * audio.channelCount * 45 / 100));
+                int start = Math.max(0, pcm.length - samples * 2);
+                for (int i = start; i + 1 < pcm.length; i += 2) {
+                    int value = (short) ((pcm[i] & 255) | (pcm[i + 1] << 8));
+                    sum += (double) value * value;
+                    count++;
+                }
+                if (count > 0) level = (float) Math.sqrt(sum / count);
+            } catch (Exception ignored) { /* Keep recording; manual stop still works. */ }
+            final float measured = level;
+            main.post(() -> {
+                endpointChecking = false;
+                if (disposed || session != micSessionGeneration || !oneButtonTalkActive ||
+                        !micActive) return;
+                if (measured >= 0f) {
+                    // Track ambient floor conservatively. Low-level noise never triggers AI.
+                    if (!autoSpeechHeard)
+                        quietRms = Math.min(quietRms, Math.max(80f, measured));
+                    boolean voice = measured > Math.max(420f, quietRms * 2.4f);
+                    if (voice) {
+                        autoSpeechChecks++;
+                        autoSilentChecks = 0;
+                        if (autoSpeechChecks >= 2) autoSpeechHeard = true;
+                    } else if (autoSpeechHeard) {
+                        autoSilentChecks++;
+                        if (autoSilentChecks >= SILENCE_CHECKS_TO_STOP) {
+                            finishSpokenQuestion(true);
+                            return;
+                        }
+                    }
+                }
+                main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
+            });
+        }, "glasses-voice-endpoint").start();
+    }
+
+    private void finishSpokenQuestion(boolean automatic) {
+        if (!oneButtonTalkActive || !micActive) return;
+        oneButtonTalkActive = false;
+        micActive = false;
+        micSessionGeneration++;
+        userStoppedMic = true;
+        sendCommand(new byte[]{0x56, 0x00}, "AI 질문 종료");
+        if (talkButton != null) talkButton.setText("🎙  야! 안경 · 말하기");
+        setControlsEnabled(isConnected);
+        log(automatic ? "말끝 감지 · 버튼 없이 Gemini에 질문 전달" :
+                "수동으로 질문 종료 · Gemini에 전달");
+        main.postDelayed(() -> {
+            if (!disposed && isConnected && !micActive) handleRecordedGlassesCommand();
+        }, 450L);
+    }
+
     private void armMicSafetyStop() {
         final int generation = ++micSessionGeneration;
         main.postDelayed(() -> {
             if (disposed || generation != micSessionGeneration || !micActive) return;
+            if (oneButtonTalkActive && autoSpeechHeard) {
+                log("25초 제한 도달 · 수신한 질문을 자동 처리해.");
+                finishSpokenQuestion(true);
+                return;
+            }
             micActive = false;
             oneButtonTalkActive = false;
             userStoppedMic = true;
@@ -390,6 +504,18 @@ public class MainActivity extends Activity {
             if (isConnected || gatt != null) disconnect();
             else connectSelected();
         });
+        keepBackgroundToggle = new CheckBox(this);
+        keepBackgroundToggle.setText("백그라운드에서도 안경 사진 자동 수신 유지 (알림 표시)");
+        keepBackgroundToggle.setTextColor(Color.rgb(223, 228, 237));
+        keepBackgroundToggle.setChecked(getSharedPreferences(
+                GlassesBackgroundService.PREFS, MODE_PRIVATE).getBoolean(
+                GlassesBackgroundService.KEY_KEEP, true));
+        keepBackgroundToggle.setOnCheckedChangeListener((button, checked) -> {
+            getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
+                    .edit().putBoolean(GlassesBackgroundService.KEY_KEEP, checked).apply();
+            if (!checked) stopService(new Intent(this, GlassesBackgroundService.class));
+        });
+        root.addView(keepBackgroundToggle);
 
         TextView callout = new TextView(this);
         callout.setText("말 걸기");
@@ -419,6 +545,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 oneButtonTalkActive = true;
+                playCallTone();
                 opusFrames.clear();
                 audioPackets = 0;
                 micActive = true;
@@ -426,23 +553,20 @@ public class MainActivity extends Activity {
                 userStoppedMic = false;
                 dialogueGeneration++;
                 if (speechOutput != null) speechOutput.stop();
-                sendCommand(new byte[]{0x57, 0x00}, "AI 질문 시작");
-                talkButton.setText("■  질문 끝내고 AI에게 전달");
-                setControlsEnabled(isConnected);
-                log("안경 마이크로 질문하고 버튼을 다시 누르면 인식 시작");
-            } else {
-                oneButtonTalkActive = false;
-                micActive = false;
-                micSessionGeneration++;
-                userStoppedMic = true;
-                sendCommand(new byte[]{0x56, 0x00}, "AI 질문 종료");
-                talkButton.setText("🎙  야! 안경 · 말하기");
-                setControlsEnabled(isConnected);
+                // Delay microphone capture until the short feedback tone finishes.
+                final int session = micSessionGeneration;
                 main.postDelayed(() -> {
-                    if (!disposed && isConnected && !micActive) {
-                        handleRecordedGlassesCommand();
+                    if (!disposed && isConnected && micActive &&
+                            session == micSessionGeneration) {
+                        sendCommand(new byte[]{0x57, 0x00}, "AI 질문 시작");
+                        startAutomaticEndpointCheck();
                     }
-                }, 450L);
+                }, 180L);
+                talkButton.setText("■  듣는 중 · 말끝 자동 감지 (수동 종료 가능)");
+                setControlsEnabled(isConnected);
+                log("안경 마이크로 말해 줘. 말끝의 침묵을 감지하면 자동 전송해.");
+            } else {
+                finishSpokenQuestion(false);
             }
         });
 
@@ -1003,17 +1127,20 @@ public class MainActivity extends Activity {
         else if (screen == 4) selectedPanel = photosPanel;
         int firstSectionIndex = screenRoot.indexOfChild(translationPanel) - 1;
         int talkIndex = screenRoot.indexOfChild(talkButton);
+        int settingsStart = screenRoot.indexOfChild(deviceSelector);
         for (int i = 0; i < screenRoot.getChildCount(); ++i) {
             View child = screenRoot.getChildAt(i);
             boolean visible = (child == screenBackButton || child == screenTitle || child == statusView);
-            if (screen == 0 && i > 1 && i < firstSectionIndex) visible = true;
-            if (screen == 5 && i > 1 && i < talkIndex - 1) visible = true;
+            // AI conversation: never show BLE pairing, reconnect or diagnostic controls.
+            if (screen == 0 && i >= talkIndex - 1 && i < firstSectionIndex) visible = true;
+            if (screen == 5 && i >= settingsStart && i < talkIndex - 1) visible = true;
             if (screen == 3 && child == talkButton) visible = true;
             if (screen == 0 && child == conversationView) visible = true;
             if (selectedPanel != null) {
                 int index = screenRoot.indexOfChild(selectedPanel);
                 if (i == index || i == index - 1) visible = true;
             }
+            if (screen == 6 && i >= settingsStart && i < talkIndex - 1) visible = true;
             if (screen == 6) {
                 for (LinearLayout panel : new LinearLayout[] {accountPanel, audioPanel, diagnosticsPanel}) {
                     int index = screenRoot.indexOfChild(panel);
@@ -1180,6 +1307,7 @@ public class MainActivity extends Activity {
     private void handleRecognizedGlassesSpeech(String recognized) {
         if (recognized == null || recognized.trim().isEmpty()) return;
         WakePhrase.Result wake = WakePhrase.parse(recognized);
+        if (wake.invoked) playCallTone();
         String question = wake.invoked ? wake.command : recognized.trim();
         if (question.isEmpty()) {
             if (speechOutput != null) speechOutput.speak("응, 듣고 있어.");
@@ -1617,6 +1745,7 @@ public class MainActivity extends Activity {
                             @Override public void recognized(String recognized) {
                                 WakePhrase.Result phrase = WakePhrase.parse(recognized);
                                 if (phrase.invoked) {
+                                    playCallTone();
                                     log("호출어 감지: 야! 안경");
                                     if (phrase.command.isEmpty()) {
                                         if (conversationView != null)
@@ -2121,6 +2250,11 @@ public class MainActivity extends Activity {
                 queueNotify(target, service.getCharacteristic(PHOTO_NOTIFY), "AA15");
                 enableNextNotification();
                 status("안경 제어 준비됨");
+                if (lastSelectedDevice != null && hasBluetoothPermission()) {
+                    getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE).edit()
+                            .putString(GlassesBackgroundService.KEY_MAC,
+                                    lastSelectedDevice.getAddress()).apply();
+                }
             });
         }
 
@@ -2327,6 +2461,9 @@ public class MainActivity extends Activity {
         stopAiFollowUp();
         stopConversationMode();
         if (userInitiated) {
+            getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
+                    .edit().remove(GlassesBackgroundService.KEY_MAC).apply();
+            stopService(new Intent(this, GlassesBackgroundService.class));
             userRequestedDisconnect = true;
             reconnectGeneration++;
             reconnectAttempts = 0;
@@ -2377,11 +2514,59 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         appForeground = true;
+        stopService(new Intent(this, GlassesBackgroundService.class));
+        // Reclaim the BLE connection for foreground dialogue and camera commands.
+        if (gatt == null && hasBluetoothPermission()) {
+            String address = getSharedPreferences(
+                    GlassesBackgroundService.PREFS, MODE_PRIVATE).getString(
+                    GlassesBackgroundService.KEY_MAC, "");
+            if (address.matches("(?i)[a-f0-9]{2}(:[a-f0-9]{2}){5}")) {
+                main.postDelayed(() -> {
+                    if (disposed || !appForeground || gatt != null || !hasBluetoothPermission())
+                        return;
+                    BluetoothManager manager = (BluetoothManager)
+                            getSystemService(BLUETOOTH_SERVICE);
+                    BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+                    if (adapter == null || !adapter.isEnabled()) return;
+                    try {
+                        lastSelectedDevice = adapter.getRemoteDevice(address);
+                        userRequestedDisconnect = false;
+                        gatt = lastSelectedDevice.connectGatt(this, false, callback,
+                                BluetoothDevice.TRANSPORT_LE);
+                        if (gatt != null) scheduleConnectionTimeout(gatt);
+                    } catch (IllegalArgumentException | SecurityException error) {
+                        log("안경 자동 연결 실패 · 설정에서 다시 연결해 줘.");
+                    }
+                }, 700L);
+            }
+        }
+    }
+
+    @Override protected void onPause() {
+        // Start from a still-visible Activity: Android restricts starting foreground
+        // services from the background. The Service only receives BLE photos, never mic.
+        if (isConnected && lastSelectedDevice != null && hasBluetoothPermission() &&
+                getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
+                        .getBoolean(GlassesBackgroundService.KEY_KEEP, true)) {
+            Intent background = new Intent(this, GlassesBackgroundService.class);
+            background.putExtra(GlassesBackgroundService.EXTRA_MAC,
+                    lastSelectedDevice.getAddress());
+            try {
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(background);
+                else startService(background);
+            } catch (RuntimeException error) {
+                log("백그라운드 연결 시작 실패 · 설정을 확인해 줘.");
+            }
+        }
+        super.onPause();
     }
 
     @Override protected void onStop() {
         stopConversationMode();
         stopMicWhenLeavingScreen();
+        // Handoff to connectedDevice foreground service; do not keep a second
+        // competing GATT connection tied to a stopped Activity.
+        if (gatt != null) disconnectInternal(false);
         appForeground = false;
         reconnectGeneration++;
         super.onStop();
@@ -2396,7 +2581,9 @@ public class MainActivity extends Activity {
         releaseIncomingRecognizer();
         if (routeMonitor != null) routeMonitor.close();
         if (speechOutput != null) speechOutput.close();
-        disconnect();
+        if (callTone != null) { callTone.release(); callTone = null; }
+        // Do not clear the selected device or stop the background photo receiver.
+        disconnectInternal(false);
         super.onDestroy();
     }
 }
