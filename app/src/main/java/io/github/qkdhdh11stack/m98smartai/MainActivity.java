@@ -23,6 +23,10 @@ import android.widget.ImageView;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
 import android.provider.Settings;
+import android.provider.MediaStore;
+import android.content.ContentValues;
+import android.os.Environment;
+import android.widget.Toast;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -1198,6 +1202,13 @@ public class MainActivity extends Activity {
                 }, "glasses-photo-load").start();
             });
             item.addView(select, new LinearLayout.LayoutParams(0, dp(64), 1f));
+            Button save = new Button(this);
+            save.setText("저장");
+            save.setContentDescription("이 사진을 휴대폰 갤러리에 저장");
+            save.setAllCaps(false);
+            save.setTextSize(12f);
+            save.setOnClickListener(v -> saveLibraryPhotoToPhone(file));
+            item.addView(save, new LinearLayout.LayoutParams(dp(64), dp(64)));
             Button remove = new Button(this);
             remove.setText("삭제");
             remove.setAllCaps(false);
@@ -1224,6 +1235,80 @@ public class MainActivity extends Activity {
             item.addView(remove, new LinearLayout.LayoutParams(dp(75), dp(64)));
             photoLibraryList.addView(item);
         }
+    }
+
+    /** User-initiated export of a stored JPEG to the public phone gallery.
+     * Preserve the original bytes; never recompress or overwrite the private source.
+     */
+    private void saveLibraryPhotoToPhone(java.io.File file) {
+        if (file == null || !file.isFile()) return;
+        if (Build.VERSION.SDK_INT < 29) {
+            // Storage Access Framework needs no broad write permission and gives the
+            // user a choice of folder, including Downloads and Pictures.
+            try {
+                Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                create.addCategory(Intent.CATEGORY_OPENABLE);
+                create.setType("image/jpeg");
+                create.putExtra(Intent.EXTRA_TITLE, file.getName());
+                pendingGalleryExportName = file.getName();
+                startActivityForResult(create, EXPORT_PHOTO_REQUEST);
+            } catch (Exception e) {
+                Toast.makeText(this, "사진 저장 위치를 열지 못했어.", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        new Thread(() -> {
+            android.net.Uri uri = null;
+            try {
+                byte[] raw = photoLibrary.read(file.getName());
+                if (raw == null || raw.length < 4) throw new java.io.IOException("사진 데이터 없음");
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, file.getName());
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH,
+                        Environment.DIRECTORY_PICTURES + "/AI안경");
+                values.put(MediaStore.Images.Media.IS_PENDING, 1);
+                uri = getContentResolver().insert(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) throw new java.io.IOException("사진 저장소 열기 실패");
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    if (out == null) throw new java.io.IOException("저장 공간에 쓸 수 없음");
+                    out.write(raw);
+                }
+                values.clear();
+                values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                getContentResolver().update(uri, values, null, null);
+                main.post(() -> Toast.makeText(this,
+                        "갤러리의 AI안경 폴더에 저장했어.", Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                if (uri != null) getContentResolver().delete(uri, null, null);
+                main.post(() -> Toast.makeText(this,
+                        "사진 저장 실패 · 저장 공간을 확인해 줘.", Toast.LENGTH_LONG).show());
+            }
+        }, "glasses-gallery-export").start();
+    }
+
+    private static final int EXPORT_PHOTO_REQUEST = 1902;
+    private String pendingGalleryExportName;
+
+    private void finishLegacyPhotoExport(Uri destination) {
+        String selectedName = pendingGalleryExportName;
+        pendingGalleryExportName = null;
+        if (destination == null || selectedName == null) return;
+        new Thread(() -> {
+            try {
+                byte[] bytes = photoLibrary.read(selectedName);
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(destination)) {
+                    if (out == null) throw new java.io.IOException("저장 공간에 쓸 수 없음");
+                    out.write(bytes);
+                }
+                main.post(() -> Toast.makeText(this,
+                        "휴대폰에 사진을 저장했어.", Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                main.post(() -> Toast.makeText(this,
+                        "사진 저장에 실패했어.", Toast.LENGTH_LONG).show());
+            }
+        }, "glasses-gallery-export").start();
     }
 
     private void showPhotoFullscreen(byte[] original) {
@@ -1579,6 +1664,11 @@ public class MainActivity extends Activity {
     @Override @SuppressWarnings("deprecation")
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == EXPORT_PHOTO_REQUEST) {
+            if (resultCode == RESULT_OK && data != null) finishLegacyPhotoExport(data.getData());
+            else pendingGalleryExportName = null;
+            return;
+        }
         if (requestCode != PHOTO_PICK_REQUEST || resultCode != RESULT_OK ||
                 data == null || data.getData() == null) return;
         Uri uri = data.getData();
