@@ -574,10 +574,12 @@ public class MainActivity extends Activity {
         root.setPadding(dp(18), dp(18), dp(18), dp(24));
         root.setBackgroundColor(Color.rgb(9, 10, 13));
 
-        screenBackButton = button("‹", root);
+        screenBackButton = button("←", root);
         screenBackButton.setAllCaps(false);
-        screenBackButton.setTextSize(26f);
+        screenBackButton.setTextSize(24f);
         screenBackButton.setTextColor(Color.WHITE);
+        screenBackButton.setIncludeFontPadding(false);
+        screenBackButton.setPadding(0, 0, 0, dp(2));
         screenBackButton.setBackgroundColor(Color.TRANSPARENT);
         screenBackButton.setContentDescription("뒤로가기");
         screenBackButton.setMinWidth(dp(44));
@@ -1529,9 +1531,16 @@ public class MainActivity extends Activity {
     private LinearLayout splitPage(String heading) {
         // Do not nest a MATCH_PARENT weighted page inside the original ScrollView.
         // Its content height is otherwise unbounded and bottom controls disappear.
-        screenBackButton.setText("‹");
-        screenBackButton.setTextSize(26f);
+        // The thin ‹ glyph sits visually below the title on Samsung devices.
+        // Use a full-height arrow with neutral font padding and a centered hit target.
+        screenBackButton.setText("←");
+        screenBackButton.setTextSize(24f);
+        screenBackButton.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
         screenBackButton.setGravity(Gravity.CENTER);
+        screenBackButton.setIncludeFontPadding(false);
+        screenBackButton.setPadding(0, 0, 0, dp(2));
+        screenBackButton.setMinHeight(0);
+        screenBackButton.setMinimumHeight(0);
         screenBackButton.setBackgroundColor(Color.TRANSPARENT);
         ((android.view.ViewGroup) screenBackButton.getParent()).removeView(screenBackButton);
         LinearLayout page = new LinearLayout(this);
@@ -3152,7 +3161,9 @@ public class MainActivity extends Activity {
                 lastGlassesBattery = bytes[6] & 0xff;
                 if (lastGlassesBattery >= 0 && lastGlassesBattery <= 100)
                     getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
-                            .edit().putInt("glasses_battery", lastGlassesBattery).apply();
+                            .edit().putInt("glasses_battery", lastGlassesBattery)
+                            .putLong("glasses_battery_measured_at", System.currentTimeMillis())
+                            .apply();
                 status("안경 배터리 " + lastGlassesBattery + "%");
             }
         });
@@ -3245,8 +3256,8 @@ public class MainActivity extends Activity {
         pendingNotifications.clear();
         opusFrames.clear();
         lastGlassesBattery = -1;
-        getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
-                .edit().remove("glasses_battery").apply();
+        // Retain the *last measured* battery reading with its timestamp.
+        // The home screen labels stale readings as historic, never live.
         photoAssembler.reset();
         captureEndElapsed = 0;
         micActive = false;
