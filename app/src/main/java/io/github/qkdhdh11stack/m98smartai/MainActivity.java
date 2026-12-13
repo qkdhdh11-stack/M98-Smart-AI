@@ -104,6 +104,13 @@ public class MainActivity extends Activity {
     private Button broadcastModeButton;
     private TextView conversationHistoryView;
     private ScrollView conversationHistoryScroll;
+    private TextView interpretationSourceView;
+    private TextView interpretationTargetView;
+    private Button interpretationMainButton;
+    private Button interpretationMuteButton;
+    private boolean interpretationMuted;
+    private final StringBuilder interpretationSources = new StringBuilder();
+    private final StringBuilder interpretationTargets = new StringBuilder();
     private StringBuilder conversationHistory = new StringBuilder();
     private String lastSpokenKorean = "";
     private boolean voiceCommandBusy;
@@ -1284,6 +1291,10 @@ public class MainActivity extends Activity {
             View toggle = screenRoot.getChildAt(screenRoot.indexOfChild(selectedPanel) - 1);
             toggle.setVisibility(View.GONE);
         }
+        if (screen == 1) {
+            showSplitInterpretationScreen();
+            return;
+        }
         if (screen == 1 || screen == 2) {
             // Do not show both translators at once: the chosen mode is the only start button.
             if (conversationModeButton != null)
@@ -1338,6 +1349,130 @@ public class MainActivity extends Activity {
             refreshPhotoLibrary();
             RecentActivityStore.record(this, 7);
         }
+    }
+
+    /** A focused split transcript screen inspired by the user's reference:
+     * language controls above, original transcript in black, Korean below,
+     * and three compact circular actions. Existing speech/translation pipeline is reused.
+     */
+    private void showSplitInterpretationScreen() {
+        for (int i = 0; i < screenRoot.getChildCount(); i++)
+            screenRoot.getChildAt(i).setVisibility(View.GONE);
+        screenBackButton.setVisibility(View.VISIBLE);
+        screenBackButton.setText("‹");
+        screenBackButton.setTextSize(26f);
+        screenBackButton.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        screenBackButton.setBackgroundColor(Color.TRANSPARENT);
+        LinearLayout.LayoutParams backSize = (LinearLayout.LayoutParams) screenBackButton.getLayoutParams();
+        backSize.width = dp(52);
+        backSize.height = dp(44);
+        screenBackButton.setLayoutParams(backSize);
+
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setBackgroundColor(Color.rgb(8, 8, 10));
+        screenRoot.addView(sheet, new LinearLayout.LayoutParams(-1, -1));
+
+        LinearLayout languageBar = new LinearLayout(this);
+        languageBar.setGravity(Gravity.CENTER_VERTICAL);
+        languageBar.setOrientation(LinearLayout.HORIZONTAL);
+        languageBar.setPadding(dp(8), dp(2), dp(8), dp(10));
+        sheet.addView(languageBar, new LinearLayout.LayoutParams(-1, dp(58)));
+        ((android.view.ViewGroup) incomingLanguageSelector.getParent()).removeView(incomingLanguageSelector);
+        incomingLanguageSelector.setBackgroundColor(Color.TRANSPARENT);
+        languageBar.addView(incomingLanguageSelector, new LinearLayout.LayoutParams(0, dp(54), 1f));
+        TextView swap = new TextView(this);
+        swap.setText("⇄");
+        swap.setTextColor(Color.rgb(245, 206, 22));
+        swap.setTextSize(26f);
+        swap.setGravity(Gravity.CENTER);
+        swap.setContentDescription("외국어에서 한국어로 통역");
+        languageBar.addView(swap, new LinearLayout.LayoutParams(dp(56), dp(52)));
+        TextView koreanLabel = new TextView(this);
+        koreanLabel.setText("한국어  ▾");
+        koreanLabel.setTextSize(17f);
+        koreanLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        koreanLabel.setGravity(Gravity.CENTER);
+        koreanLabel.setTextColor(Color.WHITE);
+        languageBar.addView(koreanLabel, new LinearLayout.LayoutParams(0, dp(52), 1f));
+
+        int heightPx = getResources().getDisplayMetrics().heightPixels;
+        int screenDp = Math.round(heightPx / getResources().getDisplayMetrics().density);
+        int upperHeight = Math.max(170, Math.min(310, (screenDp - 190) / 2));
+        LinearLayout originalZone = new LinearLayout(this);
+        originalZone.setOrientation(LinearLayout.VERTICAL);
+        originalZone.setBackgroundColor(Color.rgb(8, 8, 9));
+        originalZone.setPadding(dp(14), dp(12), dp(14), dp(10));
+        sheet.addView(originalZone, new LinearLayout.LayoutParams(-1, dp(upperHeight)));
+        ScrollView originalScroll = new ScrollView(this);
+        originalZone.addView(originalScroll, new LinearLayout.LayoutParams(-1, -1));
+        interpretationSourceView = new TextView(this);
+        interpretationSourceView.setText("상대방의 말이 여기에 표시돼요.");
+        interpretationSourceView.setTextSize(17f);
+        interpretationSourceView.setLineSpacing(dp(7), 1f);
+        interpretationSourceView.setTextColor(Color.rgb(235, 235, 235));
+        originalScroll.addView(interpretationSourceView);
+
+        View separator = new View(this);
+        separator.setBackgroundColor(Color.rgb(244, 201, 16));
+        sheet.addView(separator, new LinearLayout.LayoutParams(-1, dp(4)));
+        LinearLayout translatedZone = new LinearLayout(this);
+        translatedZone.setOrientation(LinearLayout.VERTICAL);
+        translatedZone.setBackgroundColor(Color.rgb(43, 41, 8));
+        translatedZone.setPadding(dp(14), dp(20), dp(14), dp(16));
+        sheet.addView(translatedZone, new LinearLayout.LayoutParams(-1, dp(Math.max(210, screenDp - upperHeight - 275))));
+        ScrollView translatedScroll = new ScrollView(this);
+        translatedZone.addView(translatedScroll, new LinearLayout.LayoutParams(-1, -1));
+        interpretationTargetView = new TextView(this);
+        interpretationTargetView.setText("한국어 통역이 여기에 표시돼요.");
+        interpretationTargetView.setTextSize(19f);
+        interpretationTargetView.setLineSpacing(dp(8), 1f);
+        interpretationTargetView.setTextColor(Color.WHITE);
+        translatedScroll.addView(interpretationTargetView);
+
+        LinearLayout controls = new LinearLayout(this);
+        controls.setGravity(Gravity.CENTER);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.setBackgroundColor(Color.rgb(43, 41, 8));
+        sheet.addView(controls, new LinearLayout.LayoutParams(-1, dp(84)));
+        interpretationMuteButton = roundAction(controls, "◀", "통역 소리 끄기/켜기", false);
+        interpretationMuteButton.setOnClickListener(v -> {
+            interpretationMuted = !interpretationMuted;
+            if (interpretationMuted && speechOutput != null) speechOutput.stop();
+            interpretationMuteButton.setText(interpretationMuted ? "×" : "◀");
+            interpretationMuteButton.setContentDescription(interpretationMuted ? "통역 소리 켜기" : "통역 소리 끄기");
+        });
+        interpretationMainButton = roundAction(controls, "▶", "통역 시작", true);
+        interpretationMainButton.setOnClickListener(v -> {
+            if (conversationInterpretMode) stopConversationMode();
+            else startConversationMode(false);
+        });
+        Button next = roundAction(controls, "→", "다음 문장 듣기", false);
+        next.setOnClickListener(v -> {
+            if (!conversationInterpretMode) startConversationMode(false);
+            else if (incomingRecognizer == null && !translationInProgress) startIncomingRecognition();
+        });
+        interpretationSourceView.setText(interpretationSources.length() == 0 ?
+                "상대방의 말이 여기에 표시돼요." : interpretationSources.toString());
+        interpretationTargetView.setText(interpretationTargets.length() == 0 ?
+                "한국어 통역이 여기에 표시돼요." : interpretationTargets.toString());
+    }
+
+    private Button roundAction(LinearLayout parent, String symbol, String description, boolean primary) {
+        Button b = new Button(this);
+        b.setText(symbol);
+        b.setContentDescription(description);
+        b.setTextSize(primary ? 26f : 24f);
+        b.setAllCaps(false);
+        b.setTextColor(primary ? Color.BLACK : Color.rgb(30, 30, 32));
+        b.setBackground(rounded(primary ? Color.rgb(255, 211, 24) :
+                Color.rgb(238, 239, 239), dp(100)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(primary ? 66 : 48),
+                dp(primary ? 66 : 48));
+        lp.leftMargin = dp(27);
+        lp.rightMargin = dp(27);
+        parent.addView(b, lp);
+        return b;
     }
 
     @Override @SuppressWarnings("deprecation")
@@ -1449,6 +1584,10 @@ public class MainActivity extends Activity {
         scheduleConversationIdle();
         if (conversationModeButton != null)
             conversationModeButton.setText(broadcast ? "🗣 대화 통역 시작 (외국어 → 안경으로 한국어)" : "■ 대화 통역 종료");
+        if (interpretationMainButton != null) {
+            interpretationMainButton.setText("Ⅱ");
+            interpretationMainButton.setContentDescription("통역 중지");
+        }
         if (broadcastModeButton != null)
             broadcastModeButton.setText(broadcast ? "■ 실시간 통역 종료" : "📺 실시간 통역 시작 (주변 소리)");
         log((broadcast ? "TV·방송" : "대화") + " 통역 시작 · 전면 화면에서 한 문장씩 계속 듣기 · 한국어 TTS 출력");
@@ -1460,6 +1599,10 @@ public class MainActivity extends Activity {
         conversationInterpretMode = false;
         broadcastInterpretMode = false;
         if (conversationModeButton != null) conversationModeButton.setText("🗣 대화 통역 시작 (외국어 → 안경으로 한국어)");
+        if (interpretationMainButton != null) {
+            interpretationMainButton.setText("▶");
+            interpretationMainButton.setContentDescription("통역 시작");
+        }
         if (broadcastModeButton != null) broadcastModeButton.setText("📺 실시간 통역 시작 (주변 소리)");
         if (incomingRecognizer != null) releaseIncomingRecognizer();
     }
@@ -1478,6 +1621,16 @@ public class MainActivity extends Activity {
         }
         getPreferences(MODE_PRIVATE).edit().putString("conversation_history", conversationHistory.toString()).apply();
         RecentActivityStore.record(this, 1);
+        if (interpretationSourceView != null && interpretationTargetView != null) {
+            if (interpretationSources.length() > 4000) interpretationSources.delete(0, 2000);
+            if (interpretationTargets.length() > 4000) interpretationTargets.delete(0, 2000);
+            if (interpretationSources.length() > 0) interpretationSources.append("\n\n");
+            if (interpretationTargets.length() > 0) interpretationTargets.append("\n\n");
+            interpretationSources.append(foreign.trim());
+            interpretationTargets.append(korean.trim());
+            interpretationSourceView.setText(interpretationSources.toString());
+            interpretationTargetView.setText(interpretationTargets.toString());
+        }
         if (conversationHistoryView != null) {
             conversationHistoryView.setText(conversationHistory.toString());
             conversationHistoryScroll.post(() -> conversationHistoryScroll.fullScroll(View.FOCUS_DOWN));
@@ -2203,7 +2356,7 @@ public class MainActivity extends Activity {
                     lastKoreanTranslation = translated;
                     appendConversationHistory(input, translated);
                     if (shareTranslationButton != null) shareTranslationButton.setEnabled(true);
-                    if (speechOutput != null && speechOutput.isReady()) {
+                    if (!interpretationMuted && speechOutput != null && speechOutput.isReady()) {
                         speechOutput.speak(translated);
                     } else if (conversationInterpretMode) {
                         scheduleConversationIdle();
