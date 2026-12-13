@@ -12,7 +12,7 @@ import java.util.Locale;
 
 /** Private on-device gallery of completed JPEGs; no uploads and no storage permission. */
 final class GlassesPhotoLibrary {
-    private static final int MAX_IMAGE_BYTES = 2_000_000;
+    private static final int MAX_IMAGE_BYTES = 12_000_000;
     private final File directory;
 
     GlassesPhotoLibrary(Context context) {
