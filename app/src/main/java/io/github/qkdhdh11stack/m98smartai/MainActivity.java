@@ -883,7 +883,7 @@ public class MainActivity extends Activity {
             photoAnalyzeButton.setVisibility(View.GONE);
             photoAnswerView.setVisibility(View.GONE);
             photoPreview.setImageDrawable(null);
-            photoStatus.setText("안경 촬영 요청 · 사진 수신 후 내 사진에 자동 저장");
+            photoStatus.setText("안경으로 사진을 찍고 있어...");
             captureEndElapsed = android.os.SystemClock.elapsedRealtime() + 20000L;
             sendCommand(new byte[]{0x22, 0x31}, "사진 촬영");
         });
@@ -1373,8 +1373,7 @@ public class MainActivity extends Activity {
             selectedJpeg = converted;
             photoAnswerView.setVisibility(View.GONE);
             photoPreview.setImageBitmap(bitmap);
-            photoStatus.setText("사진첩 이미지 선택됨 · " + bitmap.getWidth() + "x" +
-                    bitmap.getHeight() + " · 업로드 전 · RAM 보관만");
+            photoStatus.setText("사진을 선택했어.");
             photoAnalyzeButton.setEnabled(!visionInProgress);
             if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
         } catch (Exception ex) {
@@ -1729,7 +1728,7 @@ public class MainActivity extends Activity {
         visionInProgress = true;
         photoAnswerView.setVisibility(View.GONE);
         photoAnalyzeButton.setEnabled(false);
-        photoStatus.setText("사용자 승인: JPEG 사진 1장 Gemini에 전송 중...");
+        photoStatus.setText("사진을 살펴보는 중...");
         String prompt = promptInput == null ? "" : promptInput.getText().toString().trim();
         new Thread(() -> {
             try {
@@ -1738,7 +1737,7 @@ public class MainActivity extends Activity {
                 String answer = visionClient.describe(analysisJpeg, prompt);
                 main.post(() -> {
                     if (disposed) return;
-                    photoStatus.setText("사진 분석 완료 · 원본 보존 · 분석용 밝기·대비·선명도 보정 적용");
+                    photoStatus.setText("설명 완료");
                     conversationView.setText("사진 분석: " + answer);
                     photoAnswerView.setText(answer);
                     if (featureScreen == 4) photoAnswerView.setVisibility(View.VISIBLE);
