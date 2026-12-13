@@ -888,9 +888,11 @@ public class MainActivity extends Activity {
             photoPackets = 0;
             selectedJpeg = null;
             photoAnalyzeButton.setVisibility(View.GONE);
-            photoAnswerView.setVisibility(View.GONE);
+            photoAnswerView.setVisibility(View.VISIBLE);
             photoPreview.setImageDrawable(null);
             photoStatus.setText("안경으로 사진을 찍고 있어...");
+            if (featureScreen == 4) photoPreview.setVisibility(View.GONE);
+            if (featureScreen == 4) photoAnswerView.setText("사진을 기다리는 중...");
             captureEndElapsed = android.os.SystemClock.elapsedRealtime() + 20000L;
             sendCommand(new byte[]{0x22, 0x31}, "사진 촬영");
         });
@@ -1295,6 +1297,10 @@ public class MainActivity extends Activity {
             showSplitInterpretationScreen();
             return;
         }
+        if (screen == 4) {
+            showSplitPhotoScreen();
+            return;
+        }
         if (screen == 1 || screen == 2) {
             // Do not show both translators at once: the chosen mode is the only start button.
             if (conversationModeButton != null)
@@ -1349,6 +1355,102 @@ public class MainActivity extends Activity {
             refreshPhotoLibrary();
             RecentActivityStore.record(this, 7);
         }
+    }
+
+    /** Dedicated image/answer screen: upper half image selection and preview,
+     * lower half the spoken AI description. Reuses the existing JPEG pipeline.
+     * All image requests remain explicit taps or already recognized voice commands.
+     */
+    private void showSplitPhotoScreen() {
+        for (int i = 0; i < screenRoot.getChildCount(); i++)
+            screenRoot.getChildAt(i).setVisibility(View.GONE);
+        screenBackButton.setText("‹");
+        screenBackButton.setTextSize(26f);
+        screenBackButton.setGravity(Gravity.CENTER);
+        screenBackButton.setBackgroundColor(Color.TRANSPARENT);
+        ((android.view.ViewGroup) screenBackButton.getParent()).removeView(screenBackButton);
+
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setBackgroundColor(Color.rgb(8, 8, 10));
+        screenRoot.addView(sheet, new LinearLayout.LayoutParams(-1, -1));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        sheet.addView(header, new LinearLayout.LayoutParams(-1, dp(56)));
+        header.addView(screenBackButton, new LinearLayout.LayoutParams(dp(48), dp(52)));
+        TextView label = new TextView(this);
+        label.setText("사진   ⇄   AI 설명");
+        label.setTextColor(Color.WHITE);
+        label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        label.setTextSize(18f);
+        label.setGravity(Gravity.CENTER);
+        header.addView(label, new LinearLayout.LayoutParams(0, dp(52), 1f));
+        View spacer = new View(this);
+        header.addView(spacer, new LinearLayout.LayoutParams(dp(48), dp(52)));
+
+        int screenDp = Math.round(getResources().getDisplayMetrics().heightPixels /
+                getResources().getDisplayMetrics().density);
+        int imageHeight = Math.max(235, Math.min(390, (screenDp - 160) / 2));
+        LinearLayout imageZone = new LinearLayout(this);
+        imageZone.setOrientation(LinearLayout.VERTICAL);
+        imageZone.setPadding(dp(12), dp(12), dp(12), dp(8));
+        imageZone.setBackgroundColor(Color.rgb(9, 9, 10));
+        sheet.addView(imageZone, new LinearLayout.LayoutParams(-1, dp(imageHeight)));
+        LinearLayout pickerControls = new LinearLayout(this);
+        pickerControls.setOrientation(LinearLayout.HORIZONTAL);
+        imageZone.addView(pickerControls);
+        ((android.view.ViewGroup) photoPickerButton.getParent()).removeView(photoPickerButton);
+        ((android.view.ViewGroup) photoButton.getParent()).removeView(photoButton);
+        photoPickerButton.setText("▣  사진 선택");
+        photoButton.setText("◎  안경 촬영");
+        photoPickerButton.setTextSize(13f);
+        photoButton.setTextSize(13f);
+        photoPickerButton.setBackground(rounded(Color.rgb(35, 37, 43), dp(14)));
+        photoButton.setBackground(rounded(Color.rgb(35, 37, 43), dp(14)));
+        LinearLayout.LayoutParams choice = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        choice.rightMargin = dp(5);
+        pickerControls.addView(photoPickerButton, choice);
+        LinearLayout.LayoutParams take = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        take.leftMargin = dp(5);
+        pickerControls.addView(photoButton, take);
+
+        ((android.view.ViewGroup) photoPreview.getParent()).removeView(photoPreview);
+        photoPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        photoPreview.setBackgroundColor(Color.rgb(14, 14, 16));
+        photoPreview.setVisibility(selectedJpeg == null ? View.GONE : View.VISIBLE);
+        imageZone.addView(photoPreview, new LinearLayout.LayoutParams(-1, 0, 1f));
+        ((android.view.ViewGroup) photoStatus.getParent()).removeView(photoStatus);
+        photoStatus.setGravity(Gravity.CENTER);
+        photoStatus.setTextSize(14f);
+        photoStatus.setText(selectedJpeg == null ? "위에서 사진을 고르거나 안경으로 촬영해 줘." :
+                "선택한 사진");
+        imageZone.addView(photoStatus, new LinearLayout.LayoutParams(-1, dp(48)));
+
+        View separator = new View(this);
+        separator.setBackgroundColor(Color.rgb(244, 201, 16));
+        sheet.addView(separator, new LinearLayout.LayoutParams(-1, dp(4)));
+        LinearLayout answerZone = new LinearLayout(this);
+        answerZone.setOrientation(LinearLayout.VERTICAL);
+        answerZone.setPadding(dp(12), dp(16), dp(12), dp(18));
+        answerZone.setBackgroundColor(Color.rgb(43, 41, 8));
+        sheet.addView(answerZone, new LinearLayout.LayoutParams(-1,
+                dp(Math.max(205, screenDp - imageHeight - 240))));
+        ((android.view.ViewGroup) photoAnswerView.getParent()).removeView(photoAnswerView);
+        photoAnswerView.setTextSize(19f);
+        photoAnswerView.setLineSpacing(dp(6), 1f);
+        photoAnswerView.setBackgroundColor(Color.TRANSPARENT);
+        photoAnswerView.setText(selectedJpeg == null ? "사진을 선택하면 여기에 설명이 표시돼." :
+                "아래 버튼을 누르면 사진을 설명해 줄게.");
+        photoAnswerView.setVisibility(View.VISIBLE);
+        ScrollView answerScroll = new ScrollView(this);
+        answerScroll.addView(photoAnswerView);
+        answerZone.addView(answerScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        ((android.view.ViewGroup) photoAnalyzeButton.getParent()).removeView(photoAnalyzeButton);
+        photoAnalyzeButton.setVisibility(selectedJpeg == null ? View.GONE : View.VISIBLE);
+        photoAnalyzeButton.setText("✨  이 사진 설명해 줘");
+        photoAnalyzeButton.setEnabled(selectedJpeg != null && !visionInProgress);
+        answerZone.addView(photoAnalyzeButton, new LinearLayout.LayoutParams(-1, dp(60)));
     }
 
     /** A focused split transcript screen inspired by the user's reference:
@@ -1506,6 +1608,10 @@ public class MainActivity extends Activity {
             selectedJpeg = converted;
             photoAnswerView.setVisibility(View.GONE);
             photoPreview.setImageBitmap(bitmap);
+            if (featureScreen == 4) {
+                photoPreview.setVisibility(View.VISIBLE);
+                photoAnswerView.setText("아래 버튼을 누르면 사진을 설명해 줄게.");
+            }
             photoStatus.setText("사진을 선택했어.");
             photoAnalyzeButton.setEnabled(!visionInProgress);
             if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
@@ -1877,7 +1983,8 @@ public class MainActivity extends Activity {
             return;
         }
         visionInProgress = true;
-        photoAnswerView.setVisibility(View.GONE);
+        photoAnswerView.setVisibility(View.VISIBLE);
+        photoAnswerView.setText("사진을 살펴보는 중...");
         photoAnalyzeButton.setEnabled(false);
         photoStatus.setText("사진을 살펴보는 중...");
         String prompt = promptInput == null ? "" : promptInput.getText().toString().trim();
@@ -2716,6 +2823,10 @@ public class MainActivity extends Activity {
                     selectedJpeg = image.jpeg;
                     photoAnswerView.setVisibility(View.GONE);
                     photoPreview.setImageBitmap(image.bitmap);
+                    if (featureScreen == 4) {
+                        photoPreview.setVisibility(View.VISIBLE);
+                        photoAnswerView.setText("아래 버튼을 누르면 사진을 설명해 줄게.");
+                    }
                     photoStatus.setText("안경 사진 수신 · 보관함에 저장 중: " +
                             image.bitmap.getWidth() + "x" + image.bitmap.getHeight());
                     saveReceivedPhoto(image.jpeg);
