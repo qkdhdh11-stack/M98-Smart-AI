@@ -160,6 +160,7 @@ public class MainActivity extends Activity {
     private Button translationButton;
     private Button outboundTranslationButton;
     private Button glassesToWatchButton;
+    private Button watchSpeak;
     private android.widget.CheckBox autoWatchSpeakCheck;
     private boolean glassesToWatchBusy;
     private Spinner outboundLanguageSelector;
@@ -709,7 +710,7 @@ public class MainActivity extends Activity {
         outboundInput.setHintTextColor(Color.rgb(143, 151, 166));
         outboundPanel.addView(outboundInput, new LinearLayout.LayoutParams(-1, dp(108)));
         outboundInput.setOnFocusChangeListener(scrollAboveKeyboard);
-        outboundTranslationButton = button("⌚ 번역해서 워치로 보내기", outboundPanel);
+        outboundTranslationButton = button("⌚ 워치로 보내기", outboundPanel);
         outboundTranslationButton.setOnClickListener(v -> translateAndSpeakOutbound());
         glassesToWatchButton = button("🎤 안경 음성 → 워치로", outboundPanel);
         glassesToWatchButton.setOnClickListener(v -> speakRecordedGlassesOnWatch());
@@ -719,13 +720,13 @@ public class MainActivity extends Activity {
         outboundPanel.addView(clipHelp);
 
         outboundResult = new TextView(this);
-        outboundResult.setText("현지어 번역이 여기에 표시돼.");
+        outboundResult.setText("번역 결과");
         outboundResult.setTextColor(Color.rgb(223, 228, 237));
         outboundResult.setTextSize(16f);
         outboundResult.setTextIsSelectable(true);
         outboundResult.setPadding(dp(10), dp(12), dp(10), dp(12));
         outboundPanel.addView(outboundResult);
-        Button watchSpeak = button("⌚ 워치로 보내기", outboundPanel);
+        watchSpeak = button("이전 번역 다시 보내기", outboundPanel);
         watchSpeak.setOnClickListener(v -> {
             if (lastOutboundText.isEmpty()) {
                 outboundResult.setText("먼저 번역을 완료해 줘.");
@@ -1214,6 +1215,9 @@ public class MainActivity extends Activity {
             watchHelp.setVisibility(View.GONE);
             glassesToWatchButton.setVisibility(View.GONE);
             autoWatchSpeakCheck.setVisibility(View.GONE);
+            // One primary action: translate the currently typed Korean and send it.
+            // Hide the old second-send action to avoid a confusing two-step flow.
+            watchSpeak.setVisibility(View.GONE);
         } else if (screen == 4) {
             photoLibraryHeading.setVisibility(View.GONE);
             photoLibraryStatus.setVisibility(View.GONE);
@@ -1924,7 +1928,7 @@ public class MainActivity extends Activity {
         outboundInProgress = true;
         lastOutboundText = "";
         outboundTranslationButton.setEnabled(false);
-        outboundResult.setText("Gemini 현지어 번역 중...");
+        outboundResult.setText(featureScreen == 3 ? "번역해서 워치로 보내는 중..." : "번역 중...");
         new Thread(() -> {
             try {
                 String result = gemini.translateForSpeaking(source, code);
