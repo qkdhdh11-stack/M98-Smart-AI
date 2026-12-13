@@ -50,27 +50,13 @@ public final class HomeActivity extends Activity {
         body.setPadding(dp(20), dp(24), dp(20), dp(30));
         scroll.addView(body);
 
-        TextView eyebrow = new TextView(this);
-        eyebrow.setText("AI GLASSES  |  SMART ASSISTANT");
-        eyebrow.setTextColor(Color.rgb(137, 159, 211));
-        eyebrow.setTextSize(12);
-        eyebrow.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        body.addView(eyebrow);
-
         TextView heading = new TextView(this);
         heading.setText("나만의 AI 안경");
-        heading.setTextSize(30);
+        heading.setTextSize(27);
         heading.setTextColor(Color.rgb(235, 237, 243));
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         heading.setPadding(0, dp(8), 0, dp(8));
         body.addView(heading);
-
-        TextView desc = new TextView(this);
-        desc.setText("필요할 때만 듣고, 말하고, 번역할게.");
-        desc.setTextSize(14);
-        desc.setTextColor(Color.rgb(160, 166, 181));
-        desc.setLineSpacing(dp(3), 1f);
-        body.addView(desc);
 
         LinearLayout connection = new LinearLayout(this);
         connection.setOrientation(LinearLayout.HORIZONTAL);
@@ -78,7 +64,7 @@ public final class HomeActivity extends Activity {
         connection.setPadding(dp(16), dp(15), dp(15), dp(15));
         connection.setBackground(round(Color.rgb(23, 29, 40), 18));
         LinearLayout.LayoutParams connectionParams = new LinearLayout.LayoutParams(-1, -2);
-        connectionParams.topMargin = dp(19);
+        connectionParams.topMargin = dp(12);
         connectionParams.bottomMargin = dp(8);
         body.addView(connection, connectionParams);
         TextView connectionIcon = new TextView(this);
@@ -127,7 +113,7 @@ public final class HomeActivity extends Activity {
         recentHeading.setTextColor(Color.rgb(230, 233, 243));
         recentHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         recentHeading.setTextSize(16);
-        recentHeading.setPadding(dp(6), dp(22), 0, dp(9));
+        recentHeading.setPadding(dp(6), dp(16), 0, dp(7));
         body.addView(recentHeading);
 
         recentActivityArea = new LinearLayout(this);
@@ -143,7 +129,7 @@ public final class HomeActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
-        layout.topMargin = dp(12);
+        layout.topMargin = dp(10);
         parent.addView(row, layout);
         addCard(row, iconA, titleA, detailA, idA, colorA);
         addCard(row, iconB, titleB, detailB, idB, colorB);
@@ -152,25 +138,25 @@ public final class HomeActivity extends Activity {
             String detail, int id, int color) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(15), dp(17), dp(10), dp(12));
+        card.setPadding(dp(14), dp(12), dp(9), dp(10));
         card.setBackground(round(color, 20));
         card.setClickable(true);
         card.setFocusable(true);
         card.setContentDescription(title + ", " + detail);
         card.setOnClickListener(v -> openFeature(id));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(150), 1f);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(124), 1f);
         p.setMargins(dp(4), 0, dp(4), 0);
         row.addView(card, p);
         TextView symbol = new TextView(this);
         symbol.setText(icon);
-        symbol.setTextSize(29);
+        symbol.setTextSize(26);
         card.addView(symbol);
         TextView name = new TextView(this);
         name.setText(title);
         name.setTextColor(Color.rgb(232, 235, 241));
         name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         name.setTextSize(16);
-        name.setPadding(0, dp(10), 0, dp(4));
+        name.setPadding(0, dp(7), 0, dp(3));
         card.addView(name);
         TextView caption = new TextView(this);
         caption.setText(detail);
