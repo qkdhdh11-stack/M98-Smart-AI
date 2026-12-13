@@ -30,8 +30,10 @@ final class GeminiVisionClient {
         String key = keyStore.read();
         if (key.isEmpty()) throw new IllegalStateException("Gemini API 키가 없습니다.");
         String prompt = question == null || question.trim().isEmpty() ?
-                "사진에 무엇이 보이는지 한국어로 간결하게 설명해 줘. 읽을 수 있는 글자도 알려줘." :
-                question.trim();
+                "사진에서 핵심 사물과 상황만 한국어로 자연스럽게 1~3문장으로 설명해 줘. " +
+                "화면 캡처에 있는 댓글, 사용자 이름, 날짜, 메뉴, 작은 글씨는 읽지 마. " +
+                "사용자가 글자를 읽어 달라고 요청할 때만 글자를 읽어 줘." :
+                question.trim() + "\n핵심 사물 위주로 간결하게 설명해 줘. 글자 읽기를 요청하지 않았다면 댓글이나 UI 글자는 낭독하지 마.";
         if (prompt.length() > 1200) throw new IllegalArgumentException("질문 길이 초과");
 
         JSONObject inlineData = new JSONObject()
