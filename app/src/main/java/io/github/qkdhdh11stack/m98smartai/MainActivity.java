@@ -1176,6 +1176,7 @@ public class MainActivity extends Activity {
                                 return;
                             }
                             selectedJpeg = stored;
+                            photoAnswerView.setVisibility(View.GONE);
                             photoPreview.setImageBitmap(full);
                             photoStatus.setText("저장된 안경 사진 선택됨 · " + file.getName());
                             photoAnalyzeButton.setEnabled(!visionInProgress);
@@ -1370,6 +1371,7 @@ public class MainActivity extends Activity {
             if (converted.length > 1500000)
                 throw new IllegalArgumentException("이미지가 1.5MB를 넘어서 분석할 수 없음");
             selectedJpeg = converted;
+            photoAnswerView.setVisibility(View.GONE);
             photoPreview.setImageBitmap(bitmap);
             photoStatus.setText("사진첩 이미지 선택됨 · " + bitmap.getWidth() + "x" +
                     bitmap.getHeight() + " · 업로드 전 · RAM 보관만");
@@ -1725,6 +1727,7 @@ public class MainActivity extends Activity {
             return;
         }
         visionInProgress = true;
+        photoAnswerView.setVisibility(View.GONE);
         photoAnalyzeButton.setEnabled(false);
         photoStatus.setText("사용자 승인: JPEG 사진 1장 Gemini에 전송 중...");
         String prompt = promptInput == null ? "" : promptInput.getText().toString().trim();
@@ -2553,6 +2556,7 @@ public class MainActivity extends Activity {
                 main.post(() -> {
                     if (disposed) return;
                     selectedJpeg = image.jpeg;
+                    photoAnswerView.setVisibility(View.GONE);
                     photoPreview.setImageBitmap(image.bitmap);
                     photoStatus.setText("안경 사진 수신 · 보관함에 저장 중: " +
                             image.bitmap.getWidth() + "x" + image.bitmap.getHeight());
