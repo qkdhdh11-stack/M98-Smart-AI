@@ -138,6 +138,11 @@ public class MainActivity extends Activity {
     private LinearLayout accountPanel;
     private LinearLayout audioPanel;
     private LinearLayout translationPanel;
+    private TextView translationInfo;
+    private TextView incomingHelp;
+    private TextView outboundInfo;
+    private TextView clipHelp;
+    private TextView watchHelp;
     private LinearLayout outboundPanelRoot;
     private LinearLayout screenRoot;
     private Button screenBackButton;
@@ -558,9 +563,9 @@ public class MainActivity extends Activity {
         promptLabel.setPadding(dp(10), dp(18), dp(6), dp(12));
         root.addView(promptLabel);
         promptInput = new EditText(this);
-        promptInput.setHint("예: 오늘 기분 어때?");
+        promptInput.setHint("질문을 입력해 줘");
         promptInput.setSingleLine(false);
-        promptInput.setMinLines(2);
+        promptInput.setMinLines(1);
         promptInput.setTextSize(17f);
         promptInput.setGravity(Gravity.TOP | Gravity.START);
         promptInput.setPadding(dp(14), dp(14), dp(14), dp(14));
@@ -569,7 +574,7 @@ public class MainActivity extends Activity {
         promptInput.setBackground(inputFrame);
         promptInput.setTextColor(Color.rgb(238, 241, 245));
         promptInput.setHintTextColor(Color.rgb(143, 151, 166));
-        root.addView(promptInput, new LinearLayout.LayoutParams(-1, dp(112)));
+        root.addView(promptInput, new LinearLayout.LayoutParams(-1, dp(72)));
         // Keep editable fields visible above Samsung / Google keyboard on focus.
         View.OnFocusChangeListener scrollAboveKeyboard = (view, hasFocus) -> {
             if (hasFocus) view.postDelayed(() -> {
@@ -589,8 +594,8 @@ public class MainActivity extends Activity {
 
 
         translationPanel = collapsibleSection(root, "여행 번역 · 한국어로 듣기", false);
-        TextView translationInfo = new TextView(this);
-        translationInfo.setText("상대방 말을 한국어로");
+        translationInfo = new TextView(this);
+        translationInfo.setText("말하는 내용을 한국어로");
         translationInfo.setTextColor(Color.rgb(165, 172, 187));
         translationPanel.addView(translationInfo);
         translationInput = new EditText(this);
@@ -599,7 +604,7 @@ public class MainActivity extends Activity {
         translationInput.setMinLines(2);
         translationPanel.addView(translationInput, new LinearLayout.LayoutParams(-1, dp(96)));
         translationInput.setOnFocusChangeListener(scrollAboveKeyboard);
-        TextView incomingHelp = new TextView(this);
+        incomingHelp = new TextView(this);
         incomingHelp.setText("음성 통역");
         incomingHelp.setTextColor(Color.rgb(165, 172, 187));
         translationPanel.addView(incomingHelp);
@@ -632,7 +637,7 @@ public class MainActivity extends Activity {
         conversationHistoryView.setText(conversationHistory.length() == 0
                 ? "통역 내용이 여기에 표시돼." : conversationHistory.toString());
         conversationHistoryScroll.addView(conversationHistoryView);
-        translationPanel.addView(conversationHistoryScroll, new LinearLayout.LayoutParams(-1, dp(300)));
+        translationPanel.addView(conversationHistoryScroll, new LinearLayout.LayoutParams(-1, dp(240)));
         Button clearHistory = button("🗑 통역 이력 지우기", translationPanel);
         clearHistory.setOnClickListener(v -> {
             conversationHistory.setLength(0);
@@ -668,7 +673,7 @@ public class MainActivity extends Activity {
         LinearLayout outboundPanel = collapsibleSection(root,
                 "현지어로 대신 말하기 · Gemini", false);
         outboundPanelRoot = outboundPanel;
-        TextView outboundInfo = new TextView(this);
+        outboundInfo = new TextView(this);
         outboundInfo.setText("내 말을 현지어로");
         outboundInfo.setTextColor(Color.rgb(165, 172, 187));
         outboundPanel.addView(outboundInfo);
@@ -704,8 +709,8 @@ public class MainActivity extends Activity {
         outboundTranslationButton.setOnClickListener(v -> translateAndSpeakOutbound());
         glassesToWatchButton = button("🎤 안경 음성 → 워치로", outboundPanel);
         glassesToWatchButton.setOnClickListener(v -> speakRecordedGlassesOnWatch());
-        TextView clipHelp = new TextView(this);
-        clipHelp.setText("평소에는 꺼두고 필요할 때만 켜줘. 켜면 내 안경 녹음 종료 후 현지어를 워치에 표시해 줘. 워치 소리는 🔊 말하기를 눌렀을 때만 나와.");
+        clipHelp = new TextView(this);
+        clipHelp.setText("");
         clipHelp.setTextColor(Color.rgb(165, 172, 187));
         outboundPanel.addView(clipHelp);
 
@@ -727,8 +732,8 @@ public class MainActivity extends Activity {
                         if (!disposed) log(message);
                     }));
         });
-        TextView watchHelp = new TextView(this);
-        watchHelp.setText("워치 스피커 출력은 워치용 AI안경 앱을 별도로 설치한 후에 사용 가능해. 안경 음성 출력과는 별개야.");
+        watchHelp = new TextView(this);
+        watchHelp.setText("");
         watchHelp.setTextColor(Color.rgb(165, 172, 187));
         outboundPanel.addView(watchHelp);
         Button repeatForeign = button("방금 현지어 다시 말하기", outboundPanel);
@@ -802,7 +807,7 @@ public class MainActivity extends Activity {
         photosPanel.addView(libraryHeading);
 
         photoLibraryStatus = new TextView(this);
-        photoLibraryStatus.setText("보관함 확인 중");
+        photoLibraryStatus.setText("사진 불러오는 중");
         photoLibraryStatus.setTextColor(Color.rgb(165, 172, 187));
         photosPanel.addView(photoLibraryStatus);
         photoLibraryList = new LinearLayout(this);
@@ -846,7 +851,7 @@ public class MainActivity extends Activity {
         photoStatus.setTextColor(Color.rgb(165, 172, 187));
         photosPanel.addView(photoStatus);
 
-        photoAnalyzeButton = button("사진 설명 듣기 (AI 전송)", photosPanel);
+        photoAnalyzeButton = button("✨ AI로 사진 설명 듣기", photosPanel);
         photoAnalyzeButton.setEnabled(false);
         photoAnalyzeButton.setOnClickListener(v -> describeSelectedPhoto());
 
@@ -883,7 +888,7 @@ public class MainActivity extends Activity {
 
         // Advanced API key settings come AFTER the clearly visible question field.
         TextView assistantTitle = new TextView(this);
-        assistantTitle.setText("AI 대화 (Gemini 키는 휴대폰에만 저장)");
+        assistantTitle.setText("AI 설정");
         assistantTitle.setTextColor(Color.rgb(223, 228, 237));
         assistantTitle.setTextSize(15f);
         root.addView(assistantTitle);
@@ -954,7 +959,10 @@ public class MainActivity extends Activity {
         });
 
         conversationView = new TextView(this);
-        conversationView.setText("무엇이든 물어봐.");
+        conversationView.setText("답변이 여기에 표시돼.");
+        conversationView.setPadding(dp(12), dp(16), dp(12), dp(16));
+        conversationView.setTextSize(16f);
+        conversationView.setBackground(rounded(Color.rgb(24, 27, 36), dp(16)));
         conversationView.setTextColor(Color.rgb(223, 228, 237));
         conversationView.setTextSize(14);
         root.addView(conversationView, new LinearLayout.LayoutParams(-1, -2));
@@ -1150,6 +1158,23 @@ public class MainActivity extends Activity {
                 panel.setVisibility(View.VISIBLE);
                 screenRoot.getChildAt(screenRoot.indexOfChild(panel) - 1).setVisibility(View.GONE);
             }
+        }
+        // Consumer-first UI inspired by wearable companion apps:
+        // key action, result, history; lengthy help and developer options live in Settings.
+        if (screen == 1 || screen == 2) {
+            // Keep language, active mode button, live result and transcription history.
+            translationInfo.setVisibility(View.GONE);
+            incomingHelp.setVisibility(View.GONE);
+            translationInput.setVisibility(View.GONE);
+            incomingMicButton.setVisibility(screen == 1 ? View.VISIBLE : View.GONE);
+            translationButton.setVisibility(View.GONE);
+            translationResult.setVisibility(View.GONE);
+            shareTranslationButton.setVisibility(View.GONE);
+        } else if (screen == 3) {
+            outboundInfo.setVisibility(View.GONE);
+            clipHelp.setVisibility(View.GONE);
+            watchHelp.setVisibility(View.GONE);
+            glassesToWatchButton.setVisibility(View.GONE);
         }
     }
 
