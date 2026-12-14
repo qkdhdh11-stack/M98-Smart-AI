@@ -44,9 +44,9 @@ public final class ControlsTest {
         check(c.button(6000,true,false,true,false,false) == INTERRUPT);
         check(c.button(7000,false,true,false,false,true) == STOP);
         check(c.button(7600,true,false,false,false,true) == IGNORE);
-        check(WakePhrase.parse("야안경").invoked);
-        check(!WakePhrase.parse("지금 야 안경이라고 했어").invoked);
-        check(WakePhrase.parse("야 안경 오늘 날씨").command.equals("오늘 날씨"));
+        check(WakePhrase.parse("헤이엘리스").invoked);
+        check(!WakePhrase.parse("지금 헤이 엘리스이라고 했어").invoked);
+        check(WakePhrase.parse("헤이 엘리스 오늘 날씨").command.equals("오늘 날씨"));
         System.out.println("M98, invalid checksums, wake, cancellation, interrupt, duplicate events OK");
     }
 }

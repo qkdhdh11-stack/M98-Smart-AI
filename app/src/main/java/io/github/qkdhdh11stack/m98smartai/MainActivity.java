@@ -118,17 +118,10 @@ public class MainActivity extends Activity {
     private StringBuilder conversationHistory = new StringBuilder();
     private String lastSpokenKorean = "";
     private boolean voiceCommandBusy, closingQuestion, controlsVisible;
-    private static final int TRIGGER_PERMISSION = 1173;
-    private static final String TRIGGER_TEXT = "‘야 안경’ 대기 · 20초";
-    private Button wakeButton;
-    private final VoiceTrigger voiceTrigger = new VoiceTrigger();
     private final GlassesControls hardware = new GlassesControls();
     private final GlassesMediaKeys mediaKeys = new GlassesMediaKeys();
     private boolean aiFollowUpEnabled;
-    private SpeechRecognizer followUpRecognizer;
-    private int followUpGeneration;
-    private long followUpIdleDeadline;
-    private static final long FOLLOW_UP_TIMEOUT_MS = 20_000L;
+    private static final long INTERPRET_IDLE_MS = 20_000L;
     private int conversationIdleGeneration;
     private long conversationIdleDeadline;
     private Button conversationModeButton;
@@ -280,6 +273,8 @@ public class MainActivity extends Activity {
     private boolean automaticFollowUpCapture;
     private boolean aiSpeechPlaying;
     private TextView aiQuestionView;
+    private String lastQuestion = "대화 시작을 누르거나 안경으로 호출해 줘.";
+    private String lastAnswer = "답변을 듣다가 여기를 누르면 새 질문을 할 수 있어.";
     private TextView aiAnswerView;
     private ToneGenerator callTone;
     private Button askButton;
@@ -365,7 +360,7 @@ public class MainActivity extends Activity {
         } else {
             listBondedDevices();
         }
-        log("AI안경 · 야! 안경 호출어 문장 처리 · 한국어 번역 메뉴");
+        log("AI안경 · 헤이 엘리스 호출어 문장 처리 · 한국어 번역 메뉴");
         log("호출어는 앱 음성인식 중에만 처리됨. 안경 자체 펌웨어 호출어는 변경되지 않음.");
         log("API 키가 없다면 온라인 요청은 수행하지 않습니다.");
         log("개인 오디오/사진은 저장하지 않습니다. 임의 장치 초기화 명령을 사용하지 않습니다.");
@@ -464,7 +459,58 @@ public class MainActivity extends Activity {
         speechEndpoint = new VoiceEndpointDetector();
         endpointChecking = false;
         final int session = micSessionGeneration;
-        main.postDelayed(() -> examineSpeechEndpoint(session), 480L);
+        main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
+        if (automaticFollowUpCapture) {
+            final long began = android.os.SystemClock.elapsedRealtime();
+            main.postDelayed(() -> checkFollowUpDeadline(session, began), VoiceEndpointDetector.FOLLOW_UP_MS);
+        }
+    }
+
+    private boolean listening(int session) {
+        return !disposed && appForeground && micActive && oneButtonTalkActive && session == micSessionGeneration;
+    }
+
+    private void checkFollowUpDeadline(int session, long began) {
+        if (!listening(session) || !automaticFollowUpCapture || speechEndpoint.hasHeardSpeech()) return;
+        long elapsed = android.os.SystemClock.elapsedRealtime() - began;
+        if (!speechEndpoint.shouldExpire(true, elapsed)) {
+            main.postDelayed(() -> checkFollowUpDeadline(session, began), VoiceEndpointDetector.FOLLOW_UP_MS - elapsed);
+            return;
+        }
+        // The periodic check may have run just before a late reply. Only examine audio
+        // captured by the deadline. Never start a new window or play another tone.
+        final java.util.List<byte[]> tail = opusFrames.recentFrames(45);
+        if (tail.isEmpty()) { endQuietWindow(session); return; }
+        main.postDelayed(() -> endQuietWindow(session), 350L); // bounded decoder watchdog
+        new Thread(() -> {
+            boolean heard = false;
+            try {
+                OpusPcmDecoder.Result audio = OpusPcmDecoder.decode(tail);
+                heard = VoiceEndpointDetector.containsSpeech(audio.pcm, audio.sampleRate, audio.channelCount, 800);
+            } catch (Exception ignored) { }
+            final boolean voice = heard;
+            main.post(() -> {
+                if (!listening(session) || !automaticFollowUpCapture || speechEndpoint.hasHeardSpeech()) return;
+                if (voice) {
+                    speechEndpoint.sample(true);
+                    updateAiCards("듣고 있어. 계속 말해 줘.", "");
+                } else endQuietWindow(session);
+            });
+        }, "m98-final-speech-check").start();
+    }
+
+    private void endQuietWindow(int session) {
+        if (listening(session) && automaticFollowUpCapture && !speechEndpoint.hasHeardSpeech()) {
+            cancelActiveAiCapture();
+            discardQuietInput();
+        }
+    }
+
+    private void discardQuietInput() {
+        stopAiFollowUp();
+        opusFrames.clear();
+        updateAiCards(lastQuestion, lastAnswer);
+        resetTalkButton();
     }
 
     private void examineSpeechEndpoint(int session) {
@@ -481,32 +527,23 @@ public class MainActivity extends Activity {
         }
         endpointChecking = true;
         new Thread(() -> {
-            float level = -1f;
+            Boolean speech = null;
             try {
                 OpusPcmDecoder.Result audio = OpusPcmDecoder.decode(frames);
-                byte[] pcm = audio.pcm;
-                double sum = 0d;
-                int count = 0;
-                // Evaluate the final 0.45 sec rather than the whole recorded question.
-                int samples = Math.min(pcm.length / 2, Math.max(1,
-                        audio.sampleRate * audio.channelCount * 45 / 100));
-                int start = Math.max(0, pcm.length - samples * 2);
-                for (int i = start; i + 1 < pcm.length; i += 2) {
-                    int value = (short) ((pcm[i] & 255) | (pcm[i + 1] << 8));
-                    sum += (double) value * value;
-                    count++;
-                }
-                if (count > 0) level = (float) Math.sqrt(sum / count);
+                speech = VoiceEndpointDetector.containsSpeech(audio.pcm, audio.sampleRate,
+                        audio.channelCount, 620);
             } catch (Exception ignored) { /* Keep recording; manual stop still works. */ }
-            final float measured = level;
+            final Boolean measured = speech;
             main.post(() -> {
+                if (!listening(session)) return;
                 endpointChecking = false;
-                if (disposed || session != micSessionGeneration || !oneButtonTalkActive ||
-                        !micActive) return;
-                if (measured >= 0f && speechEndpoint.sample(measured)) {
+                boolean started = speechEndpoint.hasHeardSpeech();
+                if (measured != null && speechEndpoint.sample(measured)) {
                     finishSpokenQuestion(true);
                     return;
                 }
+                if (!started && speechEndpoint.hasHeardSpeech() && automaticFollowUpCapture)
+                    updateAiCards("듣고 있어. 계속 말해 줘.", "");
                 main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
             });
         }, "glasses-voice-endpoint").start();
@@ -521,55 +558,14 @@ public class MainActivity extends Activity {
         boolean active = canUseDialogue();
         mediaKeys.update(this, active, aiSpeechPlaying || oneButtonTalkActive,
                 stop -> onDialogueKey(false, stop));
-        if (wakeButton != null) wakeButton.setEnabled(active && !aiSpeechPlaying && !micActive &&
-                !aiRequestInProgress && !voiceCommandBusy && !closingQuestion && !voicePhotoPending &&
-                !visionInProgress);
-    }
-
-    private void cancelTrigger() {
-        voiceTrigger.cancel();
-        if (wakeButton != null) wakeButton.setText(TRIGGER_TEXT);
-    }
-
-    private void toggleTrigger() {
-        if (voiceTrigger.armed()) {
-            cancelTrigger();
-            updateAiCards("호출 대기를 껐어.", "");
-            return;
-        }
-        if (!canUseDialogue() || micActive || aiSpeechPlaying || voiceCommandBusy ||
-                closingQuestion || aiRequestInProgress || visionInProgress || voicePhotoPending) return;
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, TRIGGER_PERMISSION);
-            return;
-        }
-        stopAiFollowUp();
-        wakeButton.setText("■  호출 대기 중지");
-        updateAiCards("휴대폰에서 20초간 기다릴게. ‘야 안경’이라고 불러 줘.", "");
-        voiceTrigger.start(this, new VoiceTrigger.Listener() {
-            @Override public void detected(String command) {
-                cancelTrigger();
-                if (!canUseDialogue() || micActive || aiSpeechPlaying || aiRequestInProgress) return;
-                if (command.isEmpty()) startGlassesAiCapture(false);
-                else {
-                    ++dialogueGeneration;
-                    handleRecognizedGlassesSpeech(command);
-                    setControlsEnabled(isConnected);
-                }
-            }
-            @Override public void ended(String message) {
-                cancelTrigger();
-                if (canUseDialogue()) updateAiCards(message, "");
-            }
-        });
     }
 
     private void onVoiceEvent(GlassesControls.Event event) {
         if (event == GlassesControls.Event.INVOKE) onDialogueKey(true, false);
         else if (event == GlassesControls.Event.CANCEL) onDialogueKey(false, true);
         else if (event == GlassesControls.Event.MIC_END && oneButtonTalkActive && micActive) {
-            if (speechEndpoint.hasHeardSpeech()) finishSpokenQuestion(true);
-            else stopDialogue();
+            // A hardware stream may end between polls. Verify its final PCM before any upload.
+            finishSpokenQuestion(true, true);
         }
     }
 
@@ -578,9 +574,8 @@ public class MainActivity extends Activity {
         GlassesControls.Action action = hardware.button(android.os.SystemClock.elapsedRealtime(),
                 nativeWake, stopOnly, aiSpeechPlaying || (speechOutput != null && speechOutput.hasUtterance()),
                 micActive, closingQuestion || aiRequestInProgress || voiceCommandBusy ||
-                        voicePhotoPending || visionInProgress || (stopOnly && voiceTrigger.armed()));
+                        voicePhotoPending || visionInProgress);
         if (action == GlassesControls.Action.IGNORE) return;
-        cancelTrigger();
         if (action == GlassesControls.Action.STOP || action == GlassesControls.Action.INTERRUPT)
             stopDialogue();
         if (action == GlassesControls.Action.STOP) {
@@ -593,8 +588,9 @@ public class MainActivity extends Activity {
 
     private void stopDialogue() {
         ++dialogueGeneration;
-        cancelTrigger();
         stopAiFollowUp();
+        if (closingQuestion || voiceCommandBusy || aiRequestInProgress || micActive)
+            updateAiCards(lastQuestion, lastAnswer);
         closingQuestion = false;
         voiceCommandBusy = false;
         aiRequestInProgress = false;
@@ -616,7 +612,9 @@ public class MainActivity extends Activity {
         setControlsEnabled(isConnected);
     }
 
-    private void finishSpokenQuestion(boolean automatic) {
+    private void finishSpokenQuestion(boolean automatic) { finishSpokenQuestion(automatic, false); }
+
+    private void finishSpokenQuestion(boolean automatic, boolean alreadyStopped) {
         if (!oneButtonTalkActive || !micActive) return;
         oneButtonTalkActive = false;
         micActive = false;
@@ -624,12 +622,11 @@ public class MainActivity extends Activity {
         userStoppedMic = true;
         final int turn = dialogueGeneration;
         closingQuestion = true;
-        sendCommand(new byte[]{0x56, 0x00}, "AI 질문 종료");
-        if (talkButton != null) talkButton.setText("답변 준비 중…");
+        if (!alreadyStopped) sendCommand(new byte[]{0x56, 0x00}, "AI 질문 종료");
+        if (talkButton != null) talkButton.setText("■  음성 확인 중지");
         setControlsEnabled(isConnected);
         automaticFollowUpCapture = false;
-        log(automatic ? "말끝 감지 · 버튼 없이 Gemini에 질문 전달" :
-                "수동으로 질문 종료 · Gemini에 전달");
+        log(automatic ? "말끝 감지 · 음성 확인" : "수동 질문 종료 · 음성 확인");
         main.postDelayed(() -> {
             if (turn != dialogueGeneration) return;
             closingQuestion = false;
@@ -653,6 +650,7 @@ public class MainActivity extends Activity {
             sendCommand(new byte[]{0x56, 0x00}, "안전 제한으로 마이크 종료");
             if (talkButton != null) talkButton.setText("🎙  AI 대화 시작");
             setControlsEnabled(isConnected);
+            if (featureScreen == 0) discardQuietInput();
             log("마이크 25초 안전 제한으로 자동 종료 · 클라우드 자동 전송 없음");
         }, MAX_MIC_SESSION_MS);
     }
@@ -661,8 +659,7 @@ public class MainActivity extends Activity {
 
     private void startGlassesAiCapture(boolean followUp, boolean nativeStreaming) {
         if (disposed || !appForeground || !isConnected || writeCharacteristic == null || micActive) return;
-        cancelTrigger();
-        updateAiCards("듣고 있어. 질문을 말해 줘.", "");
+        updateAiCards(followUp ? "다음 질문을 5초 동안 기다릴게." : "듣고 있어. 질문을 말해 줘.", "");
         oneButtonTalkActive = true;
         speechEndpoint = new VoiceEndpointDetector();
         automaticFollowUpCapture = followUp;
@@ -685,21 +682,9 @@ public class MainActivity extends Activity {
                 }
                 startAutomaticEndpointCheck();
             }
-        }, followUp ? 50L : 180L);
+        }, followUp ? 125L : 180L); // let the 110 ms start cue finish first
         if (talkButton != null) talkButton.setText("■  질문 끝내기");
         setControlsEnabled(isConnected);
-        if (followUp) {
-            final int idleSession = session;
-            // Never send an empty 20-second recording to the cloud.
-            main.postDelayed(() -> {
-                if (idleSession == micSessionGeneration && automaticFollowUpCapture &&
-                        micActive && !speechEndpoint.hasHeardSpeech()) {
-                    cancelActiveAiCapture();
-                    stopAiFollowUp();
-                    log("20초 동안 다음 질문 없음 · 조용히 대화 종료");
-                }
-            }, FOLLOW_UP_TIMEOUT_MS);
-        }
     }
 
     private void cancelActiveAiCapture() {
@@ -723,7 +708,7 @@ public class MainActivity extends Activity {
         oneButtonTalkActive = false;
         userStoppedMic = true;
         sendCommand(new byte[]{0x56, 0x00}, "화면 종료로 마이크 중지");
-        if (talkButton != null) talkButton.setText("🎙  야! 안경 · 말하기");
+        if (talkButton != null) talkButton.setText("🎙  AI 대화 시작");
         setControlsEnabled(isConnected);
         log("앱 화면을 떠나서 안경 마이크 중지 · 녹음 파일 없음");
     }
@@ -796,7 +781,7 @@ public class MainActivity extends Activity {
         root.addView(header, new LinearLayout.LayoutParams(-1, dp(54)));
 
         TextView tagline = new TextView(this);
-        tagline.setText("야! 안경  ·  내 손안의 AI 비서");
+        tagline.setText("헤이 엘리스  ·  내 손안의 AI 비서");
         tagline.setTextColor(Color.rgb(165, 172, 187));
         tagline.setTextSize(14f);
         root.addView(tagline, new LinearLayout.LayoutParams(-1, dp(36)));
@@ -859,7 +844,10 @@ public class MainActivity extends Activity {
         talkButton.setAllCaps(false);
         primaryButton(talkButton, Color.rgb(57, 87, 151));
         talkButton.setOnClickListener(v -> {
-            cancelTrigger();
+            if (closingQuestion || voiceCommandBusy || aiRequestInProgress) {
+                stopDialogue();
+                return;
+            }
             if (aiSpeechPlaying || (speechOutput != null && speechOutput.hasUtterance())) {
                 stopDialogue();
                 return;
@@ -875,12 +863,8 @@ public class MainActivity extends Activity {
                 log("안경 연결을 확인해 줘.");
                 return;
             }
-            if (aiRequestInProgress || voiceCommandBusy) {
-                log("질문 처리 중이야.");
-                return;
-            }
             startGlassesAiCapture(false);
-        });;
+        });
 
         TextView promptLabel = new TextView(this);
         promptLabel.setText("직접 질문하기");
@@ -1122,7 +1106,7 @@ public class MainActivity extends Activity {
             micSessionGeneration++;
             userStoppedMic = true;
             oneButtonTalkActive = false;
-            if (talkButton != null) talkButton.setText("🎙  야! 안경 · 말하기");
+            if (talkButton != null) talkButton.setText("🎙  AI 대화 시작");
             sendCommand(new byte[]{0x56, 0x00}, "마이크 종료");
             setControlsEnabled(isConnected);
             log("수신 종료: 보관된 " + opusFrames.queueSize() + "프레임을 재생 버튼으로 확인");
@@ -1780,10 +1764,7 @@ public class MainActivity extends Activity {
         question.setBackgroundColor(Color.rgb(13, 13, 16));
         question.setPadding(dp(12), dp(8), dp(12), dp(8));
         page.addView(question, new LinearLayout.LayoutParams(-1, 0, 0.43f));
-        aiQuestionView = splitText(question, "대화 시작을 누르거나 안경으로 호출해 줘.", 18);
-        wakeButton = button(TRIGGER_TEXT, question);
-        wakeButton.setEnabled(false);
-        wakeButton.setOnClickListener(v -> toggleTrigger());
+        aiQuestionView = splitText(question, lastQuestion, 18);
         View line = new View(this);
         line.setBackgroundColor(Color.rgb(244, 201, 16));
         page.addView(line, new LinearLayout.LayoutParams(-1, dp(4)));
@@ -1792,7 +1773,7 @@ public class MainActivity extends Activity {
         answer.setBackgroundColor(Color.rgb(43, 41, 8));
         answer.setPadding(dp(12), dp(8), dp(12), dp(8));
         page.addView(answer, new LinearLayout.LayoutParams(-1, 0, 0.57f));
-        aiAnswerView = splitText(answer, "답변을 듣다가 여기를 누르면 새 질문을 할 수 있어.", 20);
+        aiAnswerView = splitText(answer, lastAnswer, 20);
         aiAnswerView.setOnClickListener(v -> {
             if (aiSpeechPlaying && canUseDialogue()) onDialogueKey(false, false);
         });
@@ -2261,7 +2242,8 @@ public class MainActivity extends Activity {
     }
 
     private void handleRecognizedGlassesSpeech(String recognized) {
-        if (recognized == null || recognized.trim().isEmpty()) return;
+        recognized = DialogueTranscript.clean(recognized);
+        if (recognized.isEmpty()) { discardQuietInput(); return; }
         WakePhrase.Result wake = WakePhrase.parse(recognized);
         // The start/turn-completion cues already acknowledge the voice session.
         // Avoid repeated beeps for a single spoken question.
@@ -2272,7 +2254,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (promptInput != null) promptInput.setText(question);
-        updateAiCards(question, "답변 준비 중…");
+        updateAiCards(question, "");
         String compact = question.replaceAll("[\\s?!？！.,]", "");
         if (compact.contains("워치로보내") || compact.contains("시계로보내")) {
             aiFollowUpEnabled = true;
@@ -2308,11 +2290,7 @@ public class MainActivity extends Activity {
         askGemini(question);
     }
 
-    /**
-     * One spoken invitation starts a foreground follow-up window.
-     * Silence expires after 20 seconds; recognition is not restarted after standby.
-     * Android chooses the input microphone, which might be the phone rather than M98.
-     */
+    /** A completed spoken answer starts one bounded window on the M98 BLE microphone. */
     private void armAiFollowUp() {
         if (!aiFollowUpEnabled || disposed || !appForeground ||
                 conversationInterpretMode || !isConnected || writeCharacteristic == null) return;
@@ -2325,87 +2303,8 @@ public class MainActivity extends Activity {
         startGlassesAiCapture(true);
     }
 
-    private void listenForFollowUp(int generation) {
-        if (!aiFollowUpEnabled || generation != followUpGeneration || disposed ||
-                !appForeground || conversationInterpretMode) return;
-        if (android.os.SystemClock.elapsedRealtime() >= followUpIdleDeadline) {
-            stopAiFollowUp();
-            return;
-        }
-        if (!SpeechRecognizer.isRecognitionAvailable(this) ||
-                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            stopAiFollowUp();
-            log("추가 질문 음성인식 불가 · 마이크 권한 또는 Android 인식 서비스를 확인해 줘.");
-            return;
-        }
-        try {
-            releaseFollowUpRecognizer();
-            followUpRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
-            followUpRecognizer.setRecognitionListener(new RecognitionListener() {
-                @Override public void onReadyForSpeech(Bundle b) {}
-                @Override public void onBeginningOfSpeech() {
-                    followUpIdleDeadline = android.os.SystemClock.elapsedRealtime() + FOLLOW_UP_TIMEOUT_MS;
-                    main.postDelayed(() -> {
-                        if (aiFollowUpEnabled && generation == followUpGeneration &&
-                                android.os.SystemClock.elapsedRealtime() >= followUpIdleDeadline) {
-                            stopAiFollowUp();
-                            log("20초 추가 발화 없음 · 대기 모드");
-                        }
-                    }, FOLLOW_UP_TIMEOUT_MS + 80L);
-                }
-                @Override public void onRmsChanged(float dB) {}
-                @Override public void onBufferReceived(byte[] b) {}
-                @Override public void onEndOfSpeech() {
-                    if (conversationInterpretMode) scheduleConversationIdle();
-                }
-                @Override public void onError(int error) {
-                    releaseFollowUpRecognizer();
-                    retryFollowUp(generation);
-                }
-                @Override public void onResults(Bundle results) {
-                    ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    releaseFollowUpRecognizer();
-                    if (generation != followUpGeneration || !aiFollowUpEnabled) return;
-                    if (matches != null && !matches.isEmpty() && !matches.get(0).trim().isEmpty()) {
-                        String spoken = matches.get(0).trim();
-                        aiFollowUpEnabled = false; // Active recognition ended; next action sets its own continuation.
-                        log("추가 질문 음성 인식: " + spoken);
-                        handleRecognizedGlassesSpeech(spoken);
-                    } else retryFollowUp(generation);
-                }
-                @Override public void onPartialResults(Bundle results) {}
-                @Override public void onEvent(int eventType, Bundle params) {}
-            });
-            Intent request = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            request.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            request.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR");
-            followUpRecognizer.startListening(request);
-        } catch (Exception e) {
-            releaseFollowUpRecognizer();
-            retryFollowUp(generation);
-        }
-    }
-
-    private void retryFollowUp(int generation) {
-        if (generation != followUpGeneration || !aiFollowUpEnabled) return;
-        if (android.os.SystemClock.elapsedRealtime() >= followUpIdleDeadline) {
-            stopAiFollowUp();
-            return;
-        }
-        main.postDelayed(() -> listenForFollowUp(generation), 900L);
-    }
-
-    private void releaseFollowUpRecognizer() {
-        if (followUpRecognizer != null) {
-            followUpRecognizer.destroy();
-            followUpRecognizer = null;
-        }
-    }
-
     private void stopAiFollowUp() {
         aiFollowUpEnabled = false;
-        ++followUpGeneration;
-        releaseFollowUpRecognizer();
     }
 
     private void pauseConversationIdle() {
@@ -2415,7 +2314,7 @@ public class MainActivity extends Activity {
 
     private void scheduleConversationIdle() {
         if (!conversationInterpretMode) return;
-        conversationIdleDeadline = android.os.SystemClock.elapsedRealtime() + FOLLOW_UP_TIMEOUT_MS;
+        conversationIdleDeadline = android.os.SystemClock.elapsedRealtime() + INTERPRET_IDLE_MS;
         final int generation = ++conversationIdleGeneration;
         main.postDelayed(() -> {
             if (conversationInterpretMode && generation == conversationIdleGeneration &&
@@ -2423,7 +2322,7 @@ public class MainActivity extends Activity {
                 log("20초 무응답 · 통역을 중단하고 대기 모드로 전환했어.");
                 stopConversationMode();
             }
-        }, FOLLOW_UP_TIMEOUT_MS + 80L);
+        }, INTERPRET_IDLE_MS + 80L);
     }
 
     private void sendLastSpeechToWatch() {
@@ -2468,7 +2367,7 @@ public class MainActivity extends Activity {
         if (voiceCommandBusy || micActive || playbackInProgress) return;
         if (!gemini.hasKey()) { recognizeBufferedAudio(); return; }
         java.util.List<byte[]> frames = opusFrames.snapshot();
-        if (frames.isEmpty()) { log("안경에서 받은 녹음이 없어."); return; }
+        if (frames.isEmpty()) { discardQuietInput(); return; }
         final int turn = dialogueGeneration;
         voiceCommandBusy = true;
         setControlsEnabled(isConnected);
@@ -2476,12 +2375,20 @@ public class MainActivity extends Activity {
             try {
                 OpusPcmDecoder.Result audio = OpusPcmDecoder.decode(frames);
                 if (turn != dialogueGeneration || disposed) return;
-                String recognized = GeminiAudioTranscriber.transcribe(
+                if (!VoiceEndpointDetector.containsSpeech(audio.pcm, audio.sampleRate, audio.channelCount, 0)) {
+                    main.post(() -> {
+                        if (!disposed && turn == dialogueGeneration) discardQuietInput();
+                    });
+                    return;
+                }
+                if (turn != dialogueGeneration || disposed) return;
+                String recognized = GeminiAudioTranscriber.transcribeQuestion(
                         gemini, audio.pcm, audio.sampleRate, audio.channelCount,
                         stage -> main.post(() -> { if (!disposed) log("AI 음성인식 · " + stage); }));
                 main.post(() -> {
                     if (!disposed && appForeground && turn == dialogueGeneration) {
-                        log("내 음성: " + recognized);
+                        if (recognized.isEmpty()) { discardQuietInput(); return; }
+                        log("음성 질문 인식 완료");
                         handleRecognizedGlassesSpeech(recognized);
                     }
                 });
@@ -2714,8 +2621,16 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 OpusPcmDecoder.Result result = OpusPcmDecoder.decode(frames);
+                boolean quiet = featureScreen == 0 && !VoiceEndpointDetector.containsSpeech(
+                        result.pcm, result.sampleRate, result.channelCount, 0);
                 main.post(() -> {
                     if (disposed) return;
+                    if (quiet) {
+                        discardQuietInput();
+                        recognizeButton.setEnabled(true);
+                        if (systemRecognizeButton != null) systemRecognizeButton.setEnabled(true);
+                        return;
+                    }
                     if (transcriber == null) {
                         transcriber = new LocalSpeechTranscriber(this,
                                 new LocalSpeechTranscriber.Listener() {
@@ -2724,10 +2639,10 @@ public class MainActivity extends Activity {
                                 WakePhrase.Result phrase = WakePhrase.parse(recognized);
                                 if (phrase.invoked) {
                                     playCallTone();
-                                    log("호출어 감지: 야! 안경");
+                                    log("호출어 감지: 헤이 엘리스");
                                     if (phrase.command.isEmpty()) {
                                         if (conversationView != null)
-                                            conversationView.setText("야! 안경 · 부른 것을 확인했어. 질문을 이어서 말해 줘.");
+                                            conversationView.setText("헤이 엘리스 · 부른 것을 확인했어. 질문을 이어서 말해 줘.");
                                         if (speechOutput != null) speechOutput.speak("응, 듣고 있어.");
                                         return;
                                     }
@@ -3042,6 +2957,8 @@ public class MainActivity extends Activity {
         String local = OfflineQuickAnswer.answer(question, lastGlassesBattery);
         if (local != null) {
             if (conversationView != null) conversationView.setText("나: " + question + "\n안경: " + local);
+            lastQuestion = question;
+            lastAnswer = local;
             updateAiCards(question, local);
             RecentActivityStore.record(this, 0);
             if (speechOutput != null) speechOutput.speak(local);
@@ -3052,9 +2969,11 @@ public class MainActivity extends Activity {
         if (gemini == null || !gemini.hasKey()) {
             log("Gemini API 키가 없어서 클라우드 전송을 하지 않았습니다.");
             if (conversationView != null) conversationView.setText("인식됨: " + question);
+            updateAiCards(question, "설정에서 Gemini 키를 확인해 줘.");
             return;
         }
         aiRequestInProgress = true;
+        if (talkButton != null) talkButton.setText("■  답변 요청 중지");
         setControlsEnabled(isConnected);
         final int requestGeneration = dialogueGeneration;
         if (askButton != null) askButton.setEnabled(false);
@@ -3070,6 +2989,8 @@ public class MainActivity extends Activity {
                         return;
                     }
                     conversationView.setText("나: " + question + "\nAI: " + answer);
+                    lastQuestion = question;
+                    lastAnswer = answer;
                     updateAiCards(question, answer);
                     RecentActivityStore.record(this, 0);
                     log("Gemini 답변 수신 완료");
@@ -3102,13 +3023,6 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(requestCode, permissions, grants);
-        if (requestCode == TRIGGER_PERMISSION) {
-            if (grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) {
-                if (canUseDialogue()) toggleTrigger();
-                else updateAiCards("권한이 허용됐어. 호출 대기를 눌러 줘.", "");
-            } else updateAiCards("‘야 안경’ 대기에는 휴대폰 마이크 권한이 필요해.", "");
-            return;
-        }
         if (requestCode == PHOTO_PERMISSION) {
             if (!requestingPhotoPermission || disposed || !photoBusy) return;
             requestingPhotoPermission = false;
@@ -3845,9 +3759,9 @@ public class MainActivity extends Activity {
     private void setControlsEnabled(boolean enabled) {
         updateDialogueKeys();
         if (talkButton != null) {
-            talkButton.setEnabled(oneButtonTalkActive || aiSpeechPlaying ||
-                    (enabled && writeCharacteristic != null && !playbackInProgress &&
-                            !aiRequestInProgress && !voiceCommandBusy && !closingQuestion));
+            talkButton.setEnabled(oneButtonTalkActive || aiSpeechPlaying || closingQuestion ||
+                    voiceCommandBusy || aiRequestInProgress ||
+                    (enabled && writeCharacteristic != null && !playbackInProgress));
         }
         if (startButton != null) startButton.setEnabled(enabled);
         if (stopButton != null) stopButton.setEnabled(enabled);
@@ -3871,7 +3785,6 @@ public class MainActivity extends Activity {
         releaseHeldLink();
         if (featureScreen == 0 && !disposed) stopDialogue();
         mediaKeys.close();
-        cancelTrigger();
         pendingMtu = null;
         voicePhotoPending = false;
         if (photoBusy) failPhoto("안경 연결이 끊겼어. 다시 연결한 뒤 원본을 가져와 줘.");
@@ -3974,8 +3887,6 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         controlsVisible = false;
-        if (voiceTrigger.armed()) updateAiCards("호출 대기를 껐어.", "");
-        cancelTrigger();
         mediaKeys.close();
         releaseHeldLink();
         // Start from a still-visible Activity: Android restricts starting foreground
@@ -4009,7 +3920,6 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         disposed = true;
-        cancelTrigger();
         mediaKeys.close();
         ++photoGeneration;
         transfer.disconnect();

@@ -215,9 +215,9 @@ final class HomeBatteryPanel {
             number.setText(known ? percent + "%" : "—");
             number.setTextColor(!known || !live ? DIM : percent <= 20 ? WARNING : WHITE);
             number.setContentDescription(name.getText() + " 배터리 " +
-                    (known ? percent + "%" : "미확인"));
+                    (known ? (this == glasses && !live ? "최근 측정 " : "") + percent + "%" : "미확인"));
             dot.setTextColor(linked ? GREEN : DIM);
-            status.setText(known && !live ? state + "\n" + PowerReadings.timeLabel(at, now) : state);
+            status.setText(this == watch && known && !live ? state + "\n" + PowerReadings.timeLabel(at, now) : state);
             meter.level = known ? percent : -1;
             meter.tint = color;
             meter.invalidate();

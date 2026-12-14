@@ -1,14 +1,8 @@
 package io.github.qkdhdh11stack.m98smartai;
 
-import java.util.Locale;
-
-/**
- * User-selected local speech phrase: "야! 안경".
- * This only inspects text returned from an explicitly started speech session.
- * It does NOT alter M98 firmware's built-in wake word or listen continuously.
- */
+/** Optional leading native invocation in an already active M98 speech stream. */
 final class WakePhrase {
-    static final String DISPLAY = "야! 안경";
+    static final String DISPLAY = "헤이 엘리스";
 
     static final class Result {
         final boolean invoked;
@@ -22,17 +16,12 @@ final class WakePhrase {
     static Result parse(String recognized) {
         if (recognized == null) return new Result(false, "");
         String raw = recognized.trim();
-        String normalized = raw.replaceFirst("^[\\s!！.,，。?？]+", "")
-                .toLowerCase(Locale.KOREA);
-        // Supported variants from Korean ASR include "야 안경", "야! 안경", "야안경".
+        String normalized = raw.replaceFirst("^[\\s!！.,，。?？]+", "");
+        // The firmware can omit the invocation or include it in the decoded utterance.
         java.util.regex.Matcher match = java.util.regex.Pattern.compile(
-                "^야\\s*[!！,.]?\\s*안경(?:[!！,.?？\\s]+|$)")
+                "^헤이\\s*[!！,.]?\\s*[엘앨]리스(?:[!！,.?？\\s]+|$)")
                 .matcher(normalized);
-        if (match.find()) {
-            return new Result(true, normalized.substring(match.end()).trim());
-        }
-        if (normalized.matches("^야\\s*[!！,.]?\\s*안경$"))
-            return new Result(true, "");
+        if (match.find()) return new Result(true, normalized.substring(match.end()).trim());
         return new Result(false, raw);
     }
 

@@ -20,6 +20,17 @@ final class GeminiAudioTranscriber {
     }
     static String transcribe(GeminiClient client, byte[] pcm, int rate, int channels,
                              Progress progress) throws Exception {
+        return recognize(client, pcm, rate, channels, progress, false);
+    }
+
+    // Dialogue treats an explicit no-speech result as a silent end, not a connection error.
+    static String transcribeQuestion(GeminiClient client, byte[] pcm, int rate, int channels,
+                                     Progress progress) throws Exception {
+        return recognize(client, pcm, rate, channels, progress, true);
+    }
+
+    private static String recognize(GeminiClient client, byte[] pcm, int rate, int channels,
+                                    Progress progress, boolean dialogue) throws Exception {
         final long started = android.os.SystemClock.elapsedRealtime();
         progress.onProgress("음성 데이터 " + (pcm == null ? 0 : pcm.length / 1024) + "KB · " +
                 rate + "Hz · " + channels + "채널");
@@ -41,7 +52,10 @@ final class GeminiAudioTranscriber {
         JSONObject audio = new JSONObject().put("inlineData",
                 new JSONObject().put("mimeType", "audio/wav")
                         .put("data", Base64.encodeToString(wav, Base64.NO_WRAP)));
-        JSONObject prompt = new JSONObject().put("text",
+        JSONObject prompt = new JSONObject().put("text", dialogue ?
+                "사람이 실제로 발음한 말만 한국어로 받아 적어. 질문에 답하거나 소리의 출처와 상황을 설명하지 마. " +
+                "타자음, 기계음, 음악, 헛기침, 무음은 생략해. 사람의 말이 섞였다면 말만 남겨. " +
+                "알아들을 수 있는 단어가 하나도 없으면 <noise>만 출력해. 짧은 대답도 그대로 적어." :
                 "이 녹음에서 실제로 들리는 말을 한국어 문장으로 정확히 받아 적어 줘. " +
                 "번역하거나 요약하지 말고, 들리지 않는 내용은 추측하지 마. " +
                 "말소리가 없다면 [인식 실패]만 출력해. 받아쓴 문장만 출력해.");
@@ -91,6 +105,7 @@ final class GeminiAudioTranscriber {
             for (int i = 0; i < parts.length(); i++)
                 answer.append(parts.getJSONObject(i).optString("text", ""));
             String text = answer.toString().trim();
+            if (dialogue) return DialogueTranscript.clean(text);
             if (text.isEmpty() || text.contains("[인식 실패]"))
                 throw new IllegalStateException("인식된 한국어 음성이 없음");
             progress.onProgress("음성 인식 완료 · 전체 " + (android.os.SystemClock.elapsedRealtime() - started) / 1000 + "초");
