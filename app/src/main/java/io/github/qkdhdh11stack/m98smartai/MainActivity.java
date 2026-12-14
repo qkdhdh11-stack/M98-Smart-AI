@@ -120,6 +120,7 @@ public class MainActivity extends Activity {
     private boolean voiceCommandBusy, closingQuestion, controlsVisible;
     private final GlassesControls hardware = new GlassesControls();
     private final PocketControls physicalKeys = new PocketControls();
+    private long dialogueMicStartedAt;
     private boolean sharedDialogue;
     private final PocketMode.Screen pocketScreen = this::renderPocket;
 
@@ -582,11 +583,13 @@ public class MainActivity extends Activity {
     }
 
     private void onVoiceEvent(GlassesControls.Event event) {
+        if (event == GlassesControls.Event.INVOKE && micActive &&
+                android.os.SystemClock.elapsedRealtime() - dialogueMicStartedAt < 600L) return;
         boolean talking = aiSpeechPlaying || (speechOutput != null && speechOutput.hasUtterance());
         boolean busy = talking || micActive || closingQuestion || aiRequestInProgress ||
                 voiceCommandBusy || voicePhotoPending || visionInProgress;
-        PocketControls.Step decision = physicalKeys.key(android.os.SystemClock.elapsedRealtime(),
-                event,busy,micActive,talking);
+        PocketControls.Step decision = physicalKeys.key(event,
+                android.os.SystemClock.elapsedRealtime(),busy,micActive,talking);
         switch (decision) {
             case LISTEN: startGlassesAiCapture(false); break;
             case NATIVE_LISTEN: startGlassesAiCapture(false,true); break;
@@ -690,6 +693,7 @@ public class MainActivity extends Activity {
     private void startGlassesAiCapture(boolean followUp, boolean nativeStreaming) {
         if (disposed || !appForeground || !isConnected || writeCharacteristic == null || micActive) return;
         updateAiCards(followUp ? "다음 질문을 5초 동안 기다릴게." : "듣고 있어. 질문을 말해 줘.", "");
+        dialogueMicStartedAt = android.os.SystemClock.elapsedRealtime();
         oneButtonTalkActive = true;
         speechEndpoint = new VoiceEndpointDetector();
         automaticFollowUpCapture = followUp;
