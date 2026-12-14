@@ -6,6 +6,9 @@ import java.util.regex.Pattern;
 /** Rules shared by the Wi-Fi importer and the two BLE receivers. */
 final class OriginalPhoto {
     private OriginalPhoto() {}
+    // When the device has not supplied an exact name, let Android offer matching
+    // family devices for explicit selection. Never embed a particular unit's SSID.
+    static final String M98_PREFIX = "DH-Tw";
     private static final Pattern PHOTO = Pattern.compile(
             "(?i)(?:[a-z0-9_-]+/){0,6}[a-z0-9_-][a-z0-9_.-]*\\.jpe?g");
 
@@ -33,12 +36,13 @@ final class OriginalPhoto {
     static String mediaSsid(byte[] packet) {
         if (packet == null || packet.length < 7) return null;
         String value = new String(packet, 5, packet.length - 6, StandardCharsets.UTF_8);
-        int marker = value.indexOf("DH-WIFI");
+        int marker = value.indexOf(M98_PREFIX);
+        if (marker < 0) marker = value.indexOf("DH-WIFI");
         if (marker >= 0) value = value.substring(marker);
         int nul = value.indexOf(0);
         if (nul >= 0) value = value.substring(0, nul);
         value = value.trim();
-        if (value.isEmpty() || value.getBytes(StandardCharsets.UTF_8).length > 32
+        if (value.length() < 3 || value.getBytes(StandardCharsets.UTF_8).length > 32
                 || value.indexOf(0xfffd) >= 0) return null;
         for (int i = 0; i < value.length(); i++)
             if (Character.isISOControl(value.charAt(i))) return null;

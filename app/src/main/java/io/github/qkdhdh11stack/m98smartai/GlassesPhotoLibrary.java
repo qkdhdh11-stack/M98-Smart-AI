@@ -39,7 +39,7 @@ final class GlassesPhotoLibrary {
         File[] old = list();
         for (File existing : old) {
             if (existing.getName().endsWith("_" + id + ".jpg")) {
-                if (requireNew) throw new IllegalStateException("이미 받은 사진이야. 안경 버튼으로 찍고 원본을 가져와 줘.");
+                if (requireNew) throw new IllegalStateException("이미 받은 사진이야. 새 원본을 확인해 줘.");
                 return existing.getName();
             }
         }

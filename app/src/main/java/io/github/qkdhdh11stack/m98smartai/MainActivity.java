@@ -140,7 +140,10 @@ public class MainActivity extends Activity {
     private Button photoButton;
     private Button photoWifiButton;
     private EyevueWifiImporter wifiImporter;
-    private boolean awaitingWifiSsid;
+    private final PhotoTransferSession transfer = new PhotoTransferSession();
+    private boolean retryCapture;
+    private String lastImportedPhoto;
+    private static final String GET_ORIGINAL = "안경 고화질 원본 가져오기 (Wi-Fi)";
     private long wifiImportRequestedAt;
     private Button playButton;
     private Button recognizeButton;
@@ -307,7 +310,7 @@ public class MainActivity extends Activity {
                 if (!disposed && photoBusy) photoStatus.setText(message);
             }
             @Override public void original(byte[] jpeg, String name, long elapsedMs) {
-                handleWifiOriginal(jpeg);
+                handleWifiOriginal(jpeg, name);
             }
             @Override public void failed(String message) { failPhoto(message); }
         });
@@ -1013,7 +1016,7 @@ public class MainActivity extends Activity {
         photosPanel.addView(photoLibraryList);
         photoGalleryRefresh = button("↻ 새로고침", photosPanel);
         photoGalleryRefresh.setOnClickListener(v -> refreshPhotoLibrary());
-        photoWifiButton = button("📥  안경 고화질 원본 가져오기 (Wi-Fi)", photosPanel);
+        photoWifiButton = button(GET_ORIGINAL, photosPanel);
         photoWifiButton.setAllCaps(false);
         photoWifiButton.setOnClickListener(v -> beginPhoto(false));
         refreshPhotoLibrary();
@@ -1961,7 +1964,10 @@ public class MainActivity extends Activity {
                 photoAnswerView.setText("아래 버튼을 누르면 사진을 설명해 줄게.");
             }
             previewOnly = false;
+            retryCapture = false;
+            photoWifiButton.setText(GET_ORIGINAL);
             photoAnalyzeButton.setText("이 사진 설명해 줘");
+            photoStatus.setTextColor(Color.rgb(197, 209, 231));
             photoStatus.setText("사진을 선택했어.");
             photoAnalyzeButton.setEnabled(!visionInProgress);
             if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
@@ -2345,6 +2351,7 @@ public class MainActivity extends Activity {
         photoAnswerView.setVisibility(View.VISIBLE);
         photoAnswerView.setText("사진을 살펴보는 중...");
         photoAnalyzeButton.setEnabled(false);
+        photoStatus.setTextColor(Color.rgb(197, 209, 231));
         photoStatus.setText("사진을 살펴보는 중...");
         String prompt = promptInput == null ? "" : promptInput.getText().toString().trim();
         new Thread(() -> {
@@ -2384,7 +2391,7 @@ public class MainActivity extends Activity {
     /** User-triggered local health report. Never include raw audio, photos or API key. */
     private String makeDiagnosticReport() {
         StringBuilder report = new StringBuilder();
-        report.append("AI안경 0.11.0 통합 진단\n");
+        report.append("AI안경 0.11.1 통합 진단\n");
         report.append("BLE MTU: ").append(negotiatedMtu).append('\n');
         report.append("Android SDK: ").append(Build.VERSION.SDK_INT).append('\n');
         report.append("Bluetooth 권한: ").append(hasBluetoothPermission() ? "허용" : "미허용").append('\n');
@@ -3245,10 +3252,9 @@ public class MainActivity extends Activity {
             final String network = OriginalPhoto.mediaSsid(bytes);
             final int session = photoGeneration;
             main.post(() -> {
-                if (!disposed && awaitingWifiSsid && session == photoGeneration && photoBusy) {
-                    awaitingWifiSsid = false;
-                    wifiImporter.begin(network);
-                }
+                if (disposed || target != gatt || !transfer.current(session) || !mediaRequested) return;
+                transfer.announced(session, network);
+                connectMediaWhenReady(session);
             });
             return;
         }
@@ -3256,8 +3262,13 @@ public class MainActivity extends Activity {
                 (bytes[0] & 255) == 0x52 && (bytes[1] & 255) == 0x58) {
             final int session = photoGeneration;
             photoPackets++;
+            long received = android.os.SystemClock.elapsedRealtime();
             BleJpegAssembler.Result image = photoAssembler.accept(bytes);
-            if (image != null) main.post(() -> onBlePhoto(image, session));
+            main.post(() -> {
+                if (disposed || target != gatt || session != photoGeneration) return;
+                transfer.chunk(session, received, image != null);
+                if (image != null) onBlePhoto(image, session);
+            });
             return;
         }
         // For safety, UI shows only a short prefix of non-audio metadata.
@@ -3334,6 +3345,7 @@ public class MainActivity extends Activity {
 
     private void setPhotoBusy(boolean busy) {
         photoBusy = busy;
+        if (busy) photoStatus.setTextColor(Color.rgb(197, 209, 231));
         photoPickerButton.setEnabled(!busy && !visionInProgress);
         photoWifiButton.setEnabled(!busy && !visionInProgress);
         photoButton.setEnabled(!busy && !visionInProgress && isConnected && writeCharacteristic != null);
@@ -3346,10 +3358,28 @@ public class MainActivity extends Activity {
             photoStatus.setText("먼저 안경을 연결해 줘.");
             return;
         }
-        afterShutter = capture;
         final int session = ++photoGeneration;
+        transfer.start(session);
+        afterShutter = capture;
+        if (capture) retryCapture = false;
         setPhotoBusy(true);
         wifiImportRequestedAt = android.os.SystemClock.elapsedRealtime();
+        long wait = transfer.waitForRelease(wifiImportRequestedAt);
+        if (wait > 0L) {
+            // Drop packets left over from a preceding exposure during the quiet period.
+            afterShutter = false;
+            photoStatus.setText("이전 연결 정리 중… 곧 시작해.");
+            main.postDelayed(() -> startPhotoOperation(session, capture), wait);
+        } else startPhotoOperation(session, capture);
+    }
+
+    private void startPhotoOperation(int session, boolean capture) {
+        if (disposed || !transfer.current(session) || !photoBusy) return;
+        if (!appForeground || !isConnected || writeCharacteristic == null) {
+            failPhoto("안경 연결을 확인해 줘.");
+            return;
+        }
+        afterShutter = capture;
         if (!capture) {
             requestWifiPhotoImport();
             return;
@@ -3361,19 +3391,25 @@ public class MainActivity extends Activity {
         photoAnalyzeButton.setVisibility(View.GONE);
         photoPreview.setImageDrawable(null);
         photoPreview.setVisibility(View.GONE);
+        photoStatus.setTextColor(Color.rgb(197, 209, 231));
         photoStatus.setText("안경으로 촬영 중…");
         photoAnswerView.setText("사진을 기다리는 중…");
         waitingForShot = true;
+        transfer.shutter(session, android.os.SystemClock.elapsedRealtime());
         if (!sendCommand(new byte[]{0x22, 0x31}, "사진 촬영")) {
             failPhoto("안경에 촬영 요청을 보내지 못했어. 다시 눌러 줘.");
             return;
         }
-        // Normal path starts as soon as the validated BLE preview arrives.
-        // Some shutters save a file without emitting any preview.
-        main.postDelayed(() -> {
-            if (!disposed && session == photoGeneration && waitingForShot)
-                requestWifiPhotoImport();
-        }, 3000L);
+        retryCapture = true;
+        photoWifiButton.setText(GET_ORIGINAL);
+        openMediaAfterPreview(session);
+    }
+
+    private void openMediaAfterPreview(int session) {
+        if (!waitingForShot || disposed || !transfer.current(session)) return;
+        long wait = transfer.waitForPreview(session, android.os.SystemClock.elapsedRealtime());
+        if (wait > 0) main.postDelayed(() -> openMediaAfterPreview(session), wait);
+        else if (wait == 0) requestWifiPhotoImport();
     }
 
     private boolean hasMediaPermission() {
@@ -3406,23 +3442,41 @@ public class MainActivity extends Activity {
         android.net.wifi.WifiManager wifi = (android.net.wifi.WifiManager)
                 getApplicationContext().getSystemService(WIFI_SERVICE);
         if (wifi == null || !wifi.isWifiEnabled()) {
-            failPhoto("휴대폰 Wi-Fi를 켠 뒤 원본 가져오기를 눌러 줘.");
+            failPhoto("휴대폰 Wi-Fi를 켜고 다시 시도해 줘.");
             return;
         }
-        int session = photoGeneration;
-        photoStatus.setText("안경에 원본 전송 요청 중…");
-        awaitingWifiSsid = true;
+        openMediaLink(photoGeneration, false);
+    }
+
+    private void openMediaLink(int session, boolean secondTry) {
+        if (disposed || !transfer.current(session) || mediaRequested || !photoBusy) return;
+        if (!isConnected || !appForeground || writeCharacteristic == null) {
+            failPhoto("안경 연결을 확인해 줘.");
+            return;
+        }
+        photoStatus.setText("안경 Wi-Fi 준비 중…");
+        if (selectedJpeg == null && featureScreen == 4)
+            photoAnswerView.setText("안경에서 최근 원본을 가져올게.");
         mediaRequested = sendCommand(new byte[]{0x39, 0x30}, "원본 사진 Wi-Fi 열기");
         if (!mediaRequested) {
-            failPhoto("안경에 원본을 요청하지 못했어. 원본 가져오기를 눌러 줘.");
+            // A local GATT write that was never queued may be retried once.
+            if (!secondTry) main.postDelayed(() -> openMediaLink(session, true), 650L);
+            else failPhoto("안경에 전송 요청을 보내지 못했어. [B1]");
             return;
         }
-        main.postDelayed(() -> {
-            if (!disposed && session == photoGeneration && awaitingWifiSsid) {
-                awaitingWifiSsid = false;
-                wifiImporter.begin(null);
-            }
-        }, 1800L);
+        transfer.mediaOpened(session, android.os.SystemClock.elapsedRealtime());
+        connectMediaWhenReady(session);
+    }
+
+    private void connectMediaWhenReady(int session) {
+        if (disposed || !appForeground || !photoBusy || !transfer.current(session)) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        long wait = transfer.waitForNetwork(session, now);
+        if (wait > 0L) {
+            main.postDelayed(() -> connectMediaWhenReady(session), wait);
+        } else if (transfer.claim(session, now)) {
+            wifiImporter.begin(transfer.networkName(), (afterShutter || retryCapture) ? lastImportedPhoto : null);
+        }
     }
 
     private void showPhoto(byte[] jpeg, Bitmap preview, boolean small) {
@@ -3454,18 +3508,13 @@ public class MainActivity extends Activity {
         showPhoto(image.jpeg, image.bitmap, !full);
         photoAnswerView.setText((full ? "안경 사진 " : "미리보기 ") + image.width + "×" + image.height
                 + " · Wi-Fi 원본을 확인하고 있어.");
-        if (waitingForShot) {
-            waitingForShot = false;
-            main.postDelayed(() -> {
-                if (session == photoGeneration && !disposed) requestWifiPhotoImport();
-            }, 350L);
-        }
+        if (waitingForShot) openMediaAfterPreview(session);
     }
 
-    private void handleWifiOriginal(byte[] jpeg) {
+    private void handleWifiOriginal(byte[] jpeg, String remoteName) {
         if (disposed || !photoBusy) return;
         final int session = photoGeneration;
-        final boolean requireNew = afterShutter;
+        final boolean requireNew = afterShutter || retryCapture;
         photoStatus.setText("원본 사진 확인 중…");
         new Thread(() -> {
             try {
@@ -3485,10 +3534,14 @@ public class MainActivity extends Activity {
                 main.post(() -> {
                     if (disposed || session != photoGeneration) return;
                     double seconds = (android.os.SystemClock.elapsedRealtime() - wifiImportRequestedAt) / 1000.0;
-                    finishWifiTransferSafely();
+                    retryCapture = false;
+                    lastImportedPhoto = remoteName;
+                    finishWifiTransferSafely(true);
+                    photoWifiButton.setText(GET_ORIGINAL);
+                    photoStatus.setTextColor(Color.rgb(105, 222, 167));
                     if (featureScreen == 4) {
                         showPhoto(jpeg, preview, false);
-                        photoAnswerView.setText("안경의 최근 원본이야. 원하는 사진인지 확인하고 설명을 눌러 줘.");
+                        photoAnswerView.setText("원하는 사진인지 확인하고 설명을 눌러 줘.");
                     } else refreshPhotoLibrary();
                     photoStatus.setText(String.format(java.util.Locale.KOREA,
                             "원본 저장 완료 · %d×%d · %.1f초", width, height, seconds));
@@ -3504,20 +3557,21 @@ public class MainActivity extends Activity {
 
     private void failPhoto(String reason) {
         if (disposed || !photoBusy) return;
-        finishWifiTransferSafely();
+        finishWifiTransferSafely(false);
+        photoStatus.setTextColor(Color.rgb(255, 193, 115));
         photoStatus.setText(reason);
+        photoWifiButton.setText("원본 다시 받기");
         if (featureScreen == 4) {
-            photoAnswerView.setText(selectedJpeg == null ?
-                    "원본을 받지 못했어. 안경 버튼으로 한 장 찍은 뒤 원본을 가져와 줘." :
-                    (previewOnly ? "미리보기만 도착했어. 원본은 저장되지 않았어." :
-                            "새 원본을 받지 못했어. 현재 사진은 그대로 있어."));
+            String current = selectedJpeg == null ? "" :
+                    (previewOnly ? "미리보기는 도착했어. " : "현재 사진은 그대로 있어. ");
+            photoAnswerView.setText(current + "원본은 저장되지 않았어. ‘원본 다시 받기’를 누르면 최근 사진을 가져와.");
         }
         log("안경 원본: " + reason);
     }
 
-    private void finishWifiTransferSafely() {
+    private void finishWifiTransferSafely(boolean received) {
+        transfer.finish(photoGeneration, android.os.SystemClock.elapsedRealtime(), received);
         ++photoGeneration;
-        awaitingWifiSsid = false;
         waitingForShot = false;
         requestingPhotoPermission = false;
         afterShutter = false;
@@ -3556,6 +3610,8 @@ public class MainActivity extends Activity {
         pendingMtu = null;
         voicePhotoPending = false;
         if (photoBusy) failPhoto("안경 연결이 끊겼어. 다시 연결한 뒤 원본을 가져와 줘.");
+        transfer.disconnect();
+        lastImportedPhoto = null;
         ++photoGeneration;
         stopAiFollowUp();
         stopConversationMode();
@@ -3677,8 +3733,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         disposed = true;
-        awaitingWifiSsid = false;
         ++photoGeneration;
+        transfer.disconnect();
         if (wifiImporter != null) wifiImporter.cancel();
         selectedJpeg = null;
         captureEndElapsed = 0;
