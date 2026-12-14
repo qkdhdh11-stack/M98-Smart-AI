@@ -273,6 +273,9 @@ public class MainActivity extends Activity {
 
     private Button incomingMicButton;
     private SpeechRecognizer incomingRecognizer;
+    private TravelMic travelMic;
+    private boolean localSentence;
+    private boolean pendingInterpretPermission;
     private TextView translationResult;
     private Button translationButton;
     private Button outboundTranslationButton;
@@ -376,6 +379,8 @@ public class MainActivity extends Activity {
                 setControlsEnabled(isConnected);
                 if (aiFollowUpEnabled && !conversationInterpretMode) armAiFollowUp();
             }
+            if(message.startsWith("선택한 언어의 음성팩") && featureScreen==1)
+                android.widget.Toast.makeText(this,"번역문은 화면에서 볼 수 있어요. 해당 언어의 음성팩을 확인해 주세요.",android.widget.Toast.LENGTH_SHORT).show();
             if (conversationInterpretMode && ("AI 음성 재생 완료".equals(message)
                     || "TTS 재생 중 오류".equals(message) || message.startsWith("선택한 언어의 음성팩")
                     || "Android TTS 재생 요청 실패".equals(message))) {
@@ -1733,6 +1738,8 @@ public class MainActivity extends Activity {
             head.addView(Mint.tool(this,"picture","사진첩",v->{releaseHeldLink();Mint.open(this,7);}),dp(46),dp(46));
         else if(featureScreen==7)
             head.addView(Mint.tool(this,"refresh","사진 새로고침",v->refreshPhotoLibrary()),dp(46),dp(46));
+        else if(featureScreen==1||featureScreen==3)head.addView(Mint.tool(this,"download","오프라인 통역 언어팩",
+                v->startActivity(new Intent(this,TravelActivity.class))),dp(46),dp(46));
         else head.addView(Mint.tool(this,"help","안경 버튼 안내",v->Mint.help(this)),dp(46),dp(46));
         page.addView(head,-1,dp(Mint.compact(this)?55:62));
         setContentView(page,new android.view.ViewGroup.LayoutParams(-1,-1));
@@ -1934,7 +1941,7 @@ public class MainActivity extends Activity {
         outboundTranslationButton.setText("워치로 보내기");
         Mint.style(outboundTranslationButton,"send",Mint.GREEN,Mint.INK,17,22);
         page.addView(outboundTranslationButton,Mint.gap(this,-1,dp(56),0,12));
-        note(page,"안경에 “물 주세요. 이거 워치로 보내줘”라고 말해 보세요.");
+        note(page,"“이거 워치로 보내줘” · 오프라인은 Google 번역 사용");
     }
 
     private void showSplitPhotoScreen() {
@@ -2038,13 +2045,15 @@ public class MainActivity extends Activity {
         interpretationTargetView=reading(translated,null,interpretationTargets.length()==0?
                 "번역한 문장이 여기에 표시돼요.":interpretationTargets.toString(),21);
         bindDirection();
+        interpretationSourceView.setOnClickListener(v->typeSentence());
+        interpretationSourceView.setContentDescription("직접 입력하려면 누르세요.");
         interpretationMainButton=Mint.action(this,"통역 시작","mic",true);
         interpretationMainButton.setOnClickListener(v->{
             if(conversationInterpretMode)stopConversationMode();
             else startConversationMode(false);
         });
         page.addView(interpretationMainButton,Mint.gap(this,-1,dp(56),0,12));
-        note(page,"화살표로 방향을 바꿔요. 외국어는 워치 전송에도 적용돼요.");
+        note(page,"원문 칸을 눌러 직접 입력 · 오프라인은 Google 번역 사용");
     }
 
     private void setInterpretationButton(boolean active) {
@@ -2086,6 +2095,9 @@ public class MainActivity extends Activity {
             statusView.setPadding(dp(14),dp(13),dp(14),dp(13));
             statusView.setBackground(Mint.round(this,Mint.SOFT,17));
             content.addView(statusView,-1,-2);
+            Button travel=Mint.action(this,"오프라인 통역 · 여행 언어팩","download",false);
+            travel.setOnClickListener(v->startActivity(new Intent(this,TravelActivity.class)));
+            content.addView(travel,Mint.gap(this,-1,dp(54),0,10));
             LinearLayout[] sections={settingsConnectionPanel,accountPanel,audioPanel,diagnosticsPanel};
             String[] icons={"bluetooth","key","sound","settings"};
             for(int i=0;i<sections.length;i++){
@@ -2221,12 +2233,9 @@ public class MainActivity extends Activity {
 
     private void startConversationMode(boolean broadcast) {
         if (conversationInterpretMode || disposed) return;
-        if (!gemini.hasKey()) {
-            log("통역에는 Gemini API 키가 필요해.");
-            return;
-        }
         if (Build.VERSION.SDK_INT >= 23 &&
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingInterpretPermission=true;
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 111);
             log("마이크 권한을 허용하고 통역 시작을 다시 눌러 줘.");
             return;
@@ -2262,6 +2271,8 @@ public class MainActivity extends Activity {
             interpretationMainButton.setContentDescription("통역 시작");
         }
         if (broadcastModeButton != null) broadcastModeButton.setText("📺 실시간 통역 시작 (주변 소리)");
+        if(travelMic!=null){travelMic.cancel();travelMic=null;}
+        if(mintSource!=null)mintSource.setText(direction.sourceName());
         if (incomingRecognizer != null) releaseIncomingRecognizer();
     }
 
@@ -2380,7 +2391,7 @@ public class MainActivity extends Activity {
             if (speechOutput != null) speechOutput.speak("먼저 보낼 말을 해 줘.");
             return;
         }
-        if (!gemini.hasKey() || outboundInProgress) {
+        if (outboundInProgress) {
             log("워치 번역 요청 불가 · API 키 또는 다른 번역 진행 중");
             return;
         }
@@ -2391,7 +2402,7 @@ public class MainActivity extends Activity {
         outboundResult.setText("직전 한국말 번역 중: " + korean);
         new Thread(() -> {
             try {
-                String translated = gemini.translateForSpeaking(korean, code);
+                String translated = Travel.outbound(this,gemini,korean,code).value;
                 main.post(() -> {
                     if (disposed || turn!=dialogueGeneration || !appForeground) return;
                     lastOutboundLocale=WatchLanguages.locale(code);
@@ -2408,7 +2419,7 @@ public class MainActivity extends Activity {
                 });
             } catch (Exception e) {
                 main.post(() -> {
-                    if(!disposed && turn==dialogueGeneration)updateAiCards(korean,"워치 번역에 실패했어요.");
+                    if(!disposed && turn==dialogueGeneration)updateAiCards(korean,Travel.error(e));
                 });
             } finally {
                 main.post(() -> { outboundInProgress = false; });
@@ -2418,7 +2429,6 @@ public class MainActivity extends Activity {
 
     private void handleRecordedGlassesCommand() {
         if (voiceCommandBusy || micActive || playbackInProgress) return;
-        if (!gemini.hasKey()) { recognizeBufferedAudio(); return; }
         java.util.List<byte[]> frames = opusFrames.snapshot();
         if (frames.isEmpty()) { discardQuietInput(); return; }
         final int turn = dialogueGeneration;
@@ -2435,9 +2445,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (turn != dialogueGeneration || disposed) return;
-                String recognized = GeminiAudioTranscriber.transcribeQuestion(
-                        gemini, audio.pcm, audio.sampleRate, audio.channelCount,
-                        stage -> main.post(() -> { if (!disposed) log("AI 음성인식 · " + stage); }));
+                String recognized=Travel.hear(this,gemini,audio);
                 main.post(() -> {
                     if (!disposed && appForeground && turn == dialogueGeneration) {
                         if (recognized.isEmpty()) { discardQuietInput(); return; }
@@ -2519,7 +2527,7 @@ public class MainActivity extends Activity {
     /** User-triggered local health report. Never include raw audio, photos or API key. */
     private String makeDiagnosticReport() {
         StringBuilder report = new StringBuilder();
-        report.append("AI안경 0.13.0 통합 진단\n");
+        report.append("AI안경 0.14.0 통합 진단\n");
         report.append("BLE MTU: ").append(negotiatedMtu).append('\n');
         report.append("Android SDK: ").append(Build.VERSION.SDK_INT).append('\n');
         report.append("Bluetooth 권한: ").append(hasBluetoothPermission() ? "허용" : "미허용").append('\n');
@@ -2785,10 +2793,6 @@ public class MainActivity extends Activity {
             outboundResult.setText("말하고 싶은 한국어 문장을 먼저 입력해 줘.");
             return;
         }
-        if (gemini == null || !gemini.hasKey()) {
-            outboundResult.setText("Gemini API 키를 먼저 저장해 줘.");
-            return;
-        }
         final String[] codes = WatchLanguages.CODES;
         final int choice = outboundLanguageSelector.getSelectedItemPosition();
         if (choice < 0 || choice >= codes.length) return;
@@ -2801,7 +2805,8 @@ public class MainActivity extends Activity {
         outboundResult.setText(featureScreen == 3 ? "번역해서 워치로 보내는 중..." : "번역 중...");
         new Thread(() -> {
             try {
-                String result = gemini.translateForSpeaking(source, code);
+                Travel.Text translation = Travel.outbound(this,gemini,source,code);
+                String result = translation.value;
                 main.post(() -> {
                     if (disposed) return;
                     lastOutboundText = result;
@@ -2814,7 +2819,7 @@ public class MainActivity extends Activity {
                                     if (disposed) return;
                                     if (success) RecentActivityStore.record(this, 3);
                                     if(mintWatchStatus!=null)
-                                        mintWatchStatus.setText(success?"워치로 전송했어요":"워치 연결 확인");
+                                        mintWatchStatus.setText(success?(translation.offline?"Google 번역 · 워치 전송":"워치로 전송했어요"):"워치 연결 확인");
                                     outboundResult.setText(success ? result : result + "\n\n" + status);
                                 }));
                     } else if (speechOutput != null) {
@@ -2827,7 +2832,7 @@ public class MainActivity extends Activity {
                 main.post(() -> {
                     if (!disposed) {
                         if(mintWatchStatus!=null)mintWatchStatus.setText("번역 상태 확인");
-                        outboundResult.setText("현지어 번역 실패 · " + reason);
+                        outboundResult.setText(Travel.error(error));
                     }
                 });
             } finally {
@@ -2853,20 +2858,15 @@ public class MainActivity extends Activity {
             log("이전 통역을 완료하거나 음성인식이 끝난 뒤 다시 시도해 줘.");
             return;
         }
-        if (!gemini.hasKey()) {
-            log("먼저 Gemini API 키를 저장해 줘.");
-            return;
-        }
         if (Build.VERSION.SDK_INT >= 23 &&
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 111);
             log("마이크 권한 허용 뒤 통역 버튼을 다시 눌러 줘.");
             return;
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            log("이 휴대폰에서는 실시간 마이크 음성인식 서비스가 없어.");
-            return;
-        }
+        if(travelMic!=null)return;
+        localSentence=Travel.local(this)||!gemini.hasKey()||!SpeechRecognizer.isRecognitionAvailable(this);
+        if(localSentence){startLocalSentence();return;}
         int index = incomingLanguageSelector.getSelectedItemPosition();
         String lang = targetLanguageSelector != null ? direction.sourceTag() :
                 InterpretationDirection.LOCALES[Math.max(0, Math.min(index, InterpretationDirection.LOCALES.length - 1))];
@@ -2892,6 +2892,8 @@ public class MainActivity extends Activity {
                 @Override public void onError(int error) {
                     if (!current()) return;
                     releaseIncomingRecognizer();
+                    if(error==SpeechRecognizer.ERROR_NETWORK || error==SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                            error==SpeechRecognizer.ERROR_SERVER || error==12 || error==13)Travel.weak();
                     if (conversationInterpretMode && conversationIdleDeadline == Long.MAX_VALUE)
                         scheduleConversationIdle();
                     if (interpretationSourceView != null && interpretationSources.length() == 0)
@@ -2927,10 +2929,56 @@ public class MainActivity extends Activity {
             incomingRecognizer.startListening(intent);
         } catch (Exception e) {
             releaseIncomingRecognizer();
-            log("마이크 통역 시작 실패: " + e.getClass().getSimpleName());
+            Travel.weak();
+            if(conversationInterpretMode)listenAgain(450L);
         }
     }
 
+    private void typeSentence(){
+        stopConversationMode();
+        EditText field=new EditText(this);
+        field.setHint(direction.sourceName()+" 문장을 입력해 주세요.");
+        new android.app.AlertDialog.Builder(this).setTitle(direction.sourceName()+" → "+direction.targetName())
+            .setView(field).setNegativeButton("취소",null).setPositiveButton("번역",(d,i)->{
+                String text=field.getText().toString().trim();
+                if(text.isEmpty())return;
+                translationInput.setText(text);interpretationSourceView.setText(text);
+                localSentence=Travel.local(this)||!gemini.hasKey();
+                translateText();
+            }).show();
+    }
+    private void startLocalSentence(){
+        final int session=interpretationSession;
+        final String code=WatchLanguages.code(direction.from);
+        final TravelMic mic=new TravelMic();travelMic=mic;
+        mic.start(getApplicationContext(),code,new TravelMic.Listener(){
+            boolean current(){return !disposed&&appForeground&&session==interpretationSession&&travelMic==mic;}
+            public void ready(){main.post(()->{
+                if(current()&&mintSource!=null)mintSource.setText(direction.sourceName()+" · 기기에서 듣는 중");
+            });}
+            public void recognizing(){main.post(()->{
+                if(!current())return;
+                pauseConversationIdle();
+                if(mintSource!=null)mintSource.setText(direction.sourceName()+" · 받아쓰는 중");
+            });}
+            public void result(String value,String error){main.post(()->{
+                if(!current())return;
+                travelMic=null;
+                if(mintSource!=null)mintSource.setText(direction.sourceName());
+                if(error!=null){
+                    stopConversationMode();if(interpretationSourceView!=null)interpretationSourceView.setText(error);return;
+                }
+                if(value.isEmpty()){
+                    if(conversationIdleDeadline==Long.MAX_VALUE)scheduleConversationIdle();
+                    if(conversationInterpretMode)listenAgain(450L);return;
+                }
+                pauseConversationIdle();
+                translationInput.setText(value);
+                if(interpretationSourceView!=null)interpretationSourceView.setText(value);
+                translateText();
+            });}
+        });
+    }
     private void releaseIncomingRecognizer() {
         if (incomingRecognizer != null) {
             SpeechRecognizer previous = incomingRecognizer;
@@ -2951,10 +2999,8 @@ public class MainActivity extends Activity {
             translationResult.setText("먼저 외국어 문장을 입력해 줘.");
             return;
         }
-        if (!gemini.hasKey()) {
-            translationResult.setText("번역은 실행되지 않았어. 설정에서 Gemini API 키를 입력해 줘.");
-            return;
-        }
+        final String from=WatchLanguages.code(direction.from), to=WatchLanguages.code(direction.to);
+        final boolean stay=localSentence;
         translationInProgress = true;
         lastKoreanTranslation = "";
         if (shareTranslationButton != null) shareTranslationButton.setEnabled(false);
@@ -2966,15 +3012,18 @@ public class MainActivity extends Activity {
         if (interpretationTargetView != null) interpretationTargetView.setText("번역 중…");
         new Thread(() -> {
             try {
-                String translated = gemini.translateToLanguage(input, targetName);
+                Travel.Text output=Travel.translate(this,gemini,input,from,to,stay);
+                String translated=output.value;
                 main.post(() -> {
                     if (disposed || session != interpretationSession) return;
                     translationResult.setText(translated);
+                    if(interpretationTargetView!=null)interpretationTargetView.setText(translated);
+                    if(mintTarget!=null)mintTarget.setText(targetName+(output.offline?" · Google 번역":""));
                     lastKoreanTranslation = translated;
                     appendConversationHistory(input, translated);
                     if (shareTranslationButton != null) shareTranslationButton.setEnabled(true);
                     if (!interpretationMuted && speechOutput != null && speechOutput.isReady()) {
-                        speechOutput.speakInLanguage(translated, java.util.Locale.forLanguageTag(targetLocale));
+                        speechOutput.speakInLanguage(translated, java.util.Locale.forLanguageTag(targetLocale),output.offline||stay);
                     } else if (conversationInterpretMode) {
                         scheduleConversationIdle();
                     }
@@ -2986,7 +3035,8 @@ public class MainActivity extends Activity {
                     if (!disposed && session == interpretationSession) {
                         translationResult.setText("번역 실패: " + reason);
                         if (interpretationTargetView != null)
-                            interpretationTargetView.setText("번역에 실패했어. 다시 시도해 줘.");
+                            interpretationTargetView.setText(Travel.error(error));
+                        if(conversationInterpretMode)stopConversationMode();
                     }
                 });
             } finally {
@@ -3077,6 +3127,14 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(requestCode, permissions, grants);
+        if(requestCode==111 && pendingInterpretPermission){
+            pendingInterpretPermission=false;
+            if(grants.length>0 && grants[0]==PackageManager.PERMISSION_GRANTED)main.post(()->{
+                if(!disposed&&appForeground)startConversationMode(false);
+            });
+            else if(interpretationSourceView!=null)interpretationSourceView.setText("마이크 권한이 필요해요. 이 칸을 눌러 직접 입력할 수 있어요.");
+            return;
+        }
         if (requestCode == PHOTO_PERMISSION) {
             if (!requestingPhotoPermission || disposed || !photoBusy) return;
             requestingPhotoPermission = false;
@@ -3958,6 +4016,16 @@ public class MainActivity extends Activity {
         super.onResume();
         controlsVisible = true;
         if (sharedDialogue) { PocketMode.render(); return; }
+        if(featureScreen==1 && !conversationInterpretMode && targetLanguageSelector!=null){
+            android.content.SharedPreferences p=PocketMode.prefs(this);
+            changeDirection(InterpretationDirection.restore(p.getString(PocketMode.WATCH_LANG,null),
+                    p.getInt("interpret_source",-1),p.getInt("interpret_target",-1)));
+        }
+        if(featureScreen==3 && outboundLanguageSelector!=null){
+            String key=PocketMode.prefs(this).getString(PocketMode.WATCH_LANG,"ja");
+            int position=java.util.Arrays.asList(WatchLanguages.CODES).indexOf(key);
+            if(position>=0)outboundLanguageSelector.setSelection(position,false);
+        }
         updateDialogueKeys();
     }
 
@@ -3966,6 +4034,7 @@ public class MainActivity extends Activity {
         mediaKeys.close();
         releaseHeldLink();
         if (sharedDialogue) { super.onPause(); return; }
+        if(travelMic!=null)stopConversationMode();
         // Return ownership from settings, gallery or translation while still visible.
         if (PocketMode.enabled(this) && hasBluetoothPermission() && !photoBusy) {
             PocketMode.ensure(this);

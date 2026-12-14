@@ -43,6 +43,9 @@ final class PocketSession {
     private long began, lastStart, lastPhoto;
     private final WatchCommand watch = new WatchCommand();
     private int retrySpeech;
+    // One explicit foreign turn. Only a Korean control turn may execute a command.
+    private String nextForeign, hearingForeign;
+    private boolean offlineResponse;
     private PocketShot photoTurn;
     boolean waitingForOriginal() { return photoTurn != null; }
     boolean takingPhotoCommand() { return photoTurn != null && phase == HEARING; }
@@ -161,7 +164,8 @@ final class PocketSession {
         commanded = nativeStream;
         lastStart = now();
         hold(next ? 7500L : 28000L);
-        state(photoTurn != null ? "촬영 · ‘이거 뭐야?’ 대기 5초" :
+        state(hearingForeign!=null ? WatchLanguages.label(hearingForeign)+" 한 문장 듣는 중" :
+                photoTurn != null ? "촬영 · ‘이거 뭐야?’ 대기 5초" :
                 next ? "다음 질문 대기 · 5초" : "안경으로 듣는 중");
         if (nativeStream) {
             armInput(token);
@@ -284,7 +288,9 @@ final class PocketSession {
         phase = THINKING;
         if (photoTurn != null) host.voiceFinished();
         state("음성 확인 중");
-        limit(token, 35000L);
+        final String foreign=hearingForeign;
+        hearingForeign=null;
+        limit(token, 56000L);
         GeminiClient activeClient = client;
         work.execute(() -> {
             try {
@@ -295,14 +301,28 @@ final class PocketSession {
                     return;
                 }
                 if (!valid(token)) return;
-                if (!activeClient.hasKey()) {
-                    ui.post(() -> { if (valid(token)) idle("설정에서 Gemini 키를 확인해 줘."); });
+                if(foreign!=null){
+                    String heard=OfflineVoice.recognize(context,a.pcm,a.sampleRate,a.channelCount,foreign);
+                    if(!valid(token))return;
+                    if(heard.isEmpty()){ui.post(()->{if(valid(token))idle(READY);});return;}
+                    Travel.Text translated=Travel.translate(context,activeClient,heard,foreign,"ko",true);
+                    ui.post(()->{
+                        if(!valid(token))return;
+                        question=heard;
+                        offlineResponse=true;
+                        speak(translated.value);
+                    });
                     return;
                 }
-                String text = GeminiAudioTranscriber.transcribeQuestion(activeClient,a.pcm,a.sampleRate,
-                        a.channelCount, ignored -> {});
+                String text=Travel.hear(context,activeClient,a);
                 ui.post(() -> { if (valid(token)) handle(text); });
-            } catch (Exception error) { failed(token, "음성을 인식하지 못했어."); }
+            } catch (Exception error) {
+                ui.post(()->{
+                    if(!valid(token))return;
+                    if(foreign!=null){offlineResponse=true;speak(Travel.error(error));}
+                    else idle("음성을 인식하지 못했어.");
+                });
+            }
         });
     }
 
@@ -341,6 +361,15 @@ final class PocketSession {
         if (!sendWatch && PocketControls.stopWords(q)) { stop(); return; }
         question = sendWatch ? requested : q;
         answer = "";
+        if(!sendWatch && TravelPolicy.listen(q)){
+            watch.clear();
+            String code=prefs(context).getString(WATCH_LANG,"ja");
+            if(WatchLanguages.locale(code)==null){idle("통역할 언어를 선택해 줘.");return;}
+            nextForeign=code;
+            offlineResponse=true;
+            speak(WatchLanguages.label(code)+"로 한 문장 말해 줘.");
+            return;
+        }
         if (!sendWatch && PocketControls.shutterWords(q)) {
             watch.clear();
             idle(READY);
@@ -375,13 +404,14 @@ final class PocketSession {
             try {
                 if (!valid(token)) return;
                 if (sendWatch) {
-                    String translated = activeClient.translateForSpeaking(source,lang);
+                    Travel.Text translation = Travel.outbound(context,activeClient,source,lang);
+                    String translated=translation.value;
                     ui.post(() -> {
                         if (!valid(token)) return;
                         new WatchSpeechSender(context).speak(translated,lang,(sent,ignored) ->
                                 ui.post(() -> {
                                     if (!valid(token)) return;
-                                    if (sent) { answer = translated; idle("워치에 번역 문장 전송"); }
+                                    if (sent) { answer = translated; idle(translation.offline?"Google 번역 · 워치 전송":"워치에 번역 문장 전송"); }
                                     else speak(ignored);
                                 }));
                     });
@@ -389,11 +419,20 @@ final class PocketSession {
                     String local = query!=null ?
                             LocationAnswers.answer(context,query,()->valid(token),true) :
                             OfflineQuickAnswer.answer(q,prefs(context).getInt(DevicePower.PERCENT,-1));
+                    if(local==null && (!Travel.online(context,false) || !activeClient.hasKey())){
+                        ui.post(()->{
+                            if(!valid(token))return;
+                            idle("보낼 말 확인 · ‘이거 워치로 보내줘’");
+                            if(enabled(context)&&bluetoothAudio())begin(true,false);
+                        });
+                        return;
+                    }
+                    if(!valid(token))return;
                     String response = local == null ? activeClient.ask(q) : local;
                     ui.post(() -> { if (valid(token)) speak(response); });
                 }
             } catch (Exception error) {
-                if(sendWatch)ui.post(()->{if(valid(token))speak("워치 번역에 실패했어. 다시 말해 줘.");});
+                if(sendWatch)ui.post(()->{if(valid(token))speak(Travel.error(error));});
                 else failed(token,"답변을 가져오지 못했어.");
             }
         });
@@ -457,14 +496,19 @@ final class PocketSession {
         RecentActivityStore.record(context,0);
         media.update(context,true,true,this::mediaButton);
         state("답변 중 · 터치로 끼어들기");
-        speech.speak(answer);
+        if(offlineResponse || !Travel.online(context,false))speech.speakInLanguage(answer,java.util.Locale.KOREAN,true);
+        else speech.speak(answer);
     }
 
     private void onSpeech(String status) {
         if (closed || phase != SPEAKING) return;
         if ("AI 음성 재생 완료".equals(status)) {
+            String expected=nextForeign;
             idle(READY);
-            if (enabled(context) && bluetoothAudio()) begin(true,false);
+            if(enabled(context)&&bluetoothAudio()){
+                hearingForeign=expected;
+                begin(expected==null,false);
+            }
         } else if (status.contains("오류") || status.contains("실패") || status.contains("음성팩"))
             idle("안경 음성 출력 확인");
     }
@@ -484,6 +528,9 @@ final class PocketSession {
     }
 
     private void clear(boolean sendStop) {
+        hearingForeign=null;
+        nextForeign=null;
+        offlineResponse=false;
         ++generation;
         ui.removeCallbacksAndMessages(null);
         if (phase == HEARING && commanded && sendStop) host.write(0x56,0);

@@ -65,7 +65,8 @@ final class SpeechOutput {
     }
 
     // TTS is played via Android media audio routing; M98 A2DP must be selected.
-    void speakInLanguage(String text, Locale language) {
+    void speakInLanguage(String text, Locale language) { speakInLanguage(text,language,false); }
+    void speakInLanguage(String text, Locale language,boolean offline) {
         if (!ready || tts == null) {
             listener.status("TTS 엔진이 준비되지 않았습니다.");
             return;
@@ -77,6 +78,20 @@ final class SpeechOutput {
                 supported == TextToSpeech.LANG_NOT_SUPPORTED) {
             listener.status("선택한 언어의 음성팩을 사용할 수 없어. 휴대폰 TTS 언어를 확인해 줘.");
             return;
+        }
+        if(offline) {
+            try {
+                android.speech.tts.Voice selected=null;
+                for(android.speech.tts.Voice v:tts.getVoices()){
+                    if(v.isNetworkConnectionRequired() || !v.getLocale().getLanguage().equals(language.getLanguage()))continue;
+                    if(v.getFeatures()!=null && v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))continue;
+                    if(selected==null||v.getLocale().equals(language))selected=v;
+                    if(v.getLocale().equals(language))break;
+                }
+                if(selected==null || tts.setVoice(selected)!=TextToSpeech.SUCCESS){
+                    listener.status("선택한 언어의 음성팩이 필요해요.");return;
+                }
+            }catch(RuntimeException e){listener.status("선택한 언어의 음성팩을 확인해 주세요.");return;}
         }
         currentId = "m98-" + System.nanoTime();
         int code = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, currentId);
