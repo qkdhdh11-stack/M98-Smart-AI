@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(m98speech LANGUAGES C CXX)
+include(FetchContent)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+foreach(opt WHISPER_BUILD_TESTS WHISPER_BUILD_EXAMPLES WHISPER_BUILD_SERVER GGML_OPENMP GGML_NATIVE GGML_BUILD_TESTS GGML_BUILD_EXAMPLES GGML_CPU_ALL_VARIANTS GGML_LLAMAFILE GGML_CCACHE GGML_BACKEND_DL)
+    set(${opt} OFF CACHE BOOL "" FORCE)
+endforeach()
+set(GGML_CPU_ARM_ARCH "armv8-a" CACHE STRING "" FORCE)
+add_compile_options(-O3 -DNDEBUG)
+FetchContent_Declare(whisper_engine
+    URL https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/a8d002cfd879315632a579e73f0148d06959de36
+    TLS_VERIFY ON)
+FetchContent_MakeAvailable(whisper_engine)
+add_library(m98speech SHARED m98speech.cpp)
+target_link_libraries(m98speech PRIVATE whisper android log)
+target_link_options(m98speech PRIVATE "-Wl,-z,max-page-size=16384")
