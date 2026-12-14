@@ -1,5 +1,6 @@
 package io.github.qkdhdh11stack.m98smartai.wear;
 
+import android.content.Context;
 import android.content.Intent;
 import android.os.Vibrator;
 import android.os.VibrationEffect;

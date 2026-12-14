@@ -30,12 +30,20 @@ final class WatchSpeechSender {
             listener.completed(false, "워치 출력 언어가 지원되지 않아.");
             return;
         }
+        if (translated.trim().length() > 1600) {
+            listener.completed(false, "번역문이 너무 길어. 문장을 나눠 보내 줘.");
+            return;
+        }
         new Thread(() -> {
             try {
                 JSONObject json = new JSONObject()
                         .put("text", translated.trim())
                         .put("lang", code);
                 byte[] bytes = json.toString().getBytes(StandardCharsets.UTF_8);
+                if (bytes.length > 9000) {
+                    listener.completed(false, "번역문이 너무 길어. 문장을 나눠 보내 줘.");
+                    return;
+                }
                 List<Node> nodes = Tasks.await(Wearable.getNodeClient(context).getConnectedNodes());
                 if (nodes == null || nodes.isEmpty()) {
                     listener.completed(false, "연결된 워치가 없어. Galaxy Wearable 연결 상태를 확인해 줘.");
@@ -52,7 +60,7 @@ final class WatchSpeechSender {
                     }
                 }
                 if (success > 0)
-                    listener.completed(true, "워치에 현지어 음성 재생을 요청했어. 워치용 AI안경 앱 설치와 언어 음성팩이 필요해.");
+                    listener.completed(true, "워치에 번역을 보냈어. 워치에서 ‘말하기’를 누르면 읽어 줘.");
                 else listener.completed(false, "워치 메시지 전송 실패 · 워치 앱 설치 및 연결을 확인해 줘.");
             } catch (Exception e) {
                 listener.completed(false, "워치 전송 오류: " + e.getClass().getSimpleName());
