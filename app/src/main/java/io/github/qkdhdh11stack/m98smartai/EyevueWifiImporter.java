@@ -5,7 +5,6 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
-import android.net.wifi.WifiManager;
 import android.net.wifi.WifiNetworkSpecifier;
 import android.os.Build;
 import android.os.Handler;
@@ -21,7 +20,6 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Explicit, user-initiated EyeVue family media-AP importer.
@@ -44,9 +42,10 @@ final class EyevueWifiImporter {
     private final ConnectivityManager connectivity;
     private final Listener listener;
     private ConnectivityManager.NetworkCallback callback;
-    private boolean finished;
+    private volatile boolean finished;
+    private boolean downloading;
     private long beganAt;
-    private int generation;
+    private volatile int generation;
 
     EyevueWifiImporter(Context context, Listener listener) {
         this.context = context.getApplicationContext();
@@ -55,25 +54,17 @@ final class EyevueWifiImporter {
                 .getSystemService(Context.CONNECTIVITY_SERVICE);
     }
 
-    boolean concurrencySupported() {
-        if (Build.VERSION.SDK_INT < 31) return false;
-        try {
-            WifiManager manager = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
-            return manager != null && manager.isStaConcurrencyForLocalOnlyConnectionsSupported();
-        } catch (RuntimeException ignored) { return false; }
-    }
-
     void begin(String ssid) {
         cancel();
         if (Build.VERSION.SDK_INT < 29 || connectivity == null) {
             listener.failed("이 기기의 Android 버전에서는 원본 Wi-Fi 연결을 지원하지 않아.");
             return;
         }
+        downloading = false;
         finished = false;
         beganAt = android.os.SystemClock.elapsedRealtime();
         int token = ++generation;
-        listener.status("안경 Wi-Fi 찾는 중… (동시 연결 " +
-                (concurrencySupported() ? "지원" : "미확인/미지원") + ")");
+        listener.status("안경 Wi-Fi 찾는 중… 연결 창이 뜨면 안경을 선택해 줘.");
         try {
             WifiNetworkSpecifier.Builder builder = new WifiNetworkSpecifier.Builder();
             String networkName = ssid == null ? "" : ssid.trim();
@@ -91,23 +82,26 @@ final class EyevueWifiImporter {
                     .build();
             callback = new ConnectivityManager.NetworkCallback() {
                 @Override public void onAvailable(Network network) {
-                    if (token != generation || finished) return;
-                    final long connectedAt = android.os.SystemClock.elapsedRealtime();
-                    handler.post(() -> listener.status("안경 Wi-Fi 연결: " +
-                            (connectedAt - beganAt) + "ms · 사진 목록 확인 중…"));
-                    new Thread(() -> fetchLatest(network, token), "eyevue-wifi-original").start();
+                    handler.post(() -> {
+                        if (token != generation || finished || downloading) return;
+                        downloading = true;
+                        long time = android.os.SystemClock.elapsedRealtime() - beganAt;
+                        listener.status("Wi-Fi 연결 " + time + "ms · 사진 목록 확인 중…");
+                        new Thread(() -> fetchLatest(network, token), "eyevue-wifi-original").start();
+                    });
                 }
                 @Override public void onUnavailable() {
                     handler.post(() -> fail(token,
-                            "안경 Wi-Fi를 찾지 못했어. 안경이 AP 모드인지 확인 필요."));
+                            "안경 Wi-Fi에 연결하지 못했어. 안경을 가까이 두고 다시 시도해 줘."));
                 }
                 @Override public void onLost(Network network) {
                     handler.post(() -> fail(token, "사진 수신 전에 안경 Wi-Fi 연결이 끊어졌어."));
                 }
             };
             connectivity.requestNetwork(request, callback, 25000);
+            handler.postDelayed(() -> fail(token, "사진 받는 시간이 초과됐어. 원본 가져오기를 다시 눌러 줘."), 45000L);
         } catch (SecurityException e) {
-            fail(token, "Wi-Fi 연결 권한이 없어. 위치/주변 기기 권한을 확인해 줘.");
+            fail(token, "Wi-Fi 연결 권한을 확인해 줘.");
         } catch (Exception e) {
             fail(token, "Wi-Fi 요청 실패: " + e.getClass().getSimpleName());
         }
@@ -115,16 +109,21 @@ final class EyevueWifiImporter {
 
     private void fetchLatest(Network network, int token) {
         try {
-            Exception lastError = null;
+            String failure = "안경에서 응답이 없어.";
             for (String host : new String[]{"192.168.169.1", "192.168.49.207"}) {
+                if (token != generation || finished) return;
+                boolean reachedCamera = false;
+                String stage = "사진 목록";
                 try {
                     String json = new String(get(network, host, "app/getfilelist", 512_000),
                             java.nio.charset.StandardCharsets.UTF_8);
                     JSONObject root = new JSONObject(json);
+                    if (!root.has("result")) continue;
+                    reachedCamera = true;
                     if (root.optInt("result", -1) != 0)
-                        throw new IllegalStateException("사진 목록 응답 오류");
+                        throw new IllegalStateException("사진 목록을 불러오지 못했어.");
                     JSONArray groups = root.optJSONArray("info");
-                    if (groups == null) throw new IllegalStateException("파일 목록이 비어 있음");
+                    if (groups == null) throw new IllegalStateException("안경 사진 목록 형식을 확인해야 해.");
                     List<String> filenames = new ArrayList<>();
                     for (int i = 0; i < groups.length(); ++i) {
                         JSONObject group = groups.optJSONObject(i);
@@ -134,33 +133,33 @@ final class EyevueWifiImporter {
                         for (int j = 0; j < files.length(); ++j) {
                             JSONObject file = files.optJSONObject(j);
                             if (file == null) continue;
-                            String name = file.optString("name", "");
-                            // Only fetch photos, never private audio/video or arbitrary paths.
-                            if (name.matches("(?i)[a-z0-9_-]+/[a-z0-9_.-]+\\.jpe?g"))
-                                filenames.add(name);
+                            String name = OriginalPhoto.path(file.optString("name", ""));
+                            if (name != null) filenames.add(name);
                         }
                     }
                     if (filenames.isEmpty())
-                        throw new IllegalStateException("안경 원본 사진 목록이 비어 있어.");
-                    // Camera filenames contain sortable date/times; choose the newest.
-                    Collections.sort(filenames, Collections.reverseOrder());
+                        throw new IllegalStateException("저장된 원본이 없어. 안경 버튼으로 촬영한 뒤 가져와 줘.");
+                    // Compare camera file names first, even across DCIM subdirectories.
+                    Collections.sort(filenames, (left, right) -> {
+                        String a = left.substring(left.lastIndexOf('/') + 1);
+                        String b = right.substring(right.lastIndexOf('/') + 1);
+                        int cmp = b.compareToIgnoreCase(a);
+                        return cmp != 0 ? cmp : right.compareToIgnoreCase(left);
+                    });
                     String latest = filenames.get(0);
+                    stage = "원본 수신";
+                    if (token != generation || finished) return;
                     handler.post(() -> {
                         if (token == generation && !finished)
                             listener.status("고화질 원본 내려받는 중…");
                     });
                     byte[] jpeg = get(network, host, latest, MAX_JPEG);
-                    if (jpeg.length < 100 || (jpeg[0] & 255) != 0xff ||
-                            (jpeg[1] & 255) != 0xd8)
-                        throw new IllegalStateException("원본 JPEG 형식 오류");
-                    int end = jpeg.length;
-                    while (end > 3 && end > jpeg.length - 4 && jpeg[end - 1] == 0) end--;
-                    if ((jpeg[end - 2] & 255) != 0xff || (jpeg[end - 1] & 255) != 0xd9)
-                        throw new IllegalStateException("JPEG 끝부분이 누락되었어.");
+                    if (!OriginalPhoto.complete(jpeg))
+                        throw new IllegalStateException("사진 일부가 누락됐어. 다시 가져와 줘.");
                     BitmapFactory.Options bounds = new BitmapFactory.Options();
                     bounds.inJustDecodeBounds = true;
                     BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bounds);
-                    if (bounds.outWidth < 800 || bounds.outHeight < 600)
+                    if (!OriginalPhoto.fullSize(bounds.outWidth, bounds.outHeight))
                         throw new IllegalStateException("원본 해상도가 낮아: " +
                                 bounds.outWidth + "×" + bounds.outHeight);
                     final long elapsed = android.os.SystemClock.elapsedRealtime() - beganAt;
@@ -171,13 +170,17 @@ final class EyevueWifiImporter {
                     });
                     return;
                 } catch (Exception error) {
-                    lastError = error;
+                    String detail = error instanceof IllegalStateException ? error.getMessage()
+                            : error instanceof java.net.SocketTimeoutException ? "응답 시간 초과"
+                            : error instanceof java.io.IOException ? "안경과 통신 실패" : "안경 응답 형식 확인 필요";
+                    failure = stage + " · " + detail;
+                    if (reachedCamera) break;
                 }
             }
-            throw lastError == null ? new IllegalStateException("원본 다운로드 실패") : lastError;
+            final String reason = failure;
+            handler.post(() -> fail(token, reason));
         } catch (Exception error) {
-            handler.post(() -> fail(token, error.getMessage() == null ?
-                    error.getClass().getSimpleName() : error.getMessage()));
+            handler.post(() -> fail(token, "원본을 가져올 수 없어. 다시 시도해 줘."));
         }
     }
 
@@ -185,6 +188,7 @@ final class EyevueWifiImporter {
         HttpURLConnection connection = (HttpURLConnection)
                 network.openConnection(new URL("http://" + host + "/" + path));
         try {
+            connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(2500);
             connection.setReadTimeout(6000);
             connection.setRequestMethod("GET");
@@ -200,6 +204,9 @@ final class EyevueWifiImporter {
                         throw new IllegalStateException("사진 데이터가 허용 크기를 초과했어.");
                     bytes.write(chunk, 0, n);
                 }
+                long length = connection.getContentLengthLong();
+                if (length >= 0 && length != bytes.size())
+                    throw new IllegalStateException("전송된 파일 길이가 맞지 않아.");
                 return bytes.toByteArray();
             }
         } finally { connection.disconnect(); }

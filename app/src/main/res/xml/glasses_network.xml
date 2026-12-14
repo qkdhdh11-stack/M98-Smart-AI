@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- Only the existing glasses media endpoints use HTTP, on a user-approved local network. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.169.1</domain>
+        <domain includeSubdomains="false">192.168.49.207</domain>
+    </domain-config>
+</network-security-config>

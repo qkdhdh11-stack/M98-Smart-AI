@@ -162,6 +162,19 @@ public final class GlassesBackgroundService extends Service {
         handler.postDelayed(() -> connect(token), delay);
     }
 
+    private BluetoothGatt pendingMtu;
+
+    private void discoverOnce(BluetoothGatt current) {
+        if (!active || current != gatt || pendingMtu != current) return;
+        pendingMtu = null;
+        try {
+            if (hasPermission() && current.discoverServices()) return;
+        } catch (SecurityException ignored) { }
+        close(current);
+        gatt = null;
+        reconnect();
+    }
+
     private final BluetoothGattCallback callback = new BluetoothGattCallback() {
         @Override public void onConnectionStateChange(BluetoothGatt current,
                 int status, int state) {
@@ -173,12 +186,13 @@ public final class GlassesBackgroundService extends Service {
                         state == BluetoothProfile.STATE_CONNECTED) {
                     updateStatus("연결됨");
                     attempt = 0;
-                    try { if (hasPermission()) current.discoverServices(); }
-                    catch (SecurityException ignored) {
-                        close(current);
-                        gatt = null;
-                        reconnect();
-                    }
+                    assembler.reset();
+                    pendingMtu = current;
+                    try {
+                        if (hasPermission() && current.requestMtu(517)) {
+                            handler.postDelayed(() -> discoverOnce(current), 1800L);
+                        } else discoverOnce(current);
+                    } catch (RuntimeException ignored) { discoverOnce(current); }
                 } else {
                     close(current);
                     if (gatt == current) gatt = null;
@@ -186,6 +200,10 @@ public final class GlassesBackgroundService extends Service {
                 }
             });
         }
+        @Override public void onMtuChanged(BluetoothGatt current, int mtu, int status) {
+            handler.post(() -> discoverOnce(current));
+        }
+
         @Override public void onServicesDiscovered(BluetoothGatt current, int status) {
             if (!active || current != gatt || status != BluetoothGatt.GATT_SUCCESS) return;
             BluetoothGattService service = current.getService(CONTROL);
@@ -258,7 +276,8 @@ public final class GlassesBackgroundService extends Service {
         }
         if (!PHOTO.equals(source) || bytes.length < 5) return;
         BleJpegAssembler.Result image = assembler.accept(bytes);
-        if (image != null) {
+        if (image != null && OriginalPhoto.fullSize(image.width, image.height)
+                && OriginalPhoto.complete(image.jpeg)) {
             byte[] original = image.jpeg;
             saving.execute(() -> {
                 try { photos.save(original); }

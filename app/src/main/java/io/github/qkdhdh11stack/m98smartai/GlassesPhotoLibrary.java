@@ -23,6 +23,10 @@ final class GlassesPhotoLibrary {
     }
 
     synchronized String save(byte[] jpeg) throws Exception {
+        return save(jpeg, false);
+    }
+
+    synchronized String save(byte[] jpeg, boolean requireNew) throws Exception {
         if (jpeg == null || jpeg.length < 20 || jpeg.length > MAX_IMAGE_BYTES ||
                 (jpeg[0] & 255) != 0xff || (jpeg[1] & 255) != 0xd8)
             throw new IllegalArgumentException("JPEG 파일이 올바르지 않아");
@@ -34,7 +38,10 @@ final class GlassesPhotoLibrary {
                 .format(new Date()) + "_" + id + ".jpg";
         File[] old = list();
         for (File existing : old) {
-            if (existing.getName().endsWith("_" + id + ".jpg")) return existing.getName();
+            if (existing.getName().endsWith("_" + id + ".jpg")) {
+                if (requireNew) throw new IllegalStateException("이미 받은 사진이야. 안경 버튼으로 찍고 원본을 가져와 줘.");
+                return existing.getName();
+            }
         }
         File tmp = File.createTempFile("incoming_", ".tmp", directory);
         try {
