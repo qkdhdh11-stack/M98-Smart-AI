@@ -13,6 +13,7 @@ final class SpeechOutput {
     interface Listener { void status(String message); }
     private TextToSpeech tts;
     private boolean ready;
+    private String currentId;
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -34,18 +35,26 @@ final class SpeechOutput {
                     tts.setSpeechRate(1.05f);
                     tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override public void onStart(String id) {
-                            main.post(() -> listener.status("AI 음성 재생 시작"));
+                            progress(id, "AI 음성 재생 시작", false);
                         }
                         @Override public void onDone(String id) {
-                            main.post(() -> listener.status("AI 음성 재생 완료"));
+                            progress(id, "AI 음성 재생 완료", true);
                         }
                         @Override public void onError(String id) {
-                            main.post(() -> listener.status("TTS 재생 중 오류"));
+                            progress(id, "TTS 재생 중 오류", true);
                         }
                     });
                     listener.status("휴대폰 한국어 음성 출력 준비됨");
                 }
             } else listener.status("Android TTS 엔진 초기화 실패");
+        });
+    }
+
+    private void progress(String id, String message, boolean ended) {
+        main.post(() -> {
+            if (id == null || !id.equals(currentId)) return;
+            if (ended) currentId = null;
+            listener.status(message);
         });
     }
 
@@ -69,13 +78,21 @@ final class SpeechOutput {
             listener.status("선택한 언어의 음성팩을 사용할 수 없어. 휴대폰 TTS 언어를 확인해 줘.");
             return;
         }
-        int code = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null,
-                "m98-" + System.nanoTime());
-        if (code != TextToSpeech.SUCCESS) listener.status("Android TTS 재생 요청 실패");
+        currentId = "m98-" + System.nanoTime();
+        int code = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, currentId);
+        if (code != TextToSpeech.SUCCESS) {
+            currentId = null;
+            listener.status("Android TTS 재생 요청 실패");
+        }
     }
 
-    void stop() { if (tts != null) tts.stop(); }
+    boolean hasUtterance() { return currentId != null; }
+    void stop() {
+        currentId = null;
+        if (tts != null) tts.stop();
+    }
     void close() {
+        currentId = null;
         if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
         ready = false;
     }

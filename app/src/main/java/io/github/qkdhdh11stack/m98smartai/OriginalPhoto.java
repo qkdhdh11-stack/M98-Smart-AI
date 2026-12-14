@@ -20,8 +20,7 @@ final class OriginalPhoto {
     }
 
     static boolean fullSize(int width, int height) {
-        return Math.min(width, height) >= 600 && Math.max(width, height) >= 800
-                && Math.max(width, height) <= 6000 && (long) width * height <= 24_000_000L;
+        return width == 3200 && height == 2400;
     }
 
     static boolean complete(byte[] image) {

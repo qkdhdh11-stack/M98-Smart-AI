@@ -25,8 +25,8 @@ import java.util.List;
  * Explicit, user-initiated EyeVue family media-AP importer.
  *
  * BLE triggers OPEN_WIFI and supplies an SSID. The AP exposes an HTTP file list
- * and full-res JPEG files. AP details derive from tested E09/TK8, not yet verified
- * against the user's M98 firmware. Never delete glasses media.
+ * and full-res JPEG files. Keep the approved network only while the activity
+ * owns the transfer or a bounded repeat-shot window. Never delete glasses media.
  * No background network switching; only this session's sockets use Network.
  */
 final class EyevueWifiImporter {
@@ -34,6 +34,7 @@ final class EyevueWifiImporter {
         void status(String message);
         void original(byte[] jpeg, String remoteName, long elapsedMs);
         void failed(String message);
+        void idleLinkLost();
     }
     private static final int MAX_JPEG = 12_000_000;
     private static final String PASSWORD = "12345678";
@@ -45,6 +46,11 @@ final class EyevueWifiImporter {
     private boolean downloading;
     private long beganAt;
     private volatile int generation;
+    private int linkId;
+    private Network held;
+    private volatile String lastHost;
+    private FastCapture shot;
+    private long listStarted;
 
     EyevueWifiImporter(Context context, Listener listener) {
         this.listener = listener;
@@ -52,8 +58,28 @@ final class EyevueWifiImporter {
                 .getSystemService(Context.CONNECTIVITY_SERVICE);
     }
 
-    void begin(String ssid, String previousPhoto) {
+    boolean canReuse() { return held != null && callback != null && finished; }
+
+    boolean reuse(String previous, FastCapture current) {
+        if (!canReuse() || !current.reuse || !current.valid()) return false;
+        int token = ++generation;
+        shot = current;
+        downloading = true;
+        finished = false;
+        beganAt = android.os.SystemClock.elapsedRealtime();
+        listStarted = 0;
+        current.connected(current.tappedAt);
+        listener.status("Wi-Fi 연결 재사용 · 새 사진 확인 중…");
+        handler.postDelayed(() -> fail(token, "새 원본 대기 시간 초과 [W4]"), 12000L);
+        startDownload(held, token, previous, true);
+        return true;
+    }
+
+    void begin(String ssid, String previousPhoto, FastCapture current) {
         cancel();
+        final int link = ++linkId;
+        shot = current;
+        listStarted = 0;
         if (Build.VERSION.SDK_INT < 29 || connectivity == null) {
             listener.failed("이 기기의 Android 버전에서는 원본 Wi-Fi 연결을 지원하지 않아.");
             return;
@@ -84,6 +110,8 @@ final class EyevueWifiImporter {
                     handler.post(() -> {
                         if (token != generation || finished || downloading) return;
                         downloading = true;
+                        held = network;
+                        current.connected(android.os.SystemClock.elapsedRealtime());
                         long time = android.os.SystemClock.elapsedRealtime() - beganAt;
                         listener.status("Wi-Fi 연결 " + time + "ms · 사진 목록 확인 중…");
                         startDownload(network, token, previousPhoto, true);
@@ -100,7 +128,14 @@ final class EyevueWifiImporter {
                     });
                 }
                 @Override public void onLost(Network network) {
-                    handler.post(() -> fail(token, "전송 중 Wi-Fi 연결 끊김 [W2]"));
+                    handler.post(() -> {
+                        if (link != linkId || !network.equals(held)) return;
+                        held = null;
+                        if (finished) {
+                            cancel();
+                            listener.idleLinkLost();
+                        } else fail(generation, "전송 중 Wi-Fi 연결 끊김 [W2]");
+                    });
                 }
             };
             connectivity.requestNetwork(request, callback, 25000);
@@ -114,6 +149,13 @@ final class EyevueWifiImporter {
 
     private void startDownload(Network network, int token, String previousPhoto, boolean first) {
         if (token != generation || finished) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        long delay = shot.waitForFile(now, previousPhoto != null);
+        if (delay > 0) {
+            handler.postDelayed(() -> startDownload(network, token, previousPhoto, first), Math.min(80L, delay));
+            return;
+        }
+        if (listStarted == 0) listStarted = now;
         new Thread(() -> fetchLatest(network, token, previousPhoto, first),
                 "eyevue-wifi-original").start();
     }
@@ -122,7 +164,9 @@ final class EyevueWifiImporter {
         try {
             String failure = "안경에서 응답이 없어.";
             boolean retryRead = false;
-            for (String host : new String[]{"192.168.169.1", "192.168.49.207"}) {
+            String primary = "192.168.169.1", alternate = "192.168.49.207";
+            for (String host : alternate.equals(lastHost) ? new String[]{alternate, primary}
+                    : new String[]{primary, alternate}) {
                 if (token != generation || finished) return;
                 boolean reachedCamera = false;
                 String stage = "사진 목록";
@@ -132,6 +176,8 @@ final class EyevueWifiImporter {
                     JSONObject root = new JSONObject(json);
                     if (!root.has("result")) continue;
                     reachedCamera = true;
+                    if (token != generation || finished) return;
+                    lastHost = host;
                     if (root.optInt("result", -1) != 0)
                         throw new IllegalStateException("사진 목록을 불러오지 못했어.");
                     JSONArray groups = root.optJSONArray("info");
@@ -154,19 +200,24 @@ final class EyevueWifiImporter {
                         throw new IllegalStateException("저장된 원본이 아직 없어.");
                     }
                     // Compare camera file names first, even across DCIM subdirectories.
-                    Collections.sort(filenames, (left, right) -> {
+                    String latest = Collections.min(filenames, (left, right) -> {
                         String a = left.substring(left.lastIndexOf('/') + 1);
                         String b = right.substring(right.lastIndexOf('/') + 1);
                         int cmp = b.compareToIgnoreCase(a);
                         return cmp != 0 ? cmp : right.compareToIgnoreCase(left);
                     });
-                    String latest = filenames.get(0);
-                    // A camera may not have finished updating its directory.
-                    // Recheck it once, on this same approved network, without another shutter.
-                    if (first && latest.equals(previousPhoto)) {
-                        retryRead = true;
-                        failure = "새 사진을 기다리는 중";
-                        break;
+                    // Poll the directory, never the shutter. Never fall through to an old image.
+                    if (latest.equals(previousPhoto)) {
+                        handler.post(() -> {
+                            if (token != generation || finished) return;
+                            if (android.os.SystemClock.elapsedRealtime() - listStarted >= 3400L) {
+                                fail(token, "새 원본을 확인하지 못했어. [W3]");
+                                return;
+                            }
+                            listener.status("새 원본을 기다리는 중…");
+                            handler.postDelayed(() -> startDownload(network, token, previousPhoto, first), 200L);
+                        });
+                        return;
                     }
                     stage = "원본 수신";
                     if (token != generation || finished) return;
@@ -183,12 +234,14 @@ final class EyevueWifiImporter {
                     bounds.inJustDecodeBounds = true;
                     BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bounds);
                     if (!OriginalPhoto.fullSize(bounds.outWidth, bounds.outHeight))
-                        throw new IllegalStateException("원본 해상도가 낮아: " +
+                        throw new IllegalStateException("3200×2400 필요 · 수신 " +
                                 bounds.outWidth + "×" + bounds.outHeight);
                     final long elapsed = android.os.SystemClock.elapsedRealtime() - beganAt;
                     handler.post(() -> {
                         if (token != generation || finished) return;
-                        finish();
+                        // Keep processing on this single approved link until the UI confirms save.
+                        finished = true;
+                        // Pending timeouts have a download token; do not drop queued onLost.
                         listener.original(jpeg, latest, elapsed);
                     });
                     return;
@@ -262,6 +315,9 @@ final class EyevueWifiImporter {
     }
 
     private void release() {
+        ++linkId;
+        held = null;
+        shot = null;
         // Private handler: remove the prior timeout and any pending in-network retry.
         handler.removeCallbacksAndMessages(null);
         if (callback != null) {

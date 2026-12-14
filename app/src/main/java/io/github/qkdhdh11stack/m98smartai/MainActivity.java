@@ -117,7 +117,13 @@ public class MainActivity extends Activity {
     private final StringBuilder interpretationTargets = new StringBuilder();
     private StringBuilder conversationHistory = new StringBuilder();
     private String lastSpokenKorean = "";
-    private boolean voiceCommandBusy;
+    private boolean voiceCommandBusy, closingQuestion, controlsVisible;
+    private static final int TRIGGER_PERMISSION = 1173;
+    private static final String TRIGGER_TEXT = "‘야 안경’ 대기 · 20초";
+    private Button wakeButton;
+    private final VoiceTrigger voiceTrigger = new VoiceTrigger();
+    private final GlassesControls hardware = new GlassesControls();
+    private final GlassesMediaKeys mediaKeys = new GlassesMediaKeys();
     private boolean aiFollowUpEnabled;
     private SpeechRecognizer followUpRecognizer;
     private int followUpGeneration;
@@ -143,7 +149,12 @@ public class MainActivity extends Activity {
     private final PhotoTransferSession transfer = new PhotoTransferSession();
     private boolean retryCapture;
     private String lastImportedPhoto;
-    private static final String GET_ORIGINAL = "안경 고화질 원본 가져오기 (Wi-Fi)";
+    private static final String GET_ORIGINAL = "Wi-Fi 원본 가져오기";
+    private FastCapture shot;
+    private CheckBox fastPhotoToggle;
+    private boolean externalShutter, linkHeld;
+    private long heldUntil;
+    private final Runnable releaseHeld = this::releaseHeldLink;
     private long wifiImportRequestedAt;
     private Button playButton;
     private Button recognizeButton;
@@ -313,11 +324,12 @@ public class MainActivity extends Activity {
                 handleWifiOriginal(jpeg, name);
             }
             @Override public void failed(String message) { failPhoto(message); }
+            @Override public void idleLinkLost() { releaseHeldLink(); }
         });
         conversationHistory.append(getPreferences(MODE_PRIVATE).getString("conversation_history", ""));
         featureScreen = getIntent().getIntExtra("feature", 0);
         buildUi();
-        speechOutput = new SpeechOutput(this, message -> main.post(() -> {
+        speechOutput = new SpeechOutput(this, message -> {
             if (disposed) return;
             log(message);
             if ("AI 음성 재생 시작".equals(message) && featureScreen == 0) {
@@ -337,7 +349,12 @@ public class MainActivity extends Activity {
                 scheduleConversationIdle();
                 listenAgain(1100L);
             }
-        }));
+            if (featureScreen == 0 && ("TTS 재생 중 오류".equals(message) ||
+                    "Android TTS 재생 요청 실패".equals(message))) {
+                aiSpeechPlaying = false;
+                resetTalkButton();
+            }
+        });
         routeMonitor = new AudioRouteMonitor(this, main, route -> {
             if (!disposed && audioRouteView != null) audioRouteView.setText(route);
         });
@@ -495,12 +512,118 @@ public class MainActivity extends Activity {
         }, "glasses-voice-endpoint").start();
     }
 
+    private boolean canUseDialogue() {
+        return featureScreen == 0 && controlsVisible && appForeground && !disposed &&
+                isConnected && writeCharacteristic != null && !conversationInterpretMode;
+    }
+
+    private void updateDialogueKeys() {
+        boolean active = canUseDialogue();
+        mediaKeys.update(this, active, aiSpeechPlaying || oneButtonTalkActive,
+                stop -> onDialogueKey(false, stop));
+        if (wakeButton != null) wakeButton.setEnabled(active && !aiSpeechPlaying && !micActive &&
+                !aiRequestInProgress && !voiceCommandBusy && !closingQuestion && !voicePhotoPending &&
+                !visionInProgress);
+    }
+
+    private void cancelTrigger() {
+        voiceTrigger.cancel();
+        if (wakeButton != null) wakeButton.setText(TRIGGER_TEXT);
+    }
+
+    private void toggleTrigger() {
+        if (voiceTrigger.armed()) {
+            cancelTrigger();
+            updateAiCards("호출 대기를 껐어.", "");
+            return;
+        }
+        if (!canUseDialogue() || micActive || aiSpeechPlaying || voiceCommandBusy ||
+                closingQuestion || aiRequestInProgress || visionInProgress || voicePhotoPending) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, TRIGGER_PERMISSION);
+            return;
+        }
+        stopAiFollowUp();
+        wakeButton.setText("■  호출 대기 중지");
+        updateAiCards("휴대폰에서 20초간 기다릴게. ‘야 안경’이라고 불러 줘.", "");
+        voiceTrigger.start(this, new VoiceTrigger.Listener() {
+            @Override public void detected(String command) {
+                cancelTrigger();
+                if (!canUseDialogue() || micActive || aiSpeechPlaying || aiRequestInProgress) return;
+                if (command.isEmpty()) startGlassesAiCapture(false);
+                else {
+                    ++dialogueGeneration;
+                    handleRecognizedGlassesSpeech(command);
+                    setControlsEnabled(isConnected);
+                }
+            }
+            @Override public void ended(String message) {
+                cancelTrigger();
+                if (canUseDialogue()) updateAiCards(message, "");
+            }
+        });
+    }
+
+    private void onVoiceEvent(GlassesControls.Event event) {
+        if (event == GlassesControls.Event.INVOKE) onDialogueKey(true, false);
+        else if (event == GlassesControls.Event.CANCEL) onDialogueKey(false, true);
+        else if (event == GlassesControls.Event.MIC_END && oneButtonTalkActive && micActive) {
+            if (speechEndpoint.hasHeardSpeech()) finishSpokenQuestion(true);
+            else stopDialogue();
+        }
+    }
+
+    private void onDialogueKey(boolean nativeWake, boolean stopOnly) {
+        if (!canUseDialogue() || playbackInProgress) return;
+        GlassesControls.Action action = hardware.button(android.os.SystemClock.elapsedRealtime(),
+                nativeWake, stopOnly, aiSpeechPlaying || (speechOutput != null && speechOutput.hasUtterance()),
+                micActive, closingQuestion || aiRequestInProgress || voiceCommandBusy ||
+                        voicePhotoPending || visionInProgress || (stopOnly && voiceTrigger.armed()));
+        if (action == GlassesControls.Action.IGNORE) return;
+        cancelTrigger();
+        if (action == GlassesControls.Action.STOP || action == GlassesControls.Action.INTERRUPT)
+            stopDialogue();
+        if (action == GlassesControls.Action.STOP) {
+            updateAiCards("대화를 멈췄어.", "");
+            return;
+        }
+        if (action == GlassesControls.Action.INTERRUPT && !nativeWake) playCallTone();
+        startGlassesAiCapture(action == GlassesControls.Action.INTERRUPT, nativeWake);
+    }
+
+    private void stopDialogue() {
+        ++dialogueGeneration;
+        cancelTrigger();
+        stopAiFollowUp();
+        closingQuestion = false;
+        voiceCommandBusy = false;
+        aiRequestInProgress = false;
+        if (askButton != null) askButton.setEnabled(true);
+        if (voicePhotoPending) {
+            voicePhotoPending = false;
+            ++photoGeneration;
+        }
+        aiSpeechPlaying = false;
+        if (speechOutput != null) speechOutput.stop();
+        if (micActive) cancelActiveAiCapture();
+        opusFrames.clear();
+        resetTalkButton();
+    }
+
+    private void resetTalkButton() {
+        if (talkButton != null && !micActive && !aiSpeechPlaying && !aiRequestInProgress &&
+                !voiceCommandBusy && !closingQuestion) talkButton.setText("🎙  AI 대화 시작");
+        setControlsEnabled(isConnected);
+    }
+
     private void finishSpokenQuestion(boolean automatic) {
         if (!oneButtonTalkActive || !micActive) return;
         oneButtonTalkActive = false;
         micActive = false;
         micSessionGeneration++;
         userStoppedMic = true;
+        final int turn = dialogueGeneration;
+        closingQuestion = true;
         sendCommand(new byte[]{0x56, 0x00}, "AI 질문 종료");
         if (talkButton != null) talkButton.setText("답변 준비 중…");
         setControlsEnabled(isConnected);
@@ -508,7 +631,10 @@ public class MainActivity extends Activity {
         log(automatic ? "말끝 감지 · 버튼 없이 Gemini에 질문 전달" :
                 "수동으로 질문 종료 · Gemini에 전달");
         main.postDelayed(() -> {
-            if (!disposed && isConnected && !micActive) handleRecordedGlassesCommand();
+            if (turn != dialogueGeneration) return;
+            closingQuestion = false;
+            if (!disposed && appForeground && isConnected && !micActive) handleRecordedGlassesCommand();
+            resetTalkButton();
         }, 180L);
     }
 
@@ -531,11 +657,16 @@ public class MainActivity extends Activity {
         }, MAX_MIC_SESSION_MS);
     }
 
-    private void startGlassesAiCapture(boolean followUp) {
-        if (disposed || !isConnected || writeCharacteristic == null || micActive) return;
+    private void startGlassesAiCapture(boolean followUp) { startGlassesAiCapture(followUp, false); }
+
+    private void startGlassesAiCapture(boolean followUp, boolean nativeStreaming) {
+        if (disposed || !appForeground || !isConnected || writeCharacteristic == null || micActive) return;
+        cancelTrigger();
+        updateAiCards("듣고 있어. 질문을 말해 줘.", "");
         oneButtonTalkActive = true;
+        speechEndpoint = new VoiceEndpointDetector();
         automaticFollowUpCapture = followUp;
-        if (!followUp) playCallTone(); // One start tone; one tone after each AI reply.
+        if (!followUp && !nativeStreaming) playCallTone();
         opusFrames.clear();
         audioPackets = 0;
         micActive = true;
@@ -543,9 +674,15 @@ public class MainActivity extends Activity {
         userStoppedMic = false;
         if (!followUp) dialogueGeneration++;
         final int session = micSessionGeneration;
-        main.postDelayed(() -> {
+        // A native wake is followed by Opus frames without a second start command.
+        if (nativeStreaming) startAutomaticEndpointCheck();
+        else main.postDelayed(() -> {
             if (!disposed && isConnected && micActive && session == micSessionGeneration) {
-                sendCommand(new byte[]{0x57, 0x00}, "AI 질문 시작");
+                if (!sendCommand(new byte[]{0x57, 0x00}, "AI 질문 시작")) {
+                    cancelActiveAiCapture();
+                    updateAiCards("안경 마이크를 열지 못했어. 다시 눌러 줘.", "");
+                    return;
+                }
                 startAutomaticEndpointCheck();
             }
         }, followUp ? 50L : 180L);
@@ -722,14 +859,9 @@ public class MainActivity extends Activity {
         talkButton.setAllCaps(false);
         primaryButton(talkButton, Color.rgb(57, 87, 151));
         talkButton.setOnClickListener(v -> {
-            // A user can stop a long spoken answer with one tap.
-            if (aiSpeechPlaying) {
-                aiSpeechPlaying = false;
-                stopAiFollowUp();
-                dialogueGeneration++;
-                if (speechOutput != null) speechOutput.stop();
-                talkButton.setText("🎙  AI 대화 시작");
-                setControlsEnabled(isConnected);
+            cancelTrigger();
+            if (aiSpeechPlaying || (speechOutput != null && speechOutput.hasUtterance())) {
+                stopDialogue();
                 return;
             }
             // Stopping an active microphone must always work, including after a BLE loss.
@@ -1027,6 +1159,7 @@ public class MainActivity extends Activity {
 
         photoPickerButton = button("휴대폰 사진 고르기", photosPanel);
         photoPickerButton.setOnClickListener(v -> {
+            releaseHeldLink();
             Intent picker = new Intent(Intent.ACTION_GET_CONTENT);
             picker.setType("image/*");
             picker.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1647,7 +1780,10 @@ public class MainActivity extends Activity {
         question.setBackgroundColor(Color.rgb(13, 13, 16));
         question.setPadding(dp(12), dp(8), dp(12), dp(8));
         page.addView(question, new LinearLayout.LayoutParams(-1, 0, 0.43f));
-        aiQuestionView = splitText(question, "질문을 말해 줘.", 18);
+        aiQuestionView = splitText(question, "대화 시작을 누르거나 안경으로 호출해 줘.", 18);
+        wakeButton = button(TRIGGER_TEXT, question);
+        wakeButton.setEnabled(false);
+        wakeButton.setOnClickListener(v -> toggleTrigger());
         View line = new View(this);
         line.setBackgroundColor(Color.rgb(244, 201, 16));
         page.addView(line, new LinearLayout.LayoutParams(-1, dp(4)));
@@ -1656,7 +1792,10 @@ public class MainActivity extends Activity {
         answer.setBackgroundColor(Color.rgb(43, 41, 8));
         answer.setPadding(dp(12), dp(8), dp(12), dp(8));
         page.addView(answer, new LinearLayout.LayoutParams(-1, 0, 0.57f));
-        aiAnswerView = splitText(answer, "AI 답변이 여기에 표시돼.", 20);
+        aiAnswerView = splitText(answer, "답변을 듣다가 여기를 누르면 새 질문을 할 수 있어.", 20);
+        aiAnswerView.setOnClickListener(v -> {
+            if (aiSpeechPlaying && canUseDialogue()) onDialogueKey(false, false);
+        });
         LinearLayout controls = new LinearLayout(this);
         controls.setGravity(Gravity.CENTER);
         controls.setBackgroundColor(Color.rgb(43, 41, 8));
@@ -1791,7 +1930,21 @@ public class MainActivity extends Activity {
         photoWifiButton.setBackground(rounded(Color.rgb(255, 210, 24), dp(24)));
         photoWifiButton.setTextColor(Color.BLACK);
         photoWifiButton.setTextSize(14f);
-        imageZone.addView(photoWifiButton, new LinearLayout.LayoutParams(-1, dp(52)));
+        LinearLayout wifiRow = new LinearLayout(this);
+        wifiRow.setGravity(Gravity.CENTER_VERTICAL);
+        wifiRow.addView(photoWifiButton, new LinearLayout.LayoutParams(0, dp(50), 1f));
+        fastPhotoToggle = new CheckBox(this);
+        fastPhotoToggle.setText("빠른 전송");
+        fastPhotoToggle.setTextSize(14f);
+        fastPhotoToggle.setTextColor(Color.WHITE);
+        fastPhotoToggle.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.rgb(255, 210, 24)));
+        fastPhotoToggle.setChecked(getPreferences(MODE_PRIVATE).getBoolean("fast_photo", true));
+        fastPhotoToggle.setOnCheckedChangeListener((b, on) -> {
+            if (!on) releaseHeldLink();
+            getPreferences(MODE_PRIVATE).edit().putBoolean("fast_photo", on).apply();
+        });
+        wifiRow.addView(fastPhotoToggle, new LinearLayout.LayoutParams(-2, dp(50)));
+        imageZone.addView(wifiRow, new LinearLayout.LayoutParams(-1, dp(52)));
 
         ((android.view.ViewGroup) photoPreview.getParent()).removeView(photoPreview);
         photoPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -2114,6 +2267,7 @@ public class MainActivity extends Activity {
         // Avoid repeated beeps for a single spoken question.
         String question = wake.invoked ? wake.command : recognized.trim();
         if (question.isEmpty()) {
+            aiFollowUpEnabled = true;
             if (speechOutput != null) speechOutput.speak("응, 듣고 있어.");
             return;
         }
@@ -2315,28 +2469,39 @@ public class MainActivity extends Activity {
         if (!gemini.hasKey()) { recognizeBufferedAudio(); return; }
         java.util.List<byte[]> frames = opusFrames.snapshot();
         if (frames.isEmpty()) { log("안경에서 받은 녹음이 없어."); return; }
+        final int turn = dialogueGeneration;
         voiceCommandBusy = true;
+        setControlsEnabled(isConnected);
         new Thread(() -> {
             try {
                 OpusPcmDecoder.Result audio = OpusPcmDecoder.decode(frames);
+                if (turn != dialogueGeneration || disposed) return;
                 String recognized = GeminiAudioTranscriber.transcribe(
                         gemini, audio.pcm, audio.sampleRate, audio.channelCount,
                         stage -> main.post(() -> { if (!disposed) log("AI 음성인식 · " + stage); }));
                 main.post(() -> {
-                    if (!disposed) {
+                    if (!disposed && appForeground && turn == dialogueGeneration) {
                         log("내 음성: " + recognized);
                         handleRecognizedGlassesSpeech(recognized);
                     }
                 });
             } catch (Exception e) {
-                main.post(() -> { if (!disposed) log("안경 음성인식 실패: " + e.getMessage()); });
+                main.post(() -> {
+                    if (!disposed && turn == dialogueGeneration)
+                        updateAiCards("목소리를 인식하지 못했어. 다시 말해 줘.", "");
+                });
             } finally {
-                main.post(() -> voiceCommandBusy = false);
+                main.post(() -> {
+                    if (turn != dialogueGeneration || disposed) return;
+                    voiceCommandBusy = false;
+                    resetTalkButton();
+                });
             }
         }, "m98-voice-command").start();
     }
 
     private void describeSelectedPhoto() {
+        releaseHeldLink();
         byte[] captured = selectedJpeg;
         if (captured == null || visionInProgress) {
             log("먼저 사진을 선택하거나 안경 사진 복원을 완료해 줘.");
@@ -2346,6 +2511,7 @@ public class MainActivity extends Activity {
             log("사진은 업로드되지 않았어. Gemini 키부터 입력해야 해.");
             return;
         }
+        final int visionTurn = dialogueGeneration;
         visionInProgress = true;
         if (featureScreen == 4) setPhotoBusy(photoBusy);
         photoAnswerView.setVisibility(View.VISIBLE);
@@ -2358,9 +2524,10 @@ public class MainActivity extends Activity {
             try {
                 // Preserve the original JPEG. Analyze only a gently corrected in-memory copy.
                 byte[] analysisJpeg = PhotoEnhancer.prepareForAnalysis(captured);
+                if (featureScreen == 0 && visionTurn != dialogueGeneration) return;
                 String answer = visionClient.describe(analysisJpeg, prompt);
                 main.post(() -> {
-                    if (disposed) return;
+                    if (disposed || (featureScreen == 0 && visionTurn != dialogueGeneration)) return;
                     photoStatus.setText("설명 완료");
                     conversationView.setText("사진 분석: " + answer);
                     photoAnswerView.setText(answer);
@@ -2380,6 +2547,7 @@ public class MainActivity extends Activity {
             } finally {
                 main.post(() -> {
                     visionInProgress = false;
+                    if (featureScreen == 0 && !disposed) updateDialogueKeys();
                     if (!disposed && featureScreen == 4) setPhotoBusy(photoBusy);
                     if (photoAnalyzeButton != null)
                         photoAnalyzeButton.setEnabled(selectedJpeg != null);
@@ -2887,6 +3055,7 @@ public class MainActivity extends Activity {
             return;
         }
         aiRequestInProgress = true;
+        setControlsEnabled(isConnected);
         final int requestGeneration = dialogueGeneration;
         if (askButton != null) askButton.setEnabled(false);
         conversationView.setText("질문: " + question + "\nGemini 답변 요청 중...");
@@ -2917,7 +3086,9 @@ public class MainActivity extends Activity {
                 });
             } finally {
                 main.post(() -> {
+                    if (requestGeneration != dialogueGeneration || disposed) return;
                     aiRequestInProgress = false;
+                    resetTalkButton();
                     if (askButton != null) askButton.setEnabled(true);
                 });
             }
@@ -2931,6 +3102,13 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(requestCode, permissions, grants);
+        if (requestCode == TRIGGER_PERMISSION) {
+            if (grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) {
+                if (canUseDialogue()) toggleTrigger();
+                else updateAiCards("권한이 허용됐어. 호출 대기를 눌러 줘.", "");
+            } else updateAiCards("‘야 안경’ 대기에는 휴대폰 마이크 권한이 필요해.", "");
+            return;
+        }
         if (requestCode == PHOTO_PERMISSION) {
             if (!requestingPhotoPermission || disposed || !photoBusy) return;
             requestingPhotoPermission = false;
@@ -3222,6 +3400,16 @@ public class MainActivity extends Activity {
 
     private void processPacket(BluetoothGatt target, UUID source, byte[] bytes) {
         if (bytes == null) return;
+        if (AUDIO_NOTIFY.equals(source) && bytes.length <= 15) {
+            GlassesControls.Event event = GlassesControls.parse(bytes);
+            if (event != GlassesControls.Event.NONE) {
+                main.post(() -> {
+                    if (target != gatt || disposed || !appForeground) return;
+                    if (featureScreen == 4) onCameraEvent(event);
+                    else if (canUseDialogue()) onVoiceEvent(event);
+                });
+            }
+        }
         if (DevicePower.LEVEL.equals(source)) {
             acceptBattery(target, PowerReadings.standard(bytes));
             return;
@@ -3348,23 +3536,37 @@ public class MainActivity extends Activity {
         if (busy) photoStatus.setTextColor(Color.rgb(197, 209, 231));
         photoPickerButton.setEnabled(!busy && !visionInProgress);
         photoWifiButton.setEnabled(!busy && !visionInProgress);
+        if (fastPhotoToggle != null) fastPhotoToggle.setEnabled(!busy && !visionInProgress);
         photoButton.setEnabled(!busy && !visionInProgress && isConnected && writeCharacteristic != null);
         photoAnalyzeButton.setEnabled(!busy && selectedJpeg != null && !visionInProgress);
     }
 
-    private void beginPhoto(boolean capture) {
+    private void beginPhoto(boolean capture) { beginPhoto(capture, false); }
+
+    private void beginPhoto(boolean capture, boolean fromGlasses) {
         if (photoBusy || visionInProgress || disposed || !appForeground) return;
+        long tappedAt = android.os.SystemClock.elapsedRealtime();
         if (!isConnected || writeCharacteristic == null || !hasBluetoothPermission()) {
             photoStatus.setText("먼저 안경을 연결해 줘.");
             return;
         }
+        wifiImportRequestedAt = tappedAt;
+        boolean fast = capture && fastPhotoToggle != null && fastPhotoToggle.isChecked();
+        boolean reuse = fast && linkHeld && wifiImportRequestedAt < heldUntil &&
+                wifiImporter.canReuse() && hasMediaPermission();
+        if (reuse) {
+            main.removeCallbacks(releaseHeld);
+            linkHeld = false;
+            mediaRequested = true;
+        } else releaseHeldLink();
+        shot = new FastCapture(fast, reuse, wifiImportRequestedAt);
+        externalShutter = fromGlasses;
         final int session = ++photoGeneration;
         transfer.start(session);
         afterShutter = capture;
         if (capture) retryCapture = false;
         setPhotoBusy(true);
-        wifiImportRequestedAt = android.os.SystemClock.elapsedRealtime();
-        long wait = transfer.waitForRelease(wifiImportRequestedAt);
+        long wait = reuse || fromGlasses ? 0L : transfer.waitForRelease(wifiImportRequestedAt);
         if (wait > 0L) {
             // Drop packets left over from a preceding exposure during the quiet period.
             afterShutter = false;
@@ -3395,14 +3597,40 @@ public class MainActivity extends Activity {
         photoStatus.setText("안경으로 촬영 중…");
         photoAnswerView.setText("사진을 기다리는 중…");
         waitingForShot = true;
-        transfer.shutter(session, android.os.SystemClock.elapsedRealtime());
-        if (!sendCommand(new byte[]{0x22, 0x31}, "사진 촬영")) {
+        long when = android.os.SystemClock.elapsedRealtime();
+        transfer.shutter(session, when);
+        shot.shutter(when);
+        if (!externalShutter && !sendCommand(new byte[]{0x22, 0x31}, "사진 촬영")) {
             failPhoto("안경에 촬영 요청을 보내지 못했어. 다시 눌러 줘.");
             return;
         }
         retryCapture = true;
         photoWifiButton.setText(GET_ORIGINAL);
-        openMediaAfterPreview(session);
+        if (shot.reuse) {
+            waitingForShot = false;
+            if (!wifiImporter.reuse(lastImportedPhoto, shot))
+                failPhoto("이전 연결이 끊겼어. 원본 다시 받기를 눌러 줘.");
+        } else openMediaAfterPreview(session);
+    }
+
+    private void onCameraEvent(GlassesControls.Event event) {
+        if (featureScreen != 4 || !isConnected || !appForeground || disposed) return;
+        if (event == GlassesControls.Event.SHUTTER_KEY) {
+            if (!controlsVisible) return;
+            // The camera already fired. Do not send a second shutter or start AI analysis.
+            if (!photoBusy && !visionInProgress) beginPhoto(true, true);
+            return;
+        }
+        if (!photoBusy || !afterShutter || shot == null) return;
+        if (event == GlassesControls.Event.CAPTURE_DONE) shot.written();
+        if (event == GlassesControls.Event.CAPTURE_ACK && shot.acknowledge()
+                && waitingForShot && hasMediaPermission()) {
+            final int session = photoGeneration;
+            transfer.accelerate(session);
+            main.postDelayed(() -> {
+                if (waitingForShot && transfer.current(session)) requestWifiPhotoImport();
+            }, 120L);
+        }
     }
 
     private void openMediaAfterPreview(int session) {
@@ -3475,7 +3703,7 @@ public class MainActivity extends Activity {
         if (wait > 0L) {
             main.postDelayed(() -> connectMediaWhenReady(session), wait);
         } else if (transfer.claim(session, now)) {
-            wifiImporter.begin(transfer.networkName(), (afterShutter || retryCapture) ? lastImportedPhoto : null);
+            wifiImporter.begin(transfer.networkName(), (afterShutter || retryCapture) ? lastImportedPhoto : null, shot);
         }
     }
 
@@ -3484,8 +3712,8 @@ public class MainActivity extends Activity {
         previewOnly = small;
         photoPreview.setImageBitmap(preview);
         photoPreview.setVisibility(View.VISIBLE);
-        photoAnalyzeButton.setText(small ? "미리보기 설명 듣기" : "이 사진 설명해 줘");
-        photoAnalyzeButton.setVisibility(View.VISIBLE);
+        photoAnalyzeButton.setText("이 사진 설명해 줘");
+        photoAnalyzeButton.setVisibility(small ? View.GONE : View.VISIBLE);
         photoAnalyzeButton.setEnabled(!photoBusy && !visionInProgress);
     }
 
@@ -3505,6 +3733,7 @@ public class MainActivity extends Activity {
             if (full && !photoBusy) saveReceivedPhoto(image.jpeg);
             return;
         }
+        if (shot != null) shot.written();
         showPhoto(image.jpeg, image.bitmap, !full);
         photoAnswerView.setText((full ? "안경 사진 " : "미리보기 ") + image.width + "×" + image.height
                 + " · Wi-Fi 원본을 확인하고 있어.");
@@ -3531,9 +3760,11 @@ public class MainActivity extends Activity {
                 if (preview == null) throw new IllegalStateException("사진을 열지 못했어.");
                 if (session != photoGeneration) return;
                 photoLibrary.save(jpeg, requireNew);
+                final long savedAt = android.os.SystemClock.elapsedRealtime();
                 main.post(() -> {
                     if (disposed || session != photoGeneration) return;
-                    double seconds = (android.os.SystemClock.elapsedRealtime() - wifiImportRequestedAt) / 1000.0;
+                    long elapsed = Math.max(0L, savedAt - wifiImportRequestedAt);
+                    String timing = shot.timing(savedAt);
                     retryCapture = false;
                     lastImportedPhoto = remoteName;
                     finishWifiTransferSafely(true);
@@ -3541,10 +3772,12 @@ public class MainActivity extends Activity {
                     photoStatus.setTextColor(Color.rgb(105, 222, 167));
                     if (featureScreen == 4) {
                         showPhoto(jpeg, preview, false);
-                        photoAnswerView.setText("원하는 사진인지 확인하고 설명을 눌러 줘.");
+                        photoAnswerView.setText(timing + (linkHeld ?
+                                "\n12초 안에 다시 찍으면 연결을 재사용해." :
+                                "\n원하는 사진인지 확인하고 설명을 눌러 줘."));
                     } else refreshPhotoLibrary();
                     photoStatus.setText(String.format(java.util.Locale.KOREA,
-                            "원본 저장 완료 · %d×%d · %.1f초", width, height, seconds));
+                            "원본 저장 완료 · %d×%d · %.3f초", width, height, elapsed / 1000d));
                 });
             } catch (Exception error) {
                 main.post(() -> {
@@ -3570,23 +3803,51 @@ public class MainActivity extends Activity {
     }
 
     private void finishWifiTransferSafely(boolean received) {
+        boolean keep = received && featureScreen == 4 && appForeground && isConnected &&
+                shot != null && shot.fast && mediaRequested && wifiImporter.canReuse();
+        if (shot != null) shot.stop();
+        shot = null;
         transfer.finish(photoGeneration, android.os.SystemClock.elapsedRealtime(), received);
         ++photoGeneration;
         waitingForShot = false;
         requestingPhotoPermission = false;
         afterShutter = false;
-        wifiImporter.cancel();
-        if (mediaRequested && isConnected && writeCharacteristic != null)
-            sendCommand(new byte[]{0x44, 0x30, 0x01}, "원본 전송 종료 · 안경 사진 유지");
+        if (keep) {
+            linkHeld = true;
+            heldUntil = android.os.SystemClock.elapsedRealtime() + FastCapture.KEEP_LINK_MS;
+            main.postDelayed(releaseHeld, FastCapture.KEEP_LINK_MS);
+        } else endPhotoLink(mediaRequested);
         mediaRequested = false;
         setPhotoBusy(false);
     }
 
+    private void releaseHeldLink() {
+        if (!linkHeld) return;
+        linkHeld = false;
+        main.removeCallbacks(releaseHeld);
+        endPhotoLink(true);
+        if (!disposed && !photoBusy && photoAnswerView != null && featureScreen == 4) {
+            String message = photoAnswerView.getText().toString();
+            if (message.contains("12초 안에 다시 찍으면"))
+                photoAnswerView.setText(message.substring(0, message.indexOf("12초 안에 다시 찍으면"))
+                        + "원하는 사진인지 확인하고 설명을 눌러 줘.");
+        }
+    }
+
+    private void endPhotoLink(boolean opened) {
+        wifiImporter.cancel();
+        if (!opened) return;
+        transfer.released(android.os.SystemClock.elapsedRealtime());
+        if (!disposed && isConnected && writeCharacteristic != null)
+            sendCommand(new byte[]{0x44, 0x30, 0x01}, "원본 전송 종료 · 안경 사진 유지");
+    }
+
     private void setControlsEnabled(boolean enabled) {
+        updateDialogueKeys();
         if (talkButton != null) {
             talkButton.setEnabled(oneButtonTalkActive || aiSpeechPlaying ||
                     (enabled && writeCharacteristic != null && !playbackInProgress &&
-                            !aiRequestInProgress && !voiceCommandBusy));
+                            !aiRequestInProgress && !voiceCommandBusy && !closingQuestion));
         }
         if (startButton != null) startButton.setEnabled(enabled);
         if (stopButton != null) stopButton.setEnabled(enabled);
@@ -3607,6 +3868,10 @@ public class MainActivity extends Activity {
     }
 
     private void disconnectInternal(boolean userInitiated) {
+        releaseHeldLink();
+        if (featureScreen == 0 && !disposed) stopDialogue();
+        mediaKeys.close();
+        cancelTrigger();
         pendingMtu = null;
         voicePhotoPending = false;
         if (photoBusy) failPhoto("안경 연결이 끊겼어. 다시 연결한 뒤 원본을 가져와 줘.");
@@ -3701,7 +3966,18 @@ public class MainActivity extends Activity {
         }
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        controlsVisible = true;
+        updateDialogueKeys();
+    }
+
     @Override protected void onPause() {
+        controlsVisible = false;
+        if (voiceTrigger.armed()) updateAiCards("호출 대기를 껐어.", "");
+        cancelTrigger();
+        mediaKeys.close();
+        releaseHeldLink();
         // Start from a still-visible Activity: Android restricts starting foreground
         // services from the background. The Service only receives BLE photos, never mic.
         if (!photoBusy && isConnected && lastSelectedDevice != null && hasBluetoothPermission() &&
@@ -3733,6 +4009,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         disposed = true;
+        cancelTrigger();
+        mediaKeys.close();
         ++photoGeneration;
         transfer.disconnect();
         if (wifiImporter != null) wifiImporter.cancel();

@@ -12,11 +12,13 @@ final class PhotoTransferSession {
     private static final long NAME_TTL = 5 * 60_000L;
     private long nextStart, shotAt, lastChunkAt, openedAt, confirmedAt;
     private int token;
+    private boolean accelerated;
     private boolean active, shutter, previewComplete, opening, requested;
     private String announced, requestedName, confirmedName;
 
     void start(int id) {
         token = id;
+        accelerated = false;
         active = true;
         shutter = previewComplete = opening = requested = false;
         announced = requestedName = null;
@@ -46,6 +48,11 @@ final class PhotoTransferSession {
         return Math.max(0L, Math.min(shotAt + PREVIEW_LIMIT, until) - now);
     }
 
+    void accelerate(int id) {
+        if (current(id) && shutter && !opening) accelerated = true;
+    }
+    void released(long now) { nextStart = now + BETWEEN_SESSIONS; }
+
     void mediaOpened(int id, long now) {
         if (!current(id) || opening) return;
         opening = true;
@@ -64,6 +71,7 @@ final class PhotoTransferSession {
     long waitForNetwork(int id, long now) {
         if (!current(id) || !opening || requested) return -1L;
         long delay = announced != null ? MEDIA_WARMUP : confirmed(now) != null ? 2400L : NAME_LIMIT;
+        if (accelerated) delay = announced != null ? 150L : confirmed(now) != null ? 450L : 1200L;
         return Math.max(0L, openedAt + delay - now);
     }
 

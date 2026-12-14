@@ -48,7 +48,9 @@ public final class PhotoAndLanguageTest {
             for (byte[] p : broken) check(receiver.receive(p) == null);
             check(receiver.receive(end) == null);
         }
-        check(!OriginalPhoto.fullSize(320, 180) && OriginalPhoto.fullSize(2400, 3200));
+        check(OriginalPhoto.fullSize(3200, 2400));
+        for (int[] pair : new int[][]{{320,180},{800,600},{1600,1200},{2400,3200},{3199,2400},
+                {3200,2399},{4000,3000},{1920,1080},{0,0}}) check(!OriginalPhoto.fullSize(pair[0], pair[1]));
         check("DCIM/IMG_1.JPG".equals(OriginalPhoto.path("/DCIM/IMG_1.JPG")));
         for (String bad : new String[]{"../private.jpg","//host/p.jpg","p.wav","p.jpg?q","x/../p.jpg"})
             check(OriginalPhoto.path(bad) == null);

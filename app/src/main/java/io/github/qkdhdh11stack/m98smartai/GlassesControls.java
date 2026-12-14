@@ -1,0 +1,40 @@
+package io.github.qkdhdh11stack.m98smartai;
+
+/** Decode only validated M98 control notifications. Does not write to firmware. */
+final class GlassesControls {
+    enum Event { NONE, INVOKE, CANCEL, MIC_END, SHUTTER_KEY, CAPTURE_ACK, CAPTURE_DONE }
+    enum Action { IGNORE, START, INTERRUPT, STOP }
+    private long lastKey = -1, lastWake = -1;
+    private boolean lastStopOnly;
+
+    static Event parse(byte[] p) {
+        if (p == null || p.length < 7 || p.length > 15 || (p[0] & 255) != 0xac ||
+                p[1] != 0x55 || p[2] != 0 || (p[3] & 255) != p.length - 4) return Event.NONE;
+        int sum = 0;
+        for (int i=4; i<p.length-1; i++) sum += p[i] & 255;
+        if ((byte) sum != p[p.length-1]) return Event.NONE;
+        int kind = p[4] & 255, value = p[5] & 255;
+        if (kind == 0x45 && p.length == 15 && value == 0) return Event.CAPTURE_DONE;
+        if (p.length != 7) return Event.NONE;
+        if (kind == 0x22 && value == 1) return Event.CAPTURE_ACK;
+        if (kind == 0xf8 && value == 0) return Event.SHUTTER_KEY;
+        if (kind == 0x97 && value == 1) return Event.INVOKE;
+        if ((kind == 0xf8 && value == 1) || (kind == 0x51 && value == 0)) return Event.CANCEL;
+        if (kind == 0x56 && value == 0) return Event.MIC_END;
+        return Event.NONE;
+    }
+
+    Action button(long now, boolean wake, boolean stopOnly, boolean speaking,
+                  boolean listening, boolean pending) {
+        // A single hardware key can send F8 then 51 within a few milliseconds.
+        if (lastKey >= 0 && now - lastKey < 420L && (!stopOnly || lastStopOnly))
+            return Action.IGNORE;
+        if (wake && lastWake >= 0 && now - lastWake < 1000L) return Action.IGNORE;
+        lastKey = now;
+        lastStopOnly = stopOnly;
+        if (wake) lastWake = now;
+        if (speaking) return stopOnly ? Action.STOP : Action.INTERRUPT;
+        if (listening || pending) return wake && !stopOnly ? Action.IGNORE : Action.STOP;
+        return stopOnly ? Action.IGNORE : Action.START;
+    }
+}

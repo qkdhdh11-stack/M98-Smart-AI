@@ -30,13 +30,20 @@ final class GlassesPhotoLibrary {
         if (jpeg == null || jpeg.length < 20 || jpeg.length > MAX_IMAGE_BYTES ||
                 (jpeg[0] & 255) != 0xff || (jpeg[1] & 255) != 0xd8)
             throw new IllegalArgumentException("JPEG 파일이 올바르지 않아");
+        android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, bounds);
+        if (!OriginalPhoto.complete(jpeg) || !OriginalPhoto.fullSize(bounds.outWidth, bounds.outHeight))
+            throw new IllegalStateException("3200×2400 원본만 저장할 수 있어.");
         byte[] hash = MessageDigest.getInstance("SHA-256").digest(jpeg);
         StringBuilder id = new StringBuilder();
         for (int i = 0; i < 10; ++i)
             id.append(String.format(Locale.US, "%02x", hash[i] & 255));
         String filename = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
                 .format(new Date()) + "_" + id + ".jpg";
-        File[] old = list();
+        // Only duplicate detection needs to precede the write. Avoid sorting the gallery.
+        File[] old = directory.listFiles(file -> file.getName().endsWith("_" + id + ".jpg"));
+        if (old == null) throw new java.io.IOException("사진첩 확인 실패");
         for (File existing : old) {
             if (existing.getName().endsWith("_" + id + ".jpg")) {
                 if (requireNew) throw new IllegalStateException("이미 받은 사진이야. 새 원본을 확인해 줘.");
