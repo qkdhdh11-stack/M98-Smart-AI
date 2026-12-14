@@ -2384,7 +2384,7 @@ public class MainActivity extends Activity {
     /** User-triggered local health report. Never include raw audio, photos or API key. */
     private String makeDiagnosticReport() {
         StringBuilder report = new StringBuilder();
-        report.append("AI안경 0.10.9 통합 진단\n");
+        report.append("AI안경 0.11.0 통합 진단\n");
         report.append("BLE MTU: ").append(negotiatedMtu).append('\n');
         report.append("Android SDK: ").append(Build.VERSION.SDK_INT).append('\n');
         report.append("Bluetooth 권한: ").append(hasBluetoothPermission() ? "허용" : "미허용").append('\n');
@@ -3101,6 +3101,10 @@ public class MainActivity extends Activity {
                 log("AA12/AA13 준비 완료");
                 queueNotify(target, service.getCharacteristic(AUDIO_NOTIFY), "AA14");
                 queueNotify(target, service.getCharacteristic(PHOTO_NOTIFY), "AA15");
+                BluetoothGattCharacteristic battery = DevicePower.characteristic(target);
+                if (battery != null && (battery.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0
+                        && battery.getDescriptor(CCCD) != null)
+                    queueNotify(target, battery, "배터리");
                 enableNextNotification();
                 status("안경 제어 준비됨");
                 getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE).edit()
@@ -3121,15 +3125,26 @@ public class MainActivity extends Activity {
             });
         }
 
+        @Override public void onCharacteristicRead(BluetoothGatt target,
+                BluetoothGattCharacteristic c, byte[] value, int status) {
+            if (status == BluetoothGatt.GATT_SUCCESS && DevicePower.LEVEL.equals(c.getUuid()))
+                acceptBattery(target, PowerReadings.standard(value));
+        }
+
+        @Override @SuppressWarnings("deprecation")
+        public void onCharacteristicRead(BluetoothGatt target, BluetoothGattCharacteristic c, int status) {
+            if (Build.VERSION.SDK_INT < 33) onCharacteristicRead(target, c, c.getValue(), status);
+        }
+
         @Override public void onCharacteristicChanged(BluetoothGatt target,
                 BluetoothGattCharacteristic characteristic, byte[] value) {
-            if (target == gatt && !disposed) processPacket(characteristic.getUuid(), value);
+            if (target == gatt && !disposed) processPacket(target, characteristic.getUuid(), value);
         }
 
         @SuppressWarnings("deprecation")
         @Override public void onCharacteristicChanged(BluetoothGatt target,
                 BluetoothGattCharacteristic characteristic) {
-            if (target == gatt && !disposed) processPacket(characteristic.getUuid(), characteristic.getValue());
+            if (target == gatt && !disposed) processPacket(target, characteristic.getUuid(), characteristic.getValue());
         }
 
         @Override public void onCharacteristicWrite(BluetoothGatt target,
@@ -3164,7 +3179,11 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private void enableNextNotification() {
-        if (gatt == null || pendingNotifications.isEmpty() || !hasBluetoothPermission()) return;
+        if (gatt == null || !hasBluetoothPermission()) return;
+        if (pendingNotifications.isEmpty()) {
+            DevicePower.readAfterSubscriptions(gatt);
+            return;
+        }
         BluetoothGattDescriptor desc = pendingNotifications.removeFirst();
         try {
             boolean started;
@@ -3184,8 +3203,26 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void processPacket(UUID source, byte[] bytes) {
+    private void acceptBattery(BluetoothGatt target, int level) {
+        if (!PowerReadings.valid(level)) return;
+        main.post(() -> {
+            if (disposed || target != gatt || !isConnected) return;
+            lastGlassesBattery = level;
+            DevicePower.record(this, target, level);
+            status("안경 배터리 " + level + "%");
+        });
+    }
+
+    private void processPacket(BluetoothGatt target, UUID source, byte[] bytes) {
         if (bytes == null) return;
+        if (DevicePower.LEVEL.equals(source)) {
+            acceptBattery(target, PowerReadings.standard(bytes));
+            return;
+        }
+        if (AUDIO_NOTIFY.equals(source) && bytes.length >= 5 && bytes[4] == 0x53) {
+            acceptBattery(target, PowerReadings.m98(bytes));
+            return;
+        }
         // Throttle high-frequency audio logs; keep packet counts only.
         if (source.equals(AUDIO_NOTIFY) && bytes.length > 6 &&
                 (bytes[4] & 0xff) == 0x46) {
@@ -3228,17 +3265,6 @@ public class MainActivity extends Activity {
         main.post(() -> {
             log((source.equals(AUDIO_NOTIFY) ? "AA14" : "AA15") +
                     ": " + preview);
-            if (source.equals(AUDIO_NOTIFY) && bytes.length >= 8 &&
-                    (bytes[0] & 0xff) == 0xAC && (bytes[1] & 0xff) == 0x55 &&
-                    (bytes[4] & 0xff) == 0x53 && (bytes[5] & 0xff) == 0x00) {
-                lastGlassesBattery = bytes[6] & 0xff;
-                if (lastGlassesBattery >= 0 && lastGlassesBattery <= 100)
-                    getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
-                            .edit().putInt("glasses_battery", lastGlassesBattery)
-                            .putLong("glasses_battery_measured_at", System.currentTimeMillis())
-                            .apply();
-                status("안경 배터리 " + lastGlassesBattery + "%");
-            }
         });
     }
 

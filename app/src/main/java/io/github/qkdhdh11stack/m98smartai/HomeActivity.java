@@ -16,8 +16,7 @@ import android.widget.TextView;
 /** A simple home screen. Each tile opens a focused view in MainActivity. */
 public final class HomeActivity extends Activity {
     private LinearLayout recentActivityArea;
-    private TextView connectionInfoView;
-    private TextView connectionDotView;
+    private HomeBatteryPanel batteryPanel;
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
@@ -59,35 +58,12 @@ public final class HomeActivity extends Activity {
         body.addView(heading);
 
         LinearLayout connection = new LinearLayout(this);
-        connection.setOrientation(LinearLayout.HORIZONTAL);
-        connection.setGravity(Gravity.CENTER_VERTICAL);
-        connection.setPadding(dp(16), dp(15), dp(15), dp(15));
         connection.setBackground(round(Color.rgb(23, 29, 40), 18));
         LinearLayout.LayoutParams connectionParams = new LinearLayout.LayoutParams(-1, -2);
         connectionParams.topMargin = dp(12);
         connectionParams.bottomMargin = dp(8);
         body.addView(connection, connectionParams);
-        TextView connectionIcon = new TextView(this);
-        connectionIcon.setText("●");
-        connectionDotView = connectionIcon;
-        connectionIcon.setTextColor(Color.rgb(110, 158, 231));
-        connectionIcon.setTextSize(23);
-        connection.addView(connectionIcon, new LinearLayout.LayoutParams(dp(34), -2));
-        LinearLayout connectionText = new LinearLayout(this);
-        connectionText.setOrientation(LinearLayout.VERTICAL);
-        connection.addView(connectionText, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView connectionHeading = new TextView(this);
-        connectionHeading.setText("내 안경");
-        connectionHeading.setTextColor(Color.rgb(231, 236, 247));
-        connectionHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        connectionHeading.setTextSize(15);
-        connectionText.addView(connectionHeading);
-        TextView connectionInfo = new TextView(this);
-        connectionInfo.setText("연결 상태 확인 중");
-        connectionInfoView = connectionInfo;
-        connectionInfo.setTextSize(12);
-        connectionInfo.setTextColor(Color.rgb(155, 166, 187));
-        connectionText.addView(connectionInfo);
+        batteryPanel = new HomeBatteryPanel(this, connection);
         // Read-only status. The Settings tile alone opens connection controls.
         connection.setClickable(false);
         connection.setFocusable(false);
@@ -115,7 +91,6 @@ public final class HomeActivity extends Activity {
         recentActivityArea.setOrientation(LinearLayout.VERTICAL);
         body.addView(recentActivityArea, new LinearLayout.LayoutParams(-1, -2));
         refreshRecentActivity();
-        refreshConnectionState();
         setContentView(scroll);
     }
     private void addRow(LinearLayout parent,
@@ -162,40 +137,12 @@ public final class HomeActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         refreshRecentActivity();
-        refreshConnectionState();
+        batteryPanel.resume();
     }
 
-    private void refreshConnectionState() {
-        if (connectionInfoView == null || connectionDotView == null) return;
-        android.content.SharedPreferences preferences = getSharedPreferences(
-                GlassesBackgroundService.PREFS, MODE_PRIVATE);
-        String mac = preferences.getString(GlassesBackgroundService.KEY_MAC, "");
-        boolean enabled = preferences.getBoolean(GlassesBackgroundService.KEY_KEEP, true);
-        String state = preferences.getString(GlassesBackgroundService.KEY_STATUS, "대기");
-        int battery = preferences.getInt("glasses_battery", -1);
-        long measuredAt = preferences.getLong("glasses_battery_measured_at", 0L);
-        boolean knownBattery = battery >= 0 && battery <= 100 && measuredAt > 0L &&
-                measuredAt <= System.currentTimeMillis();
-        String batteryText;
-        if (!knownBattery) {
-            batteryText = "배터리 확인 불가";
-        } else {
-            java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat(
-                    "MM/dd HH:mm", java.util.Locale.KOREA);
-            batteryText = "마지막 측정 " + battery + "% (" +
-                    fmt.format(new java.util.Date(measuredAt)) + ")";
-        }
-        String glasses;
-        if (mac.isEmpty()) {
-            glasses = "안경 연결 안 됨 · " + batteryText;
-        } else if (!enabled) {
-            glasses = "안경 자동 연결 꺼짐 · " + batteryText;
-        } else {
-            glasses = "안경 " + state + " · " + batteryText;
-        }
-        connectionInfoView.setText(glasses + "\n워치 · 연결 및 배터리 확인 불가");
-        connectionDotView.setTextColor("연결됨".equals(state) && !mac.isEmpty() && enabled ?
-                Color.rgb(88, 201, 152) : Color.rgb(130, 135, 147));
+    @Override protected void onPause() {
+        batteryPanel.pause();
+        super.onPause();
     }
 
     private void refreshRecentActivity() {

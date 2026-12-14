@@ -50,7 +50,11 @@ public final class GlassesBackgroundService extends Service {
     private final java.util.concurrent.ExecutorService saving =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile BluetoothGatt gatt;
-    private boolean active;
+    private volatile boolean active;
+    private static volatile String connectedMac;
+    static boolean isLinked(String mac) {
+        return mac != null && !mac.isEmpty() && mac.equalsIgnoreCase(connectedMac);
+    }
     private int attempt;
     private String address;
     private int connectionGeneration;
@@ -88,13 +92,14 @@ public final class GlassesBackgroundService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (active && requested.equals(address) && gatt != null)
+        if (active && requested.equals(address))
             return START_STICKY;
         if (gatt != null) {
             pendingSubscriptions.clear();
             close(gatt);
             gatt = null;
         }
+        connectedMac = null;
         address = requested;
         attempt = 0;
         active = true;
@@ -153,6 +158,7 @@ public final class GlassesBackgroundService extends Service {
 
     private void reconnect() {
         if (!active) return;
+        connectedMac = null;
         updateStatus("재연결 대기");
         attempt = Math.min(attempt + 1, 16);
         int token = ++connectionGeneration;
@@ -184,6 +190,7 @@ public final class GlassesBackgroundService extends Service {
                 if (!active || current != gatt) { close(current); return; }
                 if (status == BluetoothGatt.GATT_SUCCESS &&
                         state == BluetoothProfile.STATE_CONNECTED) {
+                    connectedMac = address;
                     updateStatus("연결됨");
                     attempt = 0;
                     assembler.reset();
@@ -219,8 +226,27 @@ public final class GlassesBackgroundService extends Service {
                     if (descriptor != null) pendingSubscriptions.add(descriptor);
                 } catch (SecurityException ignored) { }
             }
+            BluetoothGattCharacteristic battery = DevicePower.characteristic(current);
+            if (battery != null && (battery.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+                try {
+                    BluetoothGattDescriptor cccd = battery.getDescriptor(CCCD);
+                    if (cccd != null && current.setCharacteristicNotification(battery, true))
+                        pendingSubscriptions.add(cccd);
+                } catch (SecurityException ignored) { }
+            }
             enableNextSubscription(current);
         }
+
+        @Override public void onCharacteristicRead(BluetoothGatt current,
+                BluetoothGattCharacteristic c, byte[] value, int status) {
+            if (status == BluetoothGatt.GATT_SUCCESS && DevicePower.LEVEL.equals(c.getUuid()))
+                receive(current, c.getUuid(), value);
+        }
+        @Override @SuppressWarnings("deprecation")
+        public void onCharacteristicRead(BluetoothGatt current, BluetoothGattCharacteristic c, int status) {
+            if (Build.VERSION.SDK_INT < 33) onCharacteristicRead(current, c, c.getValue(), status);
+        }
+
         @Override public void onDescriptorWrite(BluetoothGatt current,
                 BluetoothGattDescriptor descriptor, int status) {
             handler.post(() -> {
@@ -242,7 +268,10 @@ public final class GlassesBackgroundService extends Service {
     private void enableNextSubscription(BluetoothGatt current) {
         if (!active || current != gatt || !hasPermission()) return;
         BluetoothGattDescriptor next = pendingSubscriptions.poll();
-        if (next == null) return;
+        if (next == null) {
+            DevicePower.readAfterSubscriptions(current);
+            return;
+        }
         boolean started = false;
         try {
             if (Build.VERSION.SDK_INT >= 33)
@@ -259,19 +288,11 @@ public final class GlassesBackgroundService extends Service {
 
     private void receive(BluetoothGatt current, UUID source, byte[] bytes) {
         if (!active || current != gatt || bytes == null) return;
-        if (AUDIO.equals(source)) {
-            // Verified M98 status frame previously decoded by MainActivity.
-            if (bytes.length >= 8 && (bytes[0] & 255) == 0xAC &&
-                    (bytes[1] & 255) == 0x55 && (bytes[4] & 255) == 0x53 &&
-                    (bytes[5] & 255) == 0x00) {
-                int level = bytes[6] & 255;
-                if (level <= 100) {
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                            .putInt("glasses_battery", level)
-                            .putLong("glasses_battery_measured_at", System.currentTimeMillis())
-                            .apply();
-                }
-            }
+        if (AUDIO.equals(source) || DevicePower.LEVEL.equals(source)) {
+            int level = AUDIO.equals(source) ? PowerReadings.m98(bytes) : PowerReadings.standard(bytes);
+            if (PowerReadings.valid(level)) handler.post(() -> {
+                if (active && current == gatt) DevicePower.record(this, current, level);
+            });
             return;
         }
         if (!PHOTO.equals(source) || bytes.length < 5) return;
@@ -297,6 +318,7 @@ public final class GlassesBackgroundService extends Service {
 
     @Override public void onDestroy() {
         active = false;
+        connectedMac = null;
         updateStatus("대기");
         ++connectionGeneration;
         handler.removeCallbacksAndMessages(null);

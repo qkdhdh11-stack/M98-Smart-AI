@@ -32,6 +32,34 @@ public final class WatchSpeechService extends WearableListenerService {
     private static String lastText;
     private static Locale lastLocale;
 
+    /** Reply only to the paired app. No periodic watch job, vibration, or speech. */
+    @Override public com.google.android.gms.tasks.Task<byte[]> onRequest(
+            String nodeId, String path, byte[] request) {
+        if (!"/m98/battery/v1".equals(path) || request == null || request.length != 1 || request[0] != 1)
+            return null;
+        int percent = -1;
+        boolean charging = false;
+        Intent state = registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (state != null) {
+            int level = state.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+            int scale = state.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1);
+            if (scale > 0 && level >= 0 && level <= scale)
+                percent = Math.round(100f * level / scale);
+            charging = state.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+                    == android.os.BatteryManager.BATTERY_STATUS_CHARGING;
+        }
+        if (percent < 0) {
+            android.os.BatteryManager battery = getSystemService(android.os.BatteryManager.class);
+            if (battery != null) {
+                int value = battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                if (value >= 0 && value <= 100) percent = value;
+                charging = battery.isCharging();
+            }
+        }
+        return com.google.android.gms.tasks.Tasks.forResult(
+                new byte[]{(byte)percent, (byte)(charging ? 1 : 0)});
+    }
+
     @Override public void onMessageReceived(MessageEvent event) {
         if (!PATH.equals(event.getPath())) return;
         try {
