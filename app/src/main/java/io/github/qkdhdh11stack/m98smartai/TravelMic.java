@@ -8,7 +8,7 @@ import java.util.Arrays;
 
 /** One foreground sentence from the phone. Never started by the pocket service. */
 final class TravelMic {
-    interface Listener { void ready(); void recognizing(); void result(String text,String error); }
+    interface Listener { void ready(); void speechStarted(); void recognizing(); void result(String text,String error); }
     private volatile boolean cancelled;
     private volatile AudioRecord active;
     void cancel(){
@@ -58,7 +58,10 @@ final class TravelMic {
                     if(SystemClock.elapsedRealtime()-start>19000)break;
                     continue;
                 }
-                if(!heard&&prior!=null)data.write(prior);
+                if(!heard){
+                    listener.speechStarted();
+                    if(prior!=null)data.write(prior);
+                }
                 heard=true;data.write(chunk,0,count);
                 quiet=voiced?0:quiet+count;
                 if(quiet>=32000)break;

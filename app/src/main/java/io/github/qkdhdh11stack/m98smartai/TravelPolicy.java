@@ -11,6 +11,21 @@ final class TravelPolicy {
     static boolean pair(Set<String> models,String from,String to) {
         return ready(models,from) && ready(models,to);
     }
+    enum Change { KEEP, RESTART_MIC, WAIT_FOR_RESULT, RETRY_TEXT }
+    /** Retain a local turn through reconnection. Never run two recorders together. */
+    static Change connectionChange(boolean online,boolean localTurn,boolean translating,
+                                   boolean onlineMic,boolean heardSpeech) {
+        if(online || localTurn)return Change.KEEP;
+        if(translating)return Change.RETRY_TEXT;
+        if(!onlineMic)return Change.KEEP;
+        return heardSpeech?Change.WAIT_FOR_RESULT:Change.RESTART_MIC;
+    }
+    static String missing(Set<String> models,String from,String to) {
+        if(models==null||from.equals(to))return null;
+        if(!ready(models,from))return from;
+        if(!ready(models,to))return to;
+        return null;
+    }
     static String clean(String raw){
         String t=DialogueTranscript.clean(raw);
         if(t.matches("(?i)^[\\[\\(【<][^\\]\\)】>]{1,45}[\\]\\)】>]$"))return "";

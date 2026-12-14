@@ -24,6 +24,7 @@ final class Travel {
         }catch(RuntimeException unavailable){return false;}
     }
     static void weak(){fallbackUntil=android.os.SystemClock.elapsedRealtime()+90000L;}
+    static void reconnected(){fallbackUntil=0;}
     static boolean local(Context c){
         return forced(c)||!online(c,false)||android.os.SystemClock.elapsedRealtime()<fallbackUntil;
     }
@@ -52,15 +53,16 @@ final class Travel {
         Tasks.await(RemoteModelManager.getInstance().deleteDownloadedModel(model),25,TimeUnit.SECONDS);
     }
     static final class Text {
-        final String value; final boolean offline;
-        Text(String text,boolean onDevice){value=text;offline=onDevice;}
+        final String value; final boolean offline,card;
+        Text(String text,boolean onDevice){this(text,onDevice,false);}
+        Text(String text,boolean onDevice,boolean fixed){value=text;offline=onDevice;card=fixed;}
     }
     static String translateLocal(String input,String from,String to)throws Exception{
         if(input==null||input.trim().isEmpty()||input.length()>1600)throw new IOException("한 문장씩 말해 주세요.");
         if(from.equals(to))return input;
         Set<String> models=installed();
         for(String code:new String[]{from,to})if(!TravelPolicy.ready(models,code))
-            throw new IOException(name(code)+" 언어팩이 필요해요. 홈의 오프라인 통역에서 받아 주세요.");
+            throw new IOException(name(code)+" 언어팩이 필요해요. 대화 통역 오른쪽 위의 언어팩을 눌러 주세요.");
         Translator t=client(from,to);
         try {
             String answer=Tasks.await(t.translate(input.trim()),18,TimeUnit.SECONDS);
@@ -69,17 +71,26 @@ final class Travel {
         }finally{t.close();}
     }
     static Text translate(Context c,GeminiClient g,String value,String from,String to,boolean stayLocal)throws Exception{
+        return translate(c,g,value,from,to,stayLocal,()->true);
+    }
+    static Text translate(Context c,GeminiClient g,String value,String from,String to,boolean stayLocal,
+                          java.util.function.BooleanSupplier current)throws Exception{
+        if(!current.getAsBoolean())throw new java.util.concurrent.CancellationException();
         if(!stayLocal && !local(c) && g!=null && g.hasKey()){
             try{
                 String answer=from.equals("ko")&&!to.equals("ko") ? g.translateForSpeaking(value,to)
                         :g.translateToLanguage(value,name(to));
                 return new Text(answer,false);
-            }catch(Exception unavailable){weak();}
+            }catch(Exception unavailable){
+                if(!current.getAsBoolean())throw new java.util.concurrent.CancellationException();
+                if(online(c,false))weak();
+            }
         }
+        if(!current.getAsBoolean())throw new java.util.concurrent.CancellationException();
         try{return new Text(translateLocal(value,from,to),true);}
         catch(Exception missing){
             String card=TravelPhrases.find(value,from,to);
-            if(card!=null)return new Text(card,false);
+            if(card!=null)return new Text(card,false,true);
             throw missing;
         }
     }

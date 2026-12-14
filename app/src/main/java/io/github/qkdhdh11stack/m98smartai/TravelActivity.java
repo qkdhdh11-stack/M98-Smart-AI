@@ -39,7 +39,7 @@ public final class TravelActivity extends Activity {
         LinearLayout root=Mint.box(this,true);Mint.edges(this,root,17,8);
         LinearLayout top=Mint.box(this,false);
         top.addView(Mint.tool(this,"back","뒤로 가기",v->finish()),dp(44),dp(44));
-        TextView heading=Mint.text(this,"오프라인 통역",21,Mint.TEXT,true);heading.setGravity(Gravity.CENTER);
+        TextView heading=Mint.text(this,"언어팩 관리",21,Mint.TEXT,true);heading.setGravity(Gravity.CENTER);
         top.addView(heading,Mint.lp(0,-2,1));
         top.addView(Mint.tool(this,"help","이용 안내와 라이선스",v->info()),dp(44),dp(44));
         root.addView(top,-1,dp(62));
@@ -56,7 +56,7 @@ public final class TravelActivity extends Activity {
             message(checked?"통역과 안경 받아쓰기를 휴대폰에서 처리해요.":"연결이 끊기면 기기 내 통역을 사용해요.");
         });
         page.addView(toggle,Mint.gap(this,-1,dp(57),0,9));
-        text("인터넷이 끊기면 자동으로 전환해요. 신호가 약할 때는 위 스위치를 켜세요. AI 대화·사진 설명·날씨는 인터넷이 필요해요.",13,Mint.MUTED,false);
+        text("대화 통역에서 인터넷이 끊기면 저장된 언어팩을 자동으로 사용해요. 위 스위치를 켜면 연결 중에도 언어팩을 먼저 써요.",13,Mint.MUTED,false);
         all=action("여행 12개 언어 받기","download",true,v->{
             if(working.get()){stop=true;status="현재 작업을 마친 뒤 멈춰요.";render();return;}
             if(!Travel.online(this,true)){message("인터넷이 되는 Wi-Fi에 연결해 주세요.");return;}
@@ -209,7 +209,7 @@ public final class TravelActivity extends Activity {
         }).show();
     }
     private void info(){
-        StringBuilder s=new StringBuilder("언어팩을 받은 후 통역할 언어를 선택하세요.\n\n안경 뒷버튼이나 헤이 엘리스로 불러서 “통역 시작”이라고 말하면 상대방의 다음 한 문장을 한국어로 들려줘요. “물 한 잔 주세요. 이거 워치로 보내줘”라고 하면 내 말만 번역해 보내요.\n\n기기 안에서 음성은 Whisper로 받아쓰고 문장은 Google 번역을 사용해요. 기계 번역의 정확성과 신뢰성에 대한 명시적 또는 묵시적 보증은 없어요. 번역 오류가 있을 수 있어요.\nhttps://cloud.google.com/translate\nhttps://translate.google.com/\n\n");
+        StringBuilder s=new StringBuilder("여행 전에 필요한 언어팩을 받아 두세요. 대화 통역에서 언어를 고르고 통역 시작을 누르면 연결 상태에 따라 자동으로 전환돼요.\n\n안경 뒷버튼이나 헤이 엘리스로 불러서 “통역 시작”이라고 말하면 상대방의 다음 한 문장을 한국어로 들려줘요. “물 한 잔 주세요. 이거 워치로 보내줘”라고 하면 내 말만 번역해 보내요.\n\n기기 안에서 음성은 Whisper로 받아쓰고 문장은 Google 번역을 사용해요. 기계 번역의 정확성과 신뢰성에 대한 명시적 또는 묵시적 보증은 없어요. 번역 오류가 있을 수 있어요.\nhttps://cloud.google.com/translate\nhttps://translate.google.com/\n\n");
         try(BufferedReader in=new BufferedReader(new InputStreamReader(getAssets().open("whisper_licenses.txt"),"UTF-8"))){
             String l;while((l=in.readLine())!=null)s.append(l).append('\n');
         }catch(IOException ignored){}
@@ -217,7 +217,7 @@ public final class TravelActivity extends Activity {
         android.text.util.Linkify.addLinks(content,android.text.util.Linkify.WEB_URLS);
         content.setLinkTextColor(Mint.GREEN);content.setMovementMethod(LinkMovementMethod.getInstance());
         content.setPadding(dp(22),dp(15),dp(22),dp(18));ScrollView scroll=new ScrollView(this);scroll.addView(content);
-        new AlertDialog.Builder(this).setTitle("오프라인 사용 안내").setView(scroll).setPositiveButton("닫기",null).show();
+        new AlertDialog.Builder(this).setTitle("언어팩 사용 안내").setView(scroll).setPositiveButton("닫기",null).show();
     }
     @Override protected void onResume(){
         super.onResume();ui.post(tick);

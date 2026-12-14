@@ -99,10 +99,6 @@ public final class HomeActivity extends Activity {
         location=new LocationControls(this);
         navigation.addView(location.button,Mint.lp(0,-1,1));
         body.addView(navigation,Mint.gap(this,-1,dp(52),0,12));
-        android.widget.Button packs=Mint.action(this,"오프라인 통역  ·  여행 언어팩","download",false);
-        Mint.style(packs,"download",Mint.SOFT,Mint.GREEN,15,15);
-        packs.setOnClickListener(v->startActivity(new Intent(this,TravelActivity.class)));
-        body.addView(packs,Mint.gap(this,-1,dp(49),0,10));
         screen.addView(Mint.nav(this,-1),-1,-2);
         setContentView(screen);
     }

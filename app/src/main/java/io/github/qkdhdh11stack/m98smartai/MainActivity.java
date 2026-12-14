@@ -234,6 +234,7 @@ public class MainActivity extends Activity {
         targetLanguageSelector.setContentDescription("통역 언어 " + direction.targetName());
         if(mintSource!=null)mintSource.setText(direction.sourceName());
         if(mintTarget!=null)mintTarget.setText(direction.targetName());
+        renderInterpreterStatus();
     }
 
     private void saveDirection() {
@@ -266,7 +267,7 @@ public class MainActivity extends Activity {
         final int session = interpretationSession;
         main.postDelayed(() -> {
             if (session == interpretationSession && conversationInterpretMode && !disposed &&
-                    appForeground && incomingRecognizer == null && !translationInProgress)
+                    appForeground && controlsVisible && travelMic==null && incomingRecognizer == null && !translationInProgress)
                 startIncomingRecognition();
         }, delay);
     }
@@ -275,6 +276,18 @@ public class MainActivity extends Activity {
     private SpeechRecognizer incomingRecognizer;
     private TravelMic travelMic;
     private boolean localSentence;
+    private volatile int translationAttempt;
+    private TextView interpreterStatus;
+    private Set<String> languagePacks;
+    private int packRead;
+    private Boolean lastConnection;
+    private boolean heardOnlineSpeech;
+    private android.net.ConnectivityManager.NetworkCallback interpretationNetwork;
+    private final Runnable refreshConnection=this::connectionChanged;
+    private final Runnable missingSpeech=()->{
+        if(!disposed && controlsVisible && conversationInterpretMode && incomingRecognizer!=null
+                && heardOnlineSpeech && !Travel.online(this,false))retryListening(true);
+    };
     private boolean pendingInterpretPermission;
     private TextView translationResult;
     private Button translationButton;
@@ -1729,7 +1742,11 @@ public class MainActivity extends Activity {
         LinearLayout page=Mint.box(this,true);
         Mint.edges(this,page,Mint.compact(this)?13:18,8);
         LinearLayout head=Mint.box(this,false);
-        head.addView(Mint.tool(this,"back","뒤로 가기",v->finish()),dp(46),dp(46));
+        if(featureScreen==1){
+            LinearLayout back=Mint.box(this,false);
+            back.addView(Mint.tool(this,"back","뒤로 가기",v->finish()),dp(46),dp(46));
+            head.addView(back,dp(91),dp(46));
+        }else head.addView(Mint.tool(this,"back","뒤로 가기",v->finish()),dp(46),dp(46));
         TextView text=Mint.text(this,title,19,Mint.TEXT,true);
         text.setGravity(Gravity.CENTER);
         Mint.single(text,15,20);
@@ -1738,7 +1755,14 @@ public class MainActivity extends Activity {
             head.addView(Mint.tool(this,"picture","사진첩",v->{releaseHeldLink();Mint.open(this,7);}),dp(46),dp(46));
         else if(featureScreen==7)
             head.addView(Mint.tool(this,"refresh","사진 새로고침",v->refreshPhotoLibrary()),dp(46),dp(46));
-        else if(featureScreen==1||featureScreen==3)head.addView(Mint.tool(this,"download","오프라인 통역 언어팩",
+        else if(featureScreen==1){
+            Button packs=Mint.action(this,"언어팩","download",false);
+            Mint.style(packs,"download",Mint.CARD,Mint.GREEN,14,9);
+            packs.setContentDescription("언어팩 관리");
+            packs.setOnClickListener(v->openPacks());
+            head.addView(packs,dp(91),dp(46));
+        }
+        else if(featureScreen==3)head.addView(Mint.tool(this,"download","언어팩 관리",
                 v->startActivity(new Intent(this,TravelActivity.class))),dp(46),dp(46));
         else head.addView(Mint.tool(this,"help","안경 버튼 안내",v->Mint.help(this)),dp(46),dp(46));
         page.addView(head,-1,dp(Mint.compact(this)?55:62));
@@ -2026,7 +2050,7 @@ public class MainActivity extends Activity {
 
     private void showSplitInterpretationScreen() {
         LinearLayout page=splitPage("대화 통역");
-        LinearLayout inside=Mint.body(page,307);
+        LinearLayout inside=Mint.body(page,344);
         LinearLayout strip=bar(inside);
         Mint.detach(incomingLanguageSelector);
         styleLanguageSelector(incomingLanguageSelector);
@@ -2036,6 +2060,11 @@ public class MainActivity extends Activity {
         strip.addView(swap,dp(48),dp(48));
         targetLanguageSelector=new Spinner(this);
         strip.addView(targetLanguageSelector,Mint.lp(0,-1,1));
+        interpreterStatus=Mint.text(this,"통역 준비 중",14,Mint.HINT,true);
+        interpreterStatus.setGravity(Gravity.CENTER);
+        Mint.single(interpreterStatus,11,14);
+        interpreterStatus.setOnClickListener(v->openPacks());
+        inside.addView(interpreterStatus,Mint.gap(this,-1,dp(33),0,5));
         LinearLayout original=pane(inside,true,.47f);
         mintSource=caption(original,"mic",direction.sourceName(),Mint.GREEN);
         interpretationSourceView=reading(original,null,interpretationSources.length()==0?
@@ -2053,7 +2082,109 @@ public class MainActivity extends Activity {
             else startConversationMode(false);
         });
         page.addView(interpretationMainButton,Mint.gap(this,-1,dp(56),0,12));
-        note(page,"원문 칸을 눌러 직접 입력 · 오프라인은 Google 번역 사용");
+        note(page,"원문을 누르면 직접 입력 · 가운데 화살표로 방향 전환");
+    }
+
+    private void openPacks(){
+        stopConversationMode();
+        startActivity(new Intent(this,TravelActivity.class));
+    }
+
+    private void readPacks(){
+        if(interpreterStatus==null||!controlsVisible)return;
+        final int id=++packRead;
+        new Thread(()->{
+            Set<String> installed;
+            try{installed=Travel.installed();}catch(Exception unavailable){installed=null;}
+            final Set<String> result=installed;
+            main.post(()->{
+                if(disposed || !controlsVisible || id!=packRead)return;
+                languagePacks=result;
+                renderInterpreterStatus();
+            });
+        },"interpret-packs").start();
+    }
+
+    private void renderInterpreterStatus(){
+        if(interpreterStatus==null || disposed)return;
+        boolean current=travelMic!=null || translationInProgress;
+        boolean local=current?localSentence:Travel.local(this)||!gemini.hasKey()||
+                !SpeechRecognizer.isRecognitionAvailable(this);
+        String from=WatchLanguages.code(direction.from),to=WatchLanguages.code(direction.to);
+        String missing=TravelPolicy.missing(languagePacks,from,to);
+        String state=local?"오프라인":"온라인";
+        String detail=languagePacks==null?"언어팩 확인":missing!=null?
+                Travel.name(missing)+" 언어팩 필요":local?"저장한 언어팩 사용":"오프라인 준비됨";
+        if(from.equals(to))detail="서로 다른 언어를 선택해 주세요";
+        interpreterStatus.setText("●  "+state+"  ·  "+detail);
+        interpreterStatus.setTextColor(missing!=null||from.equals(to)?Mint.PEACH:local?Mint.GREEN:Mint.HINT);
+    }
+
+    private void observeConnection(){
+        if(interpreterStatus==null || interpretationNetwork!=null)return;
+        readPacks();
+        connectionChanged();
+        android.net.ConnectivityManager manager=getSystemService(android.net.ConnectivityManager.class);
+        interpretationNetwork=new android.net.ConnectivityManager.NetworkCallback(){
+            private void update(){
+                if(interpretationNetwork!=this || disposed)return;
+                main.removeCallbacks(refreshConnection);
+                main.postDelayed(refreshConnection,180L);
+            }
+            @Override public void onAvailable(android.net.Network n){update();}
+            @Override public void onLost(android.net.Network n){update();}
+            @Override public void onCapabilitiesChanged(android.net.Network n,android.net.NetworkCapabilities c){update();}
+        };
+        try{manager.registerDefaultNetworkCallback(interpretationNetwork,main);}
+        catch(RuntimeException unavailable){interpretationNetwork=null;}
+    }
+
+    private void stopObservingConnection(){
+        ++packRead;
+        if(interpretationNetwork!=null){
+            try{getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(interpretationNetwork);}
+            catch(RuntimeException ignored){}
+            interpretationNetwork=null;
+        }
+        main.removeCallbacks(refreshConnection);
+        main.removeCallbacks(missingSpeech);
+    }
+
+    private void connectionChanged(){
+        if(disposed||!controlsVisible||interpreterStatus==null)return;
+        boolean online=Travel.online(this,false);
+        boolean changed=lastConnection==null || lastConnection!=online;
+        if(online && Boolean.FALSE.equals(lastConnection))Travel.reconnected();
+        lastConnection=online;
+        renderInterpreterStatus();
+        if(!changed)return;
+        main.removeCallbacks(missingSpeech);
+        switch(TravelPolicy.connectionChange(online,localSentence,translationInProgress,
+                conversationInterpretMode && incomingRecognizer!=null,heardOnlineSpeech)){
+            case RESTART_MIC:
+                retryListening(false);
+                break;
+            case WAIT_FOR_RESULT:
+                // Let the current recognizer return a complete sentence. Never translate a partial guess.
+                main.postDelayed(missingSpeech,6000L);
+                break;
+            case RETRY_TEXT:
+                // Discard late callbacks from the network attempt; the text is already available.
+                ++translationAttempt;
+                translationInProgress=false;
+                localSentence=true;
+                translateText();
+                break;
+            default:break;
+        }
+    }
+    private void retryListening(boolean repeat){
+        releaseIncomingRecognizer();
+        if(!conversationInterpretMode||!controlsVisible)return;
+        if(repeat && interpretationSourceView!=null)
+            interpretationSourceView.setText("방금 한 문장을 다시 말해 주세요.");
+        scheduleConversationIdle();
+        listenAgain(350L);
     }
 
     private void setInterpretationButton(boolean active) {
@@ -2095,7 +2226,7 @@ public class MainActivity extends Activity {
             statusView.setPadding(dp(14),dp(13),dp(14),dp(13));
             statusView.setBackground(Mint.round(this,Mint.SOFT,17));
             content.addView(statusView,-1,-2);
-            Button travel=Mint.action(this,"오프라인 통역 · 여행 언어팩","download",false);
+            Button travel=Mint.action(this,"언어팩 관리","download",false);
             travel.setOnClickListener(v->startActivity(new Intent(this,TravelActivity.class)));
             content.addView(travel,Mint.gap(this,-1,dp(54),0,10));
             LinearLayout[] sections={settingsConnectionPanel,accountPanel,audioPanel,diagnosticsPanel};
@@ -2260,6 +2391,7 @@ public class MainActivity extends Activity {
     private void stopConversationMode() {
         ++conversationIdleGeneration;
         ++interpretationSession;
+        ++translationAttempt;
         if (conversationInterpretMode && speechOutput != null) speechOutput.stop();
         translationInProgress = false;
         if (translationButton != null) translationButton.setEnabled(true);
@@ -2274,6 +2406,7 @@ public class MainActivity extends Activity {
         if(travelMic!=null){travelMic.cancel();travelMic=null;}
         if(mintSource!=null)mintSource.setText(direction.sourceName());
         if (incomingRecognizer != null) releaseIncomingRecognizer();
+        renderInterpreterStatus();
     }
 
     private void appendConversationHistory(String foreign, String korean) {
@@ -2527,7 +2660,7 @@ public class MainActivity extends Activity {
     /** User-triggered local health report. Never include raw audio, photos or API key. */
     private String makeDiagnosticReport() {
         StringBuilder report = new StringBuilder();
-        report.append("AI안경 0.14.0 통합 진단\n");
+        report.append("AI안경 0.14.1 통합 진단\n");
         report.append("BLE MTU: ").append(negotiatedMtu).append('\n');
         report.append("Android SDK: ").append(Build.VERSION.SDK_INT).append('\n');
         report.append("Bluetooth 권한: ").append(hasBluetoothPermission() ? "허용" : "미허용").append('\n');
@@ -2866,6 +2999,7 @@ public class MainActivity extends Activity {
         }
         if(travelMic!=null)return;
         localSentence=Travel.local(this)||!gemini.hasKey()||!SpeechRecognizer.isRecognitionAvailable(this);
+        renderInterpreterStatus();
         if(localSentence){startLocalSentence();return;}
         int index = incomingLanguageSelector.getSelectedItemPosition();
         String lang = targetLanguageSelector != null ? direction.sourceTag() :
@@ -2874,6 +3008,8 @@ public class MainActivity extends Activity {
         try {
             final SpeechRecognizer recognizer = SpeechRecognizer.createSpeechRecognizer(this);
             incomingRecognizer = recognizer;
+            heardOnlineSpeech=false;
+            if(mintSource!=null)mintSource.setText(direction.sourceName()+" · 듣는 중");
             incomingMicButton.setEnabled(false);
             incomingMicButton.setText("🎙 듣는 중… 한 문장 말해 주세요");
             translationResult.setText("상대방 음성 기다리는 중 · " + lang);
@@ -2884,16 +3020,27 @@ public class MainActivity extends Activity {
                 @Override public void onReadyForSpeech(Bundle params) { log("상대방 음성인식 준비됨: " + lang); }
                 @Override public void onBeginningOfSpeech() {
                     if (!current()) return;
+                    heardOnlineSpeech=true;
                     if (conversationInterpretMode) pauseConversationIdle();
                 }
                 @Override public void onRmsChanged(float rmsdB) {}
                 @Override public void onBufferReceived(byte[] buffer) {}
-                @Override public void onEndOfSpeech() {}
+                @Override public void onEndOfSpeech() {
+                    if(!current() || Travel.online(MainActivity.this,false))return;
+                    main.removeCallbacks(missingSpeech);
+                    main.postDelayed(missingSpeech,1600L);
+                }
                 @Override public void onError(int error) {
                     if (!current()) return;
+                    boolean online=Travel.online(MainActivity.this,false);
+                    if(!online || error==SpeechRecognizer.ERROR_NETWORK || error==SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                            error==SpeechRecognizer.ERROR_SERVER || error==12 || error==13){
+                        if(online)Travel.weak();
+                        retryListening(heardOnlineSpeech);
+                        renderInterpreterStatus();
+                        return;
+                    }
                     releaseIncomingRecognizer();
-                    if(error==SpeechRecognizer.ERROR_NETWORK || error==SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
-                            error==SpeechRecognizer.ERROR_SERVER || error==12 || error==13)Travel.weak();
                     if (conversationInterpretMode && conversationIdleDeadline == Long.MAX_VALUE)
                         scheduleConversationIdle();
                     if (interpretationSourceView != null && interpretationSources.length() == 0)
@@ -2956,6 +3103,9 @@ public class MainActivity extends Activity {
             public void ready(){main.post(()->{
                 if(current()&&mintSource!=null)mintSource.setText(direction.sourceName()+" · 기기에서 듣는 중");
             });}
+            public void speechStarted(){main.post(()->{
+                if(current())pauseConversationIdle();
+            });}
             public void recognizing(){main.post(()->{
                 if(!current())return;
                 pauseConversationIdle();
@@ -2980,6 +3130,9 @@ public class MainActivity extends Activity {
         });
     }
     private void releaseIncomingRecognizer() {
+        main.removeCallbacks(missingSpeech);
+        heardOnlineSpeech=false;
+        if(mintSource!=null)mintSource.setText(direction.sourceName());
         if (incomingRecognizer != null) {
             SpeechRecognizer previous = incomingRecognizer;
             incomingRecognizer = null;
@@ -3000,8 +3153,11 @@ public class MainActivity extends Activity {
             return;
         }
         final String from=WatchLanguages.code(direction.from), to=WatchLanguages.code(direction.to);
+        final int attempt=++translationAttempt;
+        localSentence=localSentence || Travel.local(this) || !gemini.hasKey();
         final boolean stay=localSentence;
         translationInProgress = true;
+        renderInterpreterStatus();
         lastKoreanTranslation = "";
         if (shareTranslationButton != null) shareTranslationButton.setEnabled(false);
         translationButton.setEnabled(false);
@@ -3012,18 +3168,18 @@ public class MainActivity extends Activity {
         if (interpretationTargetView != null) interpretationTargetView.setText("번역 중…");
         new Thread(() -> {
             try {
-                Travel.Text output=Travel.translate(this,gemini,input,from,to,stay);
+                Travel.Text output=Travel.translate(this,gemini,input,from,to,stay,()->attempt==translationAttempt);
                 String translated=output.value;
                 main.post(() -> {
-                    if (disposed || session != interpretationSession) return;
+                    if (disposed || session != interpretationSession || attempt!=translationAttempt) return;
                     translationResult.setText(translated);
                     if(interpretationTargetView!=null)interpretationTargetView.setText(translated);
-                    if(mintTarget!=null)mintTarget.setText(targetName+(output.offline?" · Google 번역":""));
+                    if(mintTarget!=null)mintTarget.setText(targetName+(output.card?" · 여행 문장":output.offline?" · Google 번역":""));
                     lastKoreanTranslation = translated;
                     appendConversationHistory(input, translated);
                     if (shareTranslationButton != null) shareTranslationButton.setEnabled(true);
                     if (!interpretationMuted && speechOutput != null && speechOutput.isReady()) {
-                        speechOutput.speakInLanguage(translated, java.util.Locale.forLanguageTag(targetLocale),output.offline||stay);
+                        speechOutput.speakInLanguage(translated, java.util.Locale.forLanguageTag(targetLocale),output.offline||output.card||stay);
                     } else if (conversationInterpretMode) {
                         scheduleConversationIdle();
                     }
@@ -3032,7 +3188,7 @@ public class MainActivity extends Activity {
                 String reason = error.getMessage() == null ?
                         error.getClass().getSimpleName() : error.getMessage();
                 main.post(() -> {
-                    if (!disposed && session == interpretationSession) {
+                    if (!disposed && session == interpretationSession && attempt==translationAttempt) {
                         translationResult.setText("번역 실패: " + reason);
                         if (interpretationTargetView != null)
                             interpretationTargetView.setText(Travel.error(error));
@@ -3041,8 +3197,9 @@ public class MainActivity extends Activity {
                 });
             } finally {
                 main.post(() -> {
-                    if (disposed || session != interpretationSession) return;
+                    if (disposed || session != interpretationSession || attempt!=translationAttempt) return;
                     translationInProgress = false;
+                    renderInterpreterStatus();
                     if (translationButton != null) translationButton.setEnabled(true);
                     if (conversationInterpretMode && (lastKoreanTranslation.isEmpty() || interpretationMuted
                             || speechOutput == null || !speechOutput.isReady())) {
@@ -4021,6 +4178,7 @@ public class MainActivity extends Activity {
             changeDirection(InterpretationDirection.restore(p.getString(PocketMode.WATCH_LANG,null),
                     p.getInt("interpret_source",-1),p.getInt("interpret_target",-1)));
         }
+        if(featureScreen==1)observeConnection();
         if(featureScreen==3 && outboundLanguageSelector!=null){
             String key=PocketMode.prefs(this).getString(PocketMode.WATCH_LANG,"ja");
             int position=java.util.Arrays.asList(WatchLanguages.CODES).indexOf(key);
@@ -4034,7 +4192,10 @@ public class MainActivity extends Activity {
         mediaKeys.close();
         releaseHeldLink();
         if (sharedDialogue) { super.onPause(); return; }
-        if(travelMic!=null)stopConversationMode();
+        if(featureScreen==1){
+            stopObservingConnection();
+            if(conversationInterpretMode)stopConversationMode();
+        }else if(travelMic!=null)stopConversationMode();
         // Return ownership from settings, gallery or translation while still visible.
         if (PocketMode.enabled(this) && hasBluetoothPermission() && !photoBusy) {
             PocketMode.ensure(this);
