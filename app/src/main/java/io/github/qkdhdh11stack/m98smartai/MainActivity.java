@@ -133,8 +133,7 @@ public class MainActivity extends Activity {
         if (phase == PocketMode.IDLE && !PocketMode.READY.equals(message))
             aiQuestionView.setText(message);
         talkButton.setEnabled(PocketMode.available());
-        talkButton.setText(phase == PocketMode.IDLE ? "🎙  AI 대화 시작" :
-                phase == PocketMode.HEARING ? "■  질문 끝내기" : "■  AI 중지");
+        renderTalk(phase,PocketMode.available());
     }
     private final GlassesMediaKeys mediaKeys = new GlassesMediaKeys();
     private boolean aiFollowUpEnabled;
@@ -233,6 +232,8 @@ public class MainActivity extends Activity {
         targetLanguageSelector.setOnItemSelectedListener(listener);
         incomingLanguageSelector.setContentDescription("듣는 언어 " + direction.sourceName());
         targetLanguageSelector.setContentDescription("통역 언어 " + direction.targetName());
+        if(mintSource!=null)mintSource.setText(direction.sourceName());
+        if(mintTarget!=null)mintTarget.setText(direction.targetName());
     }
 
     private void changeDirection(InterpretationDirection next) {
@@ -349,6 +350,10 @@ public class MainActivity extends Activity {
         speechOutput = new SpeechOutput(this, message -> {
             if (disposed) return;
             log(message);
+            if(featureScreen==4){
+                if("AI 음성 재생 시작".equals(message))photoAudio(true);
+                else if("AI 음성 재생 완료".equals(message)||"TTS 재생 중 오류".equals(message))photoAudio(false);
+            }
             if ("AI 음성 재생 시작".equals(message) && featureScreen == 0) {
                 aiSpeechPlaying = true;
                 if (talkButton != null) talkButton.setText("■  답변 중지");
@@ -397,7 +402,8 @@ public class MainActivity extends Activity {
         b.setGravity(Gravity.CENTER);
         b.setMinHeight(dp(52));
         b.setPadding(dp(14), dp(12), dp(14), dp(12));
-        b.setBackground(rounded(Color.rgb(34, 39, 51), dp(16)));
+        b.setBackgroundTintList(null);
+        b.setBackground(Mint.surface(this,Mint.RAIL,16));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.bottomMargin = dp(9);
         parent.addView(b, params);
@@ -409,7 +415,7 @@ public class MainActivity extends Activity {
         b.setTextSize(17f);
         b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         b.setMinHeight(dp(64));
-        b.setBackground(rounded(color, dp(18)));
+        b.setBackground(Mint.surface(this,Mint.SOFT,18));
     }
 
     private int dp(int value) {
@@ -428,12 +434,12 @@ public class MainActivity extends Activity {
         toggle.setAllCaps(false);
         toggle.setTextSize(15);
         toggle.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        toggle.setTextColor(Color.rgb(223, 228, 237));
-        toggle.setBackground(rounded(Color.rgb(33, 37, 46), dp(14)));
+        toggle.setTextColor(Mint.TEXT);
+        toggle.setBackground(Mint.surface(this,Mint.CARD,14));
         LinearLayout contents = new LinearLayout(this);
         contents.setOrientation(LinearLayout.VERTICAL);
         contents.setPadding(dp(12), dp(8), dp(12), dp(12));
-        contents.setBackground(rounded(Color.rgb(22, 24, 30), dp(14)));
+        contents.setBackground(rounded(0xff14212a, dp(14)));
         contents.setVisibility(initiallyOpen ? View.VISIBLE : View.GONE);
         parent.addView(contents, new LinearLayout.LayoutParams(-1, -2));
         toggle.setText((initiallyOpen ? "▾  " : "▸  ") + label);
@@ -785,7 +791,7 @@ public class MainActivity extends Activity {
         screenRoot = root;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(18), dp(18), dp(24));
-        root.setBackgroundColor(Color.rgb(9, 10, 13));
+        root.setBackgroundColor(Mint.BG);
 
         screenBackButton = button("←", root);
         screenBackButton.setAllCaps(false);
@@ -802,13 +808,13 @@ public class MainActivity extends Activity {
         screenBackButton.setOnClickListener(v -> finish());
         screenTitle = new TextView(this);
         screenTitle.setTextSize(25);
-        screenTitle.setTextColor(Color.rgb(223, 228, 237));
+        screenTitle.setTextColor(Mint.TEXT);
         screenTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         screenTitle.setPadding(dp(4), dp(8), dp(4), dp(14));
         root.addView(screenTitle);
         TextView header = new TextView(this);
         header.setText("AI안경");
-        header.setTextColor(Color.rgb(223, 228, 237));
+        header.setTextColor(Mint.TEXT);
         header.setTextSize(29f);
         header.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -816,7 +822,7 @@ public class MainActivity extends Activity {
 
         TextView tagline = new TextView(this);
         tagline.setText("헤이 엘리스  ·  내 손안의 AI 비서");
-        tagline.setTextColor(Color.rgb(165, 172, 187));
+        tagline.setTextColor(Mint.MUTED);
         tagline.setTextSize(14f);
         root.addView(tagline, new LinearLayout.LayoutParams(-1, dp(36)));
 
@@ -824,7 +830,7 @@ public class MainActivity extends Activity {
         statusView.setText("연결되지 않음");
         statusView.setTextSize(16f);
         statusView.setPadding(dp(14), dp(14), dp(14), dp(14));
-        statusView.setTextColor(Color.rgb(223, 228, 237));
+        statusView.setTextColor(Mint.TEXT);
         statusView.setBackground(rounded(Color.rgb(27, 33, 42), dp(16)));
         root.addView(statusView, new LinearLayout.LayoutParams(-1, -2));
 
@@ -836,7 +842,7 @@ public class MainActivity extends Activity {
 
         reconnectToggle = new CheckBox(this);
         reconnectToggle.setText("연결이 끊기면 다시 연결");
-        reconnectToggle.setTextColor(Color.rgb(223, 228, 237));
+        reconnectToggle.setTextColor(Mint.TEXT);
         reconnectToggle.setChecked(true);
         reconnectToggle.setOnCheckedChangeListener((button, checked) -> {
             if (!checked) {
@@ -854,7 +860,7 @@ public class MainActivity extends Activity {
         });
         keepBackgroundToggle = new CheckBox(this);
         keepBackgroundToggle.setText("휴대폰 재시작·백그라운드에서 안경 자동 연결 (알림 표시)");
-        keepBackgroundToggle.setTextColor(Color.rgb(223, 228, 237));
+        keepBackgroundToggle.setTextColor(Mint.TEXT);
         keepBackgroundToggle.setChecked(getSharedPreferences(
                 GlassesBackgroundService.PREFS, MODE_PRIVATE).getBoolean(
                 GlassesBackgroundService.KEY_KEEP, true));
@@ -871,7 +877,7 @@ public class MainActivity extends Activity {
         TextView callout = new TextView(this);
         callout.setText("말 걸기");
         callout.setTextSize(18);
-        callout.setTextColor(Color.rgb(223, 228, 237));
+        callout.setTextColor(Mint.TEXT);
         callout.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         callout.setPadding(0, dp(20), 0, dp(6));
         root.addView(callout);
@@ -909,7 +915,7 @@ public class MainActivity extends Activity {
         promptLabel.setVisibility(View.GONE);
         promptLabel.setTextSize(17f);
         promptLabel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        promptLabel.setTextColor(Color.rgb(165, 172, 187));
+        promptLabel.setTextColor(Mint.MUTED);
         promptLabel.setPadding(dp(10), dp(18), dp(6), dp(12));
         root.addView(promptLabel);
         promptInput = new EditText(this);
@@ -947,7 +953,7 @@ public class MainActivity extends Activity {
         translationPanel = collapsibleSection(root, "여행 번역 · 한국어로 듣기", false);
         translationInfo = new TextView(this);
         translationInfo.setText("말하는 내용을 한국어로");
-        translationInfo.setTextColor(Color.rgb(165, 172, 187));
+        translationInfo.setTextColor(Mint.MUTED);
         translationPanel.addView(translationInfo);
         translationInput = new EditText(this);
         translationInput.setHint("예: Where is the nearest station?");
@@ -957,7 +963,7 @@ public class MainActivity extends Activity {
         translationInput.setOnFocusChangeListener(scrollAboveKeyboard);
         incomingHelp = new TextView(this);
         incomingHelp.setText("음성 통역");
-        incomingHelp.setTextColor(Color.rgb(165, 172, 187));
+        incomingHelp.setTextColor(Mint.MUTED);
         translationPanel.addView(incomingHelp);
         incomingLanguageSelector = new Spinner(this);
         incomingLanguageSelector.setAdapter(new ArrayAdapter<String>(
@@ -986,7 +992,7 @@ public class MainActivity extends Activity {
         conversationHistoryView = new TextView(this);
         conversationHistoryView.setTextSize(17f);
         conversationHistoryView.setPadding(dp(12), dp(12), dp(12), dp(12));
-        conversationHistoryView.setTextColor(Color.rgb(223, 228, 237));
+        conversationHistoryView.setTextColor(Mint.TEXT);
         conversationHistoryView.setText(conversationHistory.length() == 0
                 ? "통역 내용이 여기에 표시돼." : conversationHistory.toString());
         conversationHistoryScroll.addView(conversationHistoryView);
@@ -1002,7 +1008,7 @@ public class MainActivity extends Activity {
         translationButton.setOnClickListener(v -> translateText());
         translationResult = new TextView(this);
         translationResult.setText("한국어 번역 결과가 여기에 표시돼.");
-        translationResult.setTextColor(Color.rgb(223, 228, 237));
+        translationResult.setTextColor(Mint.TEXT);
         translationResult.setPadding(dp(8), dp(8), dp(8), dp(8));
         translationPanel.addView(translationResult);
         shareTranslationButton = button("⌚ 워치로 보내기", translationPanel);
@@ -1029,7 +1035,7 @@ public class MainActivity extends Activity {
         outboundPanelRoot = outboundPanel;
         outboundInfo = new TextView(this);
         outboundInfo.setText("내 말을 현지어로");
-        outboundInfo.setTextColor(Color.rgb(165, 172, 187));
+        outboundInfo.setTextColor(Mint.MUTED);
         outboundPanel.addView(outboundInfo);
         outboundLanguageSelector = new Spinner(this);
         String[] languages = {"일본어", "영어", "중국어", "베트남어", "태국어"};
@@ -1058,7 +1064,7 @@ public class MainActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit().putBoolean("watch_send_opt_in", checked).apply();
             log(checked ? "내 말 워치 전송 사용" : "내 말 워치 전송 꺼짐 · 일반 AI 대화 유지");
         });
-        autoWatchSpeakCheck.setTextColor(Color.rgb(223, 228, 237));
+        autoWatchSpeakCheck.setTextColor(Mint.TEXT);
         outboundPanel.addView(autoWatchSpeakCheck);
         outboundInput = new EditText(this);
         outboundInput.setHint("예: 가장 가까운 지하철역이 어디예요?");
@@ -1079,12 +1085,12 @@ public class MainActivity extends Activity {
         glassesToWatchButton.setOnClickListener(v -> speakRecordedGlassesOnWatch());
         clipHelp = new TextView(this);
         clipHelp.setText("");
-        clipHelp.setTextColor(Color.rgb(165, 172, 187));
+        clipHelp.setTextColor(Mint.MUTED);
         outboundPanel.addView(clipHelp);
 
         outboundResult = new TextView(this);
         outboundResult.setText("번역 결과");
-        outboundResult.setTextColor(Color.rgb(223, 228, 237));
+        outboundResult.setTextColor(Mint.TEXT);
         outboundResult.setTextSize(16f);
         outboundResult.setTextIsSelectable(true);
         outboundResult.setPadding(dp(10), dp(12), dp(10), dp(12));
@@ -1102,7 +1108,7 @@ public class MainActivity extends Activity {
         });
         watchHelp = new TextView(this);
         watchHelp.setText("");
-        watchHelp.setTextColor(Color.rgb(165, 172, 187));
+        watchHelp.setTextColor(Mint.MUTED);
         outboundPanel.addView(watchHelp);
         repeatForeign = button("다시 듣기", outboundPanel);
         repeatForeign.setOnClickListener(v -> {
@@ -1118,7 +1124,7 @@ public class MainActivity extends Activity {
         Button inspectButton = button("통합 진단 실행 (개인정보 미포함)", diagnosticsPanel);
         diagnosticsView = new TextView(this);
         diagnosticsView.setText("통합 테스트 준비 상태를 확인할 수 있어.");
-        diagnosticsView.setTextColor(Color.rgb(223, 228, 237));
+        diagnosticsView.setTextColor(Mint.TEXT);
         diagnosticsView.setTextIsSelectable(true);
         diagnosticsView.setPadding(dp(10), dp(12), dp(10), dp(12));
         diagnosticsPanel.addView(diagnosticsView);
@@ -1176,7 +1182,7 @@ public class MainActivity extends Activity {
 
         photoLibraryStatus = new TextView(this);
         photoLibraryStatus.setText("사진 불러오는 중");
-        photoLibraryStatus.setTextColor(Color.rgb(165, 172, 187));
+        photoLibraryStatus.setTextColor(Mint.MUTED);
         photosPanel.addView(photoLibraryStatus);
         photoLibraryList = new LinearLayout(this);
         photoLibraryList.setOrientation(LinearLayout.VERTICAL);
@@ -1186,7 +1192,6 @@ public class MainActivity extends Activity {
         photoWifiButton = button(GET_ORIGINAL, photosPanel);
         photoWifiButton.setAllCaps(false);
         photoWifiButton.setOnClickListener(v -> beginPhoto(false));
-        refreshPhotoLibrary();
 
         photoButton = button("안경으로 사진 촬영", photosPanel);
         primaryButton(photoButton, Color.rgb(112, 60, 80));
@@ -1195,6 +1200,7 @@ public class MainActivity extends Activity {
         photoPickerButton = button("휴대폰 사진 고르기", photosPanel);
         photoPickerButton.setOnClickListener(v -> {
             releaseHeldLink();
+            if (photoSpeaking && speechOutput!=null) { speechOutput.stop(); photoAudio(false); }
             Intent picker = new Intent(Intent.ACTION_GET_CONTENT);
             picker.setType("image/*");
             picker.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1213,14 +1219,19 @@ public class MainActivity extends Activity {
 
         photoStatus = new TextView(this);
         photoStatus.setText("사진을 선택해 줘.");
-        photoStatus.setTextColor(Color.rgb(165, 172, 187));
+        photoStatus.setTextColor(Mint.MUTED);
         photosPanel.addView(photoStatus);
 
         photoAnalyzeButton = button("✨ AI로 사진 설명 듣기", photosPanel);
         primaryButton(photoAnalyzeButton, Color.rgb(65, 78, 124));
         photoAnalyzeButton.setEnabled(false);
         photoAnalyzeButton.setVisibility(View.GONE);
-        photoAnalyzeButton.setOnClickListener(v -> describeSelectedPhoto());
+        photoAnalyzeButton.setOnClickListener(v -> {
+            if (photoSpeaking && speechOutput!=null) {
+                speechOutput.stop();
+                photoAudio(false);
+            } else describeSelectedPhoto();
+        });
         photoAnswerView = new TextView(this);
         photoAnswerView.setTextSize(16f);
         photoAnswerView.setTextColor(Color.rgb(230, 234, 241));
@@ -1242,7 +1253,7 @@ public class MainActivity extends Activity {
         });
         TextView gainLabel = new TextView(this);
         gainLabel.setText("재생 음량 증폭 (자동 클리핑 방지)");
-        gainLabel.setTextColor(Color.rgb(165, 172, 187));
+        gainLabel.setTextColor(Mint.MUTED);
         diagnosticsPanel.addView(gainLabel);
         volumeSelector = new Spinner(this);
         ArrayAdapter<String> volumeOptions = new ArrayAdapter<>(this,
@@ -1306,7 +1317,7 @@ public class MainActivity extends Activity {
         audioRouteView = new TextView(this);
         audioRouteView.setText("휴대폰 오디오 출력 장치 확인 중...");
         audioRouteView.setTextSize(14f);
-        audioRouteView.setTextColor(Color.rgb(223, 228, 237));
+        audioRouteView.setTextColor(Mint.TEXT);
         audioPanel = collapsibleSection(root, "소리 설정", false);
         audioPanel.addView(audioRouteView);
 
@@ -1336,18 +1347,18 @@ public class MainActivity extends Activity {
         conversationView.setPadding(dp(12), dp(16), dp(12), dp(16));
         conversationView.setTextSize(16f);
         conversationView.setBackground(rounded(Color.rgb(24, 27, 36), dp(16)));
-        conversationView.setTextColor(Color.rgb(223, 228, 237));
+        conversationView.setTextColor(Mint.TEXT);
         root.addView(conversationView, new LinearLayout.LayoutParams(-1, -2));
         setControlsEnabled(false);
 
         TextView logTitle = new TextView(this);
         logTitle.setText("BLE 통신 로그 (오디오 원본 미저장)");
-        logTitle.setTextColor(Color.rgb(165, 172, 187));
+        logTitle.setTextColor(Mint.MUTED);
         diagnosticsPanel.addView(logTitle);
 
         logScroll = new ScrollView(this);
         logView = new TextView(this);
-        logView.setTextColor(Color.rgb(223, 228, 237));
+        logView.setTextColor(Mint.TEXT);
         logView.setTextSize(12);
         logView.setPadding(6, 6, 6, 6);
         logScroll.addView(logView);
@@ -1445,88 +1456,106 @@ public class MainActivity extends Activity {
     }
 
     private void refreshPhotoLibrary() {
-        if (photoLibraryList == null || photoLibraryStatus == null) return;
+        if (photoLibraryList==null || featureScreen!=7 || disposed) return;
+        final int seq=++libraryGeneration;
         photoLibraryList.removeAllViews();
-        java.io.File[] photos = photoLibrary.list();
-        photoLibraryStatus.setText("휴대폰에 저장된 사진 " + photos.length + "장 · 최근 30장 표시");
-        for (int index = 0; index < Math.min(photos.length, 30); index++) {
-            java.io.File file = photos[index];
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.HORIZONTAL);
-            item.setGravity(Gravity.CENTER_VERTICAL);
-            item.setPadding(0, dp(4), 0, dp(4));
-            ImageView thumbnail = new ImageView(this);
-            thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            BitmapFactory.Options options = new BitmapFactory.Options();
-            options.inSampleSize = 8;
-            Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
-            if (bitmap != null) thumbnail.setImageBitmap(bitmap);
-            item.addView(thumbnail, new LinearLayout.LayoutParams(dp(64), dp(64)));
-            Button select = new Button(this);
-            String display = file.getName().substring(0, 15).replace('_', ' ');
-            select.setText(display + " · 보기");
-            select.setAllCaps(false);
-            select.setTextSize(13f);
-            select.setOnClickListener(v -> {
-                new Thread(() -> {
-                    try {
-                        byte[] stored = photoLibrary.read(file.getName());
-                        BitmapFactory.Options opts = new BitmapFactory.Options();
-                        opts.inSampleSize = 2;
-                        Bitmap full = BitmapFactory.decodeByteArray(stored, 0, stored.length, opts);
-                        main.post(() -> {
-                            if (disposed) return;
-                            if (featureScreen == 7) {
-                                showPhotoFullscreen(stored);
-                                return;
-                            }
-                            selectedJpeg = stored;
-                            photoAnswerView.setVisibility(View.VISIBLE);
-                            if (featureScreen == 4) photoAnswerView.setText("아래 버튼을 누르면 사진을 설명해 줄게.");
-                            photoPreview.setImageBitmap(full);
-                            photoStatus.setText("저장된 안경 사진 선택됨 · " + file.getName());
-                            photoAnalyzeButton.setEnabled(!visionInProgress);
-                            if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
-                        });
-                    } catch (Exception e) {
-                        main.post(() -> { if (!disposed) log("저장 사진 열기 실패: " + e.getMessage()); });
-                    }
-                }, "glasses-photo-load").start();
-            });
-            item.addView(select, new LinearLayout.LayoutParams(0, dp(64), 1f));
-            Button save = new Button(this);
-            save.setText("저장");
-            save.setContentDescription("이 사진을 휴대폰 갤러리에 저장");
-            save.setAllCaps(false);
-            save.setTextSize(12f);
-            save.setOnClickListener(v -> saveLibraryPhotoToPhone(file));
-            item.addView(save, new LinearLayout.LayoutParams(dp(64), dp(64)));
-            Button remove = new Button(this);
-            remove.setText("삭제");
-            remove.setAllCaps(false);
-            remove.setTextSize(12f);
-            remove.setOnClickListener(v -> new AlertDialog.Builder(this)
-                    .setTitle("사진 삭제")
-                    .setMessage("이 안경 사진 원본을 휴대폰 보관함에서 영구 삭제할까?")
-                    .setNegativeButton("취소", null)
-                    .setPositiveButton("삭제", (dialog, which) -> {
-                        new Thread(() -> {
-                            boolean success = photoLibrary.delete(file.getName());
-                            main.post(() -> {
-                                if (disposed) return;
-                                if (success) {
-                                    selectedJpeg = null;
-                                    photoPreview.setImageDrawable(null);
-                                    photoAnalyzeButton.setEnabled(false);
-                                    photoStatus.setText("선택한 사진을 삭제했어.");
-                                    refreshPhotoLibrary();
-                                } else log("사진 삭제 실패 · 다시 시도해 줘.");
-                            });
-                        }, "glasses-photo-delete").start();
-                    }).show());
-            item.addView(remove, new LinearLayout.LayoutParams(dp(75), dp(64)));
-            photoLibraryList.addView(item);
+        java.io.File[] photos=photoLibrary.list();
+        int count=Math.min(photos.length,30);
+        photoLibraryStatus.setText(count==0?"아직 저장한 사진이 없어요.":
+                "저장한 사진 "+photos.length+"장"+(photos.length>30?" · 최근 30장":""));
+        LinearLayout line=null;
+        final ImageView[] thumbs=new ImageView[count];
+        for (int n=0;n<count;n++){
+            if(n%2==0){
+                line=Mint.box(this,false);
+                photoLibraryList.addView(line,Mint.gap(this,-1,-2,0,10));
+            } else line.addView(new View(this),dp(10),1);
+            java.io.File file=photos[n];
+            LinearLayout tile=Mint.box(this,true);
+            tile.setBackground(Mint.surface(this,Mint.CARD,16));
+            tile.setClipToOutline(true);
+            tile.setFocusable(true);
+            ImageView image=new ImageView(this);
+            thumbs[n]=image;
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            tile.addView(image,-1,dp(Math.max(96,Math.min(182,
+                    (getResources().getConfiguration().screenWidthDp-46)*3/8))));
+            String when=new java.text.SimpleDateFormat("MM.dd   HH:mm",java.util.Locale.KOREA)
+                    .format(new java.util.Date(file.lastModified()));
+            TextView text=Mint.text(this,when,13,Mint.HINT,true);
+            text.setGravity(Gravity.CENTER);
+            tile.addView(text,-1,dp(38));
+            tile.setContentDescription(when+" 안경 사진 메뉴");
+            tile.setOnClickListener(v->photoMenu(file));
+            line.addView(tile,Mint.lp(0,-2,1));
+            if(n%2==0&&n==count-1){
+                line.addView(new View(this),dp(10),1);
+                line.addView(new View(this),Mint.lp(0,1,1));
+            }
         }
+        if (count>0) new Thread(()->{
+            BitmapFactory.Options o=new BitmapFactory.Options();
+            o.inSampleSize=8;
+            for(int n=0;n<count && seq==libraryGeneration && !disposed;n++){
+                int index=n;
+                Bitmap thumb=BitmapFactory.decodeFile(photos[n].getAbsolutePath(),o);
+                if(thumb!=null)main.post(()->{
+                    if(!disposed && seq==libraryGeneration) thumbs[index].setImageBitmap(thumb);
+                });
+            }
+        },"mint-gallery").start();
+    }
+    private volatile int libraryGeneration;
+
+    private void photoMenu(java.io.File file) {
+        new AlertDialog.Builder(this).setTitle("안경 사진")
+                .setItems(new String[]{"크게 보기","AI 사진 설명 열기","휴대폰 갤러리에 저장","삭제"},(d,choice)->{
+                    if(choice==0)openSavedOriginal(file.getName());
+                    else if(choice==1)startActivity(new Intent(this,MainActivity.class)
+                            .putExtra("feature",4).putExtra("saved_original",file.getName()));
+                    else if(choice==2)saveLibraryPhotoToPhone(file);
+                    else new AlertDialog.Builder(this).setTitle("사진 삭제")
+                            .setMessage("이 사진을 앱 사진첩에서 삭제할까요?")
+                            .setNegativeButton("취소",null)
+                            .setPositiveButton("삭제",(dialog,which)->{
+                                new Thread(()->{
+                                    boolean ok=photoLibrary.delete(file.getName());
+                                    main.post(()->{
+                                        if(disposed)return;
+                                        photoStatus.setText(ok?"사진을 삭제했어요.":"사진을 삭제하지 못했어요.");
+                                        refreshPhotoLibrary();
+                                    });
+                                },"mint-delete").start();
+                            }).show();
+                }).show();
+    }
+    private void openSavedOriginal(String name) {
+        final int token=photoGeneration;
+        if(featureScreen==4)setPhotoBusy(true);
+        new Thread(()->{
+            try {
+                byte[] jpg=photoLibrary.read(name);
+                BitmapFactory.Options opts=new BitmapFactory.Options();
+                opts.inSampleSize=4;
+                Bitmap preview=BitmapFactory.decodeByteArray(jpg,0,jpg.length,opts);
+                if(preview==null)throw new java.io.IOException();
+                main.post(()->{
+                    if (disposed || isFinishing())return;
+                    if(featureScreen==7){ showPhotoFullscreen(jpg); return; }
+                    if(token!=photoGeneration){setPhotoBusy(false);return;}
+                    showPhoto(jpg,preview,false);
+                    setPhotoBusy(false);
+                    photoStatus.setText("사진첩에서 선택한 원본");
+                    photoAnswerView.setText("아래 버튼을 누르면 이 사진을 설명할게요.");
+                });
+            } catch(Exception unavailable) {
+                main.post(()->{
+                    if(disposed)return;
+                    if(featureScreen==4)setPhotoBusy(false);
+                    photoStatus.setText("사진을 열 수 없어요.");
+                });
+            }
+        },"mint-original").start();
     }
 
     /** User-initiated export of a stored JPEG to the public phone gallery.
@@ -1626,6 +1655,15 @@ public class MainActivity extends Activity {
     }
 
     private void showRequestedFeature() {
+        switch (featureScreen) {
+            case 0: showSplitAiScreen(); return;
+            case 1: showSplitInterpretationScreen(); return;
+            case 3: showSplitWatchSendScreen(); return;
+            case 4: showSplitPhotoScreen(); return;
+            case 6: showSettingsOrGallery(false); return;
+            case 7: showSettingsOrGallery(true); return;
+            default: break;
+        }
         String[] labels = {"AI 대화", "대화 통역", "실시간 통역",
                 "워치 전송", "AI 사진 설명", "안경 연결", "설정", "사진첩"};
         int screen = Math.max(0, Math.min(featureScreen, labels.length - 1));
@@ -1671,175 +1709,144 @@ public class MainActivity extends Activity {
             View toggle = screenRoot.getChildAt(screenRoot.indexOfChild(selectedPanel) - 1);
             toggle.setVisibility(View.GONE);
         }
-        if (screen == 0) {
-            showSplitAiScreen();
-            return;
-        }
-        if (screen == 3) {
-            showSplitWatchSendScreen();
-            return;
-        }
-        if (screen == 1) {
-            showSplitInterpretationScreen();
-            return;
-        }
-        if (screen == 4) {
-            showSplitPhotoScreen();
-            return;
-        }
-        if (screen == 1 || screen == 2) {
-            // Do not show both translators at once: the chosen mode is the only start button.
-            if (conversationModeButton != null)
-                conversationModeButton.setVisibility(screen == 1 ? View.VISIBLE : View.GONE);
-            if (broadcastModeButton != null)
-                broadcastModeButton.setVisibility(screen == 2 ? View.VISIBLE : View.GONE);
-        }
-        if (screen == 6) {
-            // Show four plain setting rows. Only the tapped section expands.
-            for (LinearLayout panel : new LinearLayout[] {
-                    settingsConnectionPanel, accountPanel, audioPanel, diagnosticsPanel}) {
-                panel.setVisibility(View.GONE);
-                int index = screenRoot.indexOfChild(panel);
-                if (index > 0) screenRoot.getChildAt(index - 1).setVisibility(View.VISIBLE);
-            }
-        }
-        // Consumer-first UI inspired by wearable companion apps:
-        // key action, result, history; lengthy help and developer options live in Settings.
-        if (screen == 1 || screen == 2) {
-            // Keep language, active mode button, live result and transcription history.
-            translationInfo.setVisibility(View.GONE);
-            incomingHelp.setVisibility(View.GONE);
-            translationInput.setVisibility(View.GONE);
-            incomingMicButton.setVisibility(View.GONE);
-            translationButton.setVisibility(View.GONE);
-            translationResult.setVisibility(View.GONE);
-            shareTranslationButton.setVisibility(View.GONE);
-        } else if (screen == 3) {
-            outboundInfo.setVisibility(View.GONE);
-            clipHelp.setVisibility(View.GONE);
-            watchHelp.setVisibility(View.GONE);
-            glassesToWatchButton.setVisibility(View.GONE);
-            autoWatchSpeakCheck.setVisibility(View.GONE);
-            // One primary action: translate the currently typed Korean and send it.
-            // Hide the old second-send action to avoid a confusing two-step flow.
-            watchSpeak.setVisibility(View.GONE);
-            repeatForeign.setVisibility(View.GONE);
-        } else if (screen == 4) {
-            photoLibraryHeading.setVisibility(View.GONE);
-            photoLibraryStatus.setVisibility(View.GONE);
-            photoLibraryList.setVisibility(View.GONE);
-            photoGalleryRefresh.setVisibility(View.GONE);
-            photoClearButton.setVisibility(View.GONE);
-        } else if (screen == 7) {
-            photoButton.setVisibility(View.GONE);
-            photoPickerButton.setVisibility(View.GONE);
-            photoPreview.setVisibility(View.GONE);
-            photoStatus.setVisibility(View.VISIBLE);
-            photoStatus.setText("안경에서 최근 원본 한 장을 가져올 수 있어.");
-            photoAnalyzeButton.setVisibility(View.GONE);
-            photoAnswerView.setVisibility(View.GONE);
-            photoClearButton.setVisibility(View.GONE);
-            refreshPhotoLibrary();
-            RecentActivityStore.record(this, 7);
+        if(screen==2){
+            if(conversationModeButton!=null)conversationModeButton.setVisibility(View.GONE);
+            if(broadcastModeButton!=null)broadcastModeButton.setVisibility(View.VISIBLE);
+            for(View element:new View[]{translationInfo,incomingHelp,translationInput,incomingMicButton,
+                    translationButton,translationResult,shareTranslationButton})element.setVisibility(View.GONE);
         }
     }
 
-    /** All feature pages share a back-arrow, two readable panes, and few actions. */
-    private LinearLayout splitPage(String heading) {
-        // Do not nest a MATCH_PARENT weighted page inside the original ScrollView.
-        // Its content height is otherwise unbounded and bottom controls disappear.
-        // The thin ‹ glyph sits visually below the title on Samsung devices.
-        // Use a full-height arrow with neutral font padding and a centered hit target.
-        screenBackButton.setText("←");
-        screenBackButton.setTextSize(24f);
-        screenBackButton.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-        screenBackButton.setGravity(Gravity.CENTER);
-        screenBackButton.setIncludeFontPadding(false);
-        screenBackButton.setPadding(0, 0, 0, dp(2));
-        screenBackButton.setMinHeight(0);
-        screenBackButton.setMinimumHeight(0);
-        screenBackButton.setBackgroundColor(Color.TRANSPARENT);
-        ((android.view.ViewGroup) screenBackButton.getParent()).removeView(screenBackButton);
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackgroundColor(Color.rgb(9, 9, 11));
-        page.setOnApplyWindowInsetsListener((view, insets) -> {
-            int top, bottom;
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets bars = insets.getInsets(
-                        android.view.WindowInsets.Type.systemBars() |
-                        android.view.WindowInsets.Type.displayCutout());
-                top = bars.top;
-                bottom = Math.max(bars.bottom, insets.getInsets(
-                        android.view.WindowInsets.Type.ime()).bottom);
-            } else {
-                top = insets.getSystemWindowInsetTop();
-                bottom = insets.getSystemWindowInsetBottom();
-            }
-            view.setPadding(dp(14), top + dp(8), dp(14), bottom + dp(8));
-            return insets;
-        });
-        setContentView(page, new android.view.ViewGroup.LayoutParams(-1, -1));
-        android.widget.FrameLayout headingRow = new android.widget.FrameLayout(this);
-        page.addView(headingRow, new LinearLayout.LayoutParams(-1, dp(54)));
-        TextView name = new TextView(this);
-        name.setText(heading);
-        name.setGravity(Gravity.CENTER);
-        name.setTextColor(Color.WHITE);
-        name.setTextSize(18f);
-        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        headingRow.addView(name, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        android.widget.FrameLayout.LayoutParams backParams =
-                new android.widget.FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START | Gravity.CENTER_VERTICAL);
-        headingRow.addView(screenBackButton, backParams);
+    private TextView mintLink, mintPhase, mintSource, mintTarget, mintTip, mintWatchStatus;
+    private Mint.Wave mintWave;
+    private Button interruptButton;
+    private boolean photoSpeaking;
+    private int lastPhase = -1;
+
+    private LinearLayout splitPage(String title) {
+        LinearLayout page=Mint.box(this,true);
+        Mint.edges(this,page,Mint.compact(this)?13:18,8);
+        LinearLayout head=Mint.box(this,false);
+        head.addView(Mint.tool(this,"back","뒤로 가기",v->finish()),dp(46),dp(46));
+        TextView text=Mint.text(this,title,19,Mint.TEXT,true);
+        text.setGravity(Gravity.CENTER);
+        Mint.single(text,15,20);
+        head.addView(text,Mint.lp(0,dp(51),1));
+        if(featureScreen==4)
+            head.addView(Mint.tool(this,"picture","사진첩",v->{releaseHeldLink();Mint.open(this,7);}),dp(46),dp(46));
+        else if(featureScreen==7)
+            head.addView(Mint.tool(this,"refresh","사진 새로고침",v->refreshPhotoLibrary()),dp(46),dp(46));
+        else head.addView(Mint.tool(this,"help","안경 버튼 안내",v->Mint.help(this)),dp(46),dp(46));
+        page.addView(head,-1,dp(Mint.compact(this)?55:62));
+        setContentView(page,new android.view.ViewGroup.LayoutParams(-1,-1));
         return page;
     }
 
-    private TextView splitText(LinearLayout pane, String placeholder, int textSize) {
-        ScrollView scroll = new ScrollView(this);
-        pane.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        TextView result = new TextView(this);
-        result.setText(placeholder);
-        result.setTextColor(Color.WHITE);
-        result.setTextSize(textSize);
-        result.setLineSpacing(dp(6), 1f);
-        result.setPadding(dp(10), dp(12), dp(10), dp(12));
-        scroll.addView(result);
-        return result;
+    private LinearLayout pane(LinearLayout parent,boolean mine,float weight) {
+        LinearLayout card=Mint.box(this,true);
+        card.setPadding(dp(17),dp(15),dp(17),dp(14));
+        card.setBackground(Mint.round(this,mine?Mint.SOFT:Mint.CARD,21));
+        parent.addView(card,Mint.gap(this,-1,0,weight,11));
+        return card;
     }
 
+    private TextView caption(LinearLayout parent,String icon,String name,int color) {
+        TextView title=Mint.label(this,icon,name,color);
+        title.setMaxLines(1);
+        parent.addView(title,-1,-2);
+        return title;
+    }
+
+    private TextView reading(LinearLayout pane,TextView existing,String value,int sp) {
+        TextView text=existing==null?Mint.text(this,value,sp,Mint.TEXT,true):existing;
+        Mint.detach(text);
+        text.setTextSize(sp);
+        text.setIncludeFontPadding(false);
+        text.setTextColor(Mint.TEXT);
+        text.setBackgroundColor(Color.TRANSPARENT);
+        text.setPadding(0,dp(3),0,dp(3));
+        text.setLineSpacing(dp(4),1.04f);
+        text.setVisibility(View.VISIBLE);
+        ScrollView scroller=new ScrollView(this);
+        scroller.addView(text,new ScrollView.LayoutParams(-1,-2));
+        pane.addView(scroller,Mint.gap(this,-1,0,1,7));
+        return text;
+    }
+    private void note(LinearLayout page,String value) {
+        mintTip=Mint.text(this,value,13,Mint.HINT,false);
+        mintTip.setGravity(Gravity.CENTER);
+        Mint.single(mintTip,10,13);
+        page.addView(mintTip,-1,dp(34));
+    }
+    private LinearLayout bar(LinearLayout inside) {
+        LinearLayout strip=Mint.box(this,false);
+        strip.setGravity(Gravity.CENTER);
+        strip.setPadding(dp(6),dp(2),dp(6),dp(2));
+        strip.setBackground(Mint.round(this,Mint.CARD,18));
+        inside.addView(strip,-1,dp(58));
+        return strip;
+    }
     private void showSplitAiScreen() {
-        LinearLayout page = splitPage("질문    ⇄    AI 답변");
-        LinearLayout question = new LinearLayout(this);
-        question.setOrientation(LinearLayout.VERTICAL);
-        question.setBackgroundColor(Color.rgb(13, 13, 16));
-        question.setPadding(dp(12), dp(8), dp(12), dp(8));
-        page.addView(question, new LinearLayout.LayoutParams(-1, 0, 0.43f));
-        aiQuestionView = splitText(question, lastQuestion, 18);
-        View line = new View(this);
-        line.setBackgroundColor(Color.rgb(244, 201, 16));
-        page.addView(line, new LinearLayout.LayoutParams(-1, dp(4)));
-        LinearLayout answer = new LinearLayout(this);
-        answer.setOrientation(LinearLayout.VERTICAL);
-        answer.setBackgroundColor(Color.rgb(43, 41, 8));
-        answer.setPadding(dp(12), dp(8), dp(12), dp(8));
-        page.addView(answer, new LinearLayout.LayoutParams(-1, 0, 0.57f));
-        aiAnswerView = splitText(answer, lastAnswer, 20);
-        aiAnswerView.setOnClickListener(v -> {
-            if (sharedDialogue) { PocketMode.interrupt(); return; }
-            if (aiSpeechPlaying && canUseDialogue()) onDialogueKey(false, false);
-        });
-        LinearLayout controls = new LinearLayout(this);
-        controls.setGravity(Gravity.CENTER);
-        controls.setBackgroundColor(Color.rgb(43, 41, 8));
-        answer.addView(controls, new LinearLayout.LayoutParams(-1, dp(82)));
-        ((android.view.ViewGroup) talkButton.getParent()).removeView(talkButton);
-        talkButton.setBackground(rounded(Color.rgb(255, 210, 24), dp(60)));
-        talkButton.setTextColor(Color.BLACK);
-        talkButton.setTextSize(16f);
-        controls.addView(talkButton, new LinearLayout.LayoutParams(-1, dp(62)));
-        // Keep the primary mic action pinned and visible on every phone height.
-        updateAiCards("", "");
+        LinearLayout page=splitPage("AI 대화");
+        LinearLayout inside=Mint.body(page,338);
+        LinearLayout status=Mint.box(this,false);
+        mintLink=Mint.text(this,"●  안경 연결 확인 중",13,Mint.MUTED,true);
+        status.addView(mintLink,Mint.lp(0,-2,1));
+        mintPhase=Mint.label(this,"wave","대기 중",Mint.GREEN);
+        mintPhase.setGravity(Gravity.CENTER);
+        mintPhase.setBackground(Mint.round(this,Mint.SOFT,19));
+        mintPhase.setPadding(dp(12),dp(6),dp(12),dp(6));
+        status.addView(mintPhase,-2,-2);
+        inside.addView(status,-1,dp(38));
+        LinearLayout question=pane(inside,true,.33f);
+        caption(question,"user","내 질문",Mint.GREEN);
+        aiQuestionView=reading(question,null,lastQuestion,18);
+        LinearLayout answer=pane(inside,false,.67f);
+        caption(answer,"spark","AI 답변",Mint.HINT);
+        aiAnswerView=reading(answer,null,lastAnswer,21);
+        aiAnswerView.setOnClickListener(v->interruptReply());
+        mintWave=new Mint.Wave(this);
+        mintWave.setVisibility(View.GONE);
+        answer.addView(mintWave,-1,dp(Mint.compact(this)?42:66));
+        TextView guide=Mint.label(this,"help","안경 버튼 사용법",Mint.GREEN);
+        guide.setGravity(Gravity.CENTER);
+        guide.setOnClickListener(v->Mint.help(this));
+        inside.addView(guide,-1,dp(49));
+        LinearLayout actions=Mint.box(this,false);
+        interruptButton=Mint.action(this,"끼어들기","mic",true);
+        interruptButton.setOnClickListener(v->interruptReply());
+        LinearLayout.LayoutParams ip=Mint.lp(0,-1,1.65f);
+        ip.setMarginEnd(dp(10));
+        actions.addView(interruptButton,ip);
+        Mint.detach(talkButton);
+        actions.addView(talkButton,Mint.lp(0,-1,1));
+        page.addView(actions,-1,dp(56));
+        note(page,"뒷버튼이나 ‘헤이 엘리스’로 불러 주세요.");
+        renderTalk(PocketMode.IDLE,false);
+    }
+    private void interruptReply() {
+        if(sharedDialogue) PocketMode.interrupt();
+        else if(aiSpeechPlaying && canUseDialogue())onDialogueKey(false,false);
+    }
+    private void renderTalk(int phase,boolean connected) {
+        if(mintPhase==null || featureScreen!=0) return;
+        mintLink.setText(connected?"●  안경 연결됨":"●  안경 연결 대기");
+        mintLink.setTextColor(connected?Mint.GREEN:Mint.MUTED);
+        boolean playing=phase==PocketMode.SPEAKING;
+        boolean listening=phase==PocketMode.HEARING;
+        boolean idle=phase==PocketMode.IDLE;
+        talkButton.setText(idle?"AI 대화 시작":listening?"질문 끝내기":playing?"중지":"요청 중지");
+        if(phase==lastPhase)return;
+        lastPhase=phase;
+        mintPhase.setText(idle?"대기 중":playing?"답변 중":listening?"듣는 중":phase==PocketMode.PHOTO?"촬영 중":"확인 중");
+        mintWave.setVisibility(playing?View.VISIBLE:View.GONE);
+        mintWave.playing(playing);
+        interruptButton.setVisibility(playing?View.VISIBLE:View.GONE);
+        boolean stop=!idle&&!listening;
+        Mint.style(talkButton,idle?"mic":listening?"check":"stop",stop?Mint.STOP_BG:Mint.GREEN,
+                stop?Mint.STOP:Mint.INK,17,playing?12:22);
+        mintTip.setText(playing?"안경을 터치해도 바로 끼어들 수 있어요.":listening?
+                "질문이 끝나면 잠시 쉬어 주세요.":idle?"뒷버튼이나 ‘헤이 엘리스’로 불러 주세요.":"뒷버튼을 누르면 멈춰요.");
     }
 
     private void updateAiCards(String question, String answer) {
@@ -1851,17 +1858,17 @@ public class MainActivity extends Activity {
 
     /** Custom dark rounded language picker matching the rest of the controls. */
     private void styleLanguageSelector(Spinner selector) {
-        selector.setBackground(rounded(Color.rgb(35, 35, 40), dp(22)));
+        selector.setBackground(rounded(Mint.CARD, dp(22)));
         selector.setPadding(dp(2), 0, dp(2), 0);
         selector.setGravity(Gravity.CENTER);
-        selector.setPopupBackgroundDrawable(rounded(Color.rgb(35, 35, 40), dp(12)));
+        selector.setPopupBackgroundDrawable(rounded(Mint.CARD, dp(12)));
         // Standard Android spinner rows are often black-on-white. Use readable
         // text colors for both the selected value and the dropdown choices.
         final android.widget.SpinnerAdapter original = selector.getAdapter();
         if (original instanceof ArrayAdapter) {
             final int count = original.getCount();
             final java.util.List<String> choices = new java.util.ArrayList<>();
-            for (int i = 0; i < count; i++) choices.add(String.valueOf(original.getItem(i)) + "  ▼");
+            for (int i = 0; i < count; i++) choices.add(String.valueOf(original.getItem(i)) + "  ▾");
             int chosen = selector.getSelectedItemPosition();
             ArrayAdapter<String> styled = new ArrayAdapter<String>(
                     this, android.R.layout.simple_spinner_item, choices) {
@@ -1898,213 +1905,208 @@ public class MainActivity extends Activity {
     }
 
     private void showSplitWatchSendScreen() {
-        LinearLayout page = splitPage("내 문장    ⇄    번역");
-        LinearLayout source = new LinearLayout(this);
-        source.setOrientation(LinearLayout.VERTICAL);
-        source.setPadding(dp(14), dp(12), dp(14), dp(12));
-        source.setBackgroundColor(Color.rgb(12, 12, 15));
-        page.addView(source, new LinearLayout.LayoutParams(-1, 0, .45f));
-        ((android.view.ViewGroup) outboundLanguageSelector.getParent()).removeView(outboundLanguageSelector);
+        LinearLayout page=splitPage("워치 전송");
+        LinearLayout inside=Mint.body(page,290);
+        LinearLayout strip=bar(inside);
+        TextView korean=Mint.text(this,"한국어",16,Mint.TEXT,true);
+        korean.setGravity(Gravity.CENTER);
+        strip.addView(korean,Mint.lp(0,-1,1));
+        strip.addView(Mint.icon(this,"send",Mint.GREEN,23),dp(44),-1);
+        Mint.detach(outboundLanguageSelector);
         styleLanguageSelector(outboundLanguageSelector);
-        source.addView(outboundLanguageSelector, new LinearLayout.LayoutParams(-1, dp(52)));
-        ((android.view.ViewGroup) outboundInput.getParent()).removeView(outboundInput);
-        source.addView(outboundInput, new LinearLayout.LayoutParams(-1, 0, 1f));
-        View line = new View(this);
-        line.setBackgroundColor(Color.rgb(244, 201, 16));
-        page.addView(line, new LinearLayout.LayoutParams(-1, dp(4)));
-        LinearLayout translated = new LinearLayout(this);
-        translated.setOrientation(LinearLayout.VERTICAL);
-        translated.setPadding(dp(14), dp(14), dp(14), dp(14));
-        translated.setBackgroundColor(Color.rgb(43, 41, 8));
-        page.addView(translated, new LinearLayout.LayoutParams(-1, 0, .55f));
-        ((android.view.ViewGroup) outboundResult.getParent()).removeView(outboundResult);
-        outboundResult.setTextSize(19f);
-        outboundResult.setBackgroundColor(Color.TRANSPARENT);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(outboundResult);
-        translated.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        ((android.view.ViewGroup) outboundTranslationButton.getParent()).removeView(outboundTranslationButton);
-        outboundTranslationButton.setText("⌚  워치로 보내기");
-        outboundTranslationButton.setBackground(rounded(Color.rgb(255, 210, 24), dp(35)));
-        outboundTranslationButton.setTextColor(Color.BLACK);
-        translated.addView(outboundTranslationButton, new LinearLayout.LayoutParams(-1, dp(62)));
+        strip.addView(outboundLanguageSelector,Mint.lp(0,-1,1));
+        LinearLayout upper=pane(inside,true,.46f);
+        caption(upper,"user","내 문장",Mint.GREEN);
+        Mint.detach(outboundInput);
+        outboundInput.setTextSize(19f);
+        outboundInput.setOnFocusChangeListener(null);
+        outboundInput.setHint("현지어로 전할 말을 입력해 주세요.");
+        outboundInput.setTextColor(Mint.TEXT);
+        outboundInput.setHintTextColor(Mint.HINT);
+        outboundInput.setGravity(Gravity.TOP|Gravity.START);
+        outboundInput.setBackgroundColor(Color.TRANSPARENT);
+        outboundInput.setMinLines(1);
+        outboundInput.setPadding(0,dp(6),0,0);
+        outboundInput.setLineSpacing(dp(5),1);
+        upper.addView(outboundInput,Mint.lp(-1,0,1));
+        LinearLayout lower=pane(inside,false,.54f);
+        mintWatchStatus=caption(lower,"watch","워치에 표시할 문장",Mint.HINT);
+        outboundResult.setText("번역한 문장이 여기에 표시돼요.");
+        reading(lower,outboundResult,"",20);
+        Mint.detach(outboundTranslationButton);
+        outboundTranslationButton.setText("워치로 보내기");
+        Mint.style(outboundTranslationButton,"send",Mint.GREEN,Mint.INK,17,22);
+        page.addView(outboundTranslationButton,Mint.gap(this,-1,dp(56),0,12));
+        note(page,"워치에서 ‘말하기’를 누르면 현지어로 읽어요.");
     }
 
-    /** Dedicated image/answer screen: upper half image selection and preview,
-     * lower half the spoken AI description. Reuses the existing JPEG pipeline.
-     * All image requests remain explicit taps or already recognized voice commands.
-     */
     private void showSplitPhotoScreen() {
-        LinearLayout sheet = splitPage("사진   ⇄   AI 설명");
+        LinearLayout page=splitPage("사진 설명");
+        LinearLayout inside=Mint.body(page,420);
+        LinearLayout row=Mint.box(this,false);
+        Mint.detach(photoButton);
+        Mint.detach(photoPickerButton);
+        photoButton.setText("안경 촬영");
+        photoPickerButton.setText("사진 선택");
+        Mint.style(photoButton,"camera",Mint.GREEN,Mint.INK,16,12);
+        Mint.style(photoPickerButton,"picture",Mint.RAIL,Mint.TEXT,16,12);
+        row.addView(photoButton,Mint.lp(0,-1,1));
+        row.addView(new View(this),dp(10),1);
+        row.addView(photoPickerButton,Mint.lp(0,-1,1));
+        inside.addView(row,-1,dp(50));
 
-        LinearLayout imageZone = new LinearLayout(this);
-        imageZone.setOrientation(LinearLayout.VERTICAL);
-        imageZone.setPadding(dp(12), dp(12), dp(12), dp(8));
-        imageZone.setBackgroundColor(Color.rgb(9, 9, 10));
-        sheet.addView(imageZone, new LinearLayout.LayoutParams(-1, 0, 0.52f));
-        LinearLayout pickerControls = new LinearLayout(this);
-        pickerControls.setOrientation(LinearLayout.HORIZONTAL);
-        imageZone.addView(pickerControls);
-        ((android.view.ViewGroup) photoPickerButton.getParent()).removeView(photoPickerButton);
-        ((android.view.ViewGroup) photoButton.getParent()).removeView(photoButton);
-        photoPickerButton.setText("▣  사진 선택");
-        photoButton.setText("◎  안경 촬영");
-        photoPickerButton.setTextSize(13f);
-        photoButton.setTextSize(13f);
-        photoPickerButton.setBackground(rounded(Color.rgb(35, 37, 43), dp(14)));
-        photoButton.setBackground(rounded(Color.rgb(35, 37, 43), dp(14)));
-        LinearLayout.LayoutParams choice = new LinearLayout.LayoutParams(0, dp(52), 1f);
-        choice.rightMargin = dp(5);
-        pickerControls.addView(photoPickerButton, choice);
-        LinearLayout.LayoutParams take = new LinearLayout.LayoutParams(0, dp(52), 1f);
-        take.leftMargin = dp(5);
-        pickerControls.addView(photoButton, take);
-        ((android.view.ViewGroup) photoWifiButton.getParent()).removeView(photoWifiButton);
-        photoWifiButton.setBackground(rounded(Color.rgb(255, 210, 24), dp(24)));
-        photoWifiButton.setTextColor(Color.BLACK);
-        photoWifiButton.setTextSize(14f);
-        LinearLayout wifiRow = new LinearLayout(this);
-        wifiRow.setGravity(Gravity.CENTER_VERTICAL);
-        wifiRow.addView(photoWifiButton, new LinearLayout.LayoutParams(0, dp(50), 1f));
-        fastPhotoToggle = new CheckBox(this);
-        fastPhotoToggle.setText("빠른 전송");
-        fastPhotoToggle.setTextSize(14f);
-        fastPhotoToggle.setTextColor(Color.WHITE);
-        fastPhotoToggle.setButtonTintList(android.content.res.ColorStateList.valueOf(Color.rgb(255, 210, 24)));
-        fastPhotoToggle.setChecked(getPreferences(MODE_PRIVATE).getBoolean("fast_photo", true));
-        fastPhotoToggle.setOnCheckedChangeListener((b, on) -> {
-            if (!on) releaseHeldLink();
-            getPreferences(MODE_PRIVATE).edit().putBoolean("fast_photo", on).apply();
-        });
-        wifiRow.addView(fastPhotoToggle, new LinearLayout.LayoutParams(-2, dp(50)));
-        imageZone.addView(wifiRow, new LinearLayout.LayoutParams(-1, dp(52)));
-
-        ((android.view.ViewGroup) photoPreview.getParent()).removeView(photoPreview);
+        android.widget.FrameLayout preview=new android.widget.FrameLayout(this);
+        preview.setBackground(Mint.round(this,0xff121f28,20));
+        preview.setClipToOutline(true);
+        LinearLayout empty=Mint.box(this,true);
+        empty.setGravity(Gravity.CENTER);
+        empty.addView(Mint.icon(this,"camera",Mint.GREEN,36),dp(48),dp(48));
+        empty.addView(Mint.text(this,"안경으로 찍거나 사진을 선택해 주세요.",14,Mint.HINT,false));
+        preview.addView(empty,-1,-1);
+        Mint.detach(photoPreview);
+        photoPreview.setAdjustViewBounds(false);
+        photoPreview.setMaxHeight(Integer.MAX_VALUE);
         photoPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        photoPreview.setBackgroundColor(Color.rgb(14, 14, 16));
-        photoPreview.setVisibility(selectedJpeg == null ? View.GONE : View.VISIBLE);
-        imageZone.addView(photoPreview, new LinearLayout.LayoutParams(-1, 0, 1f));
-        ((android.view.ViewGroup) photoStatus.getParent()).removeView(photoStatus);
-        photoStatus.setGravity(Gravity.CENTER);
-        photoStatus.setTextSize(14f);
+        photoPreview.setBackgroundColor(0xff0a1118);
+        photoPreview.setVisibility(selectedJpeg==null?View.GONE:View.VISIBLE);
+        photoPreview.setContentDescription("선택한 사진 크게 보기");
+        preview.addView(photoPreview,-1,-1);
+        inside.addView(preview,Mint.gap(this,-1,0,.62f,12));
+        Mint.detach(photoStatus);
+        photoStatus.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        photoStatus.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        photoStatus.setTextColor(Mint.HINT);
         photoStatus.setMaxLines(2);
-        photoStatus.setText(selectedJpeg == null ? "위에서 사진을 고르거나 안경으로 촬영해 줘." :
-                "선택한 사진");
-        imageZone.addView(photoStatus, new LinearLayout.LayoutParams(-1, dp(48)));
-
-        View separator = new View(this);
-        separator.setBackgroundColor(Color.rgb(244, 201, 16));
-        sheet.addView(separator, new LinearLayout.LayoutParams(-1, dp(4)));
-        LinearLayout answerZone = new LinearLayout(this);
-        answerZone.setOrientation(LinearLayout.VERTICAL);
-        answerZone.setPadding(dp(12), dp(16), dp(12), dp(18));
-        answerZone.setBackgroundColor(Color.rgb(43, 41, 8));
-        sheet.addView(answerZone, new LinearLayout.LayoutParams(-1, 0, 0.48f));
-        ((android.view.ViewGroup) photoAnswerView.getParent()).removeView(photoAnswerView);
-        photoAnswerView.setTextSize(19f);
-        photoAnswerView.setLineSpacing(dp(6), 1f);
-        photoAnswerView.setBackgroundColor(Color.TRANSPARENT);
-        photoAnswerView.setText(selectedJpeg == null ? "사진을 선택하면 여기에 설명이 표시돼." :
-                "아래 버튼을 누르면 사진을 설명해 줄게.");
-        photoAnswerView.setVisibility(View.VISIBLE);
-        ScrollView answerScroll = new ScrollView(this);
-        answerScroll.addView(photoAnswerView);
-        answerZone.addView(answerScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        ((android.view.ViewGroup) photoAnalyzeButton.getParent()).removeView(photoAnalyzeButton);
-        photoAnalyzeButton.setVisibility(selectedJpeg == null ? View.GONE : View.VISIBLE);
-        photoAnalyzeButton.setText("✨  이 사진 설명해 줘");
-        photoAnalyzeButton.setEnabled(selectedJpeg != null && !visionInProgress);
-        answerZone.addView(photoAnalyzeButton, new LinearLayout.LayoutParams(-1, dp(60)));
+        photoStatus.setText("사진을 누르면 크게 볼 수 있어요.");
+        inside.addView(photoStatus,-1,dp(42));
+        Mint.detach(photoWifiButton);
+        Mint.style(photoWifiButton,"wifi",Mint.SOFT,Mint.GREEN,14,11);
+        LinearLayout wifi=Mint.box(this,false);
+        wifi.addView(photoWifiButton,Mint.lp(0,-1,1));
+        fastPhotoToggle=new CheckBox(this);
+        fastPhotoToggle.setText("빠른 전송");
+        fastPhotoToggle.setTextSize(14);
+        fastPhotoToggle.setTextColor(Mint.TEXT);
+        fastPhotoToggle.setButtonTintList(android.content.res.ColorStateList.valueOf(Mint.GREEN));
+        fastPhotoToggle.setChecked(getPreferences(MODE_PRIVATE).getBoolean("fast_photo",true));
+        fastPhotoToggle.setOnCheckedChangeListener((b,on)->{
+            if(!on)releaseHeldLink();
+            getPreferences(MODE_PRIVATE).edit().putBoolean("fast_photo",on).apply();
+        });
+        wifi.addView(new View(this),dp(10),1);
+        wifi.addView(fastPhotoToggle,-2,-1);
+        inside.addView(wifi,-1,dp(48));
+        LinearLayout lower=pane(inside,false,.38f);
+        caption(lower,"spark","AI 설명",Mint.GREEN);
+        photoAnswerView.setText("설명을 요청할 사진을 먼저 골라 주세요.");
+        reading(lower,photoAnswerView,"",17);
+        Mint.detach(photoAnalyzeButton);
+        photoAnalyzeButton.setText("이 사진 설명해 줘");
+        photoAnalyzeButton.setVisibility(View.VISIBLE);
+        photoAnalyzeButton.setEnabled(selectedJpeg!=null&&!visionInProgress);
+        Mint.style(photoAnalyzeButton,"spark",Mint.GREEN,Mint.INK,17,18);
+        page.addView(photoAnalyzeButton,Mint.gap(this,-1,dp(56),0,12));
+        note(page,"오른쪽 위 사진첩에서 저장한 원본을 볼 수 있어요.");
+        String saved=getIntent().getStringExtra("saved_original");
+        if(saved!=null) openSavedOriginal(saved);
     }
 
-    /** One start/stop action, with a live direction switch. */
+    private void photoAudio(boolean playing) {
+        if(featureScreen!=4 || photoAnalyzeButton==null)return;
+        photoSpeaking=playing;
+        photoAnalyzeButton.setText(playing?"설명 중지":"이 사진 설명해 줘");
+        Mint.style(photoAnalyzeButton,playing?"stop":"spark",playing?Mint.STOP_BG:Mint.GREEN,
+                playing?Mint.STOP:Mint.INK,17,18);
+        photoAnalyzeButton.setEnabled(playing || (selectedJpeg!=null&&!previewOnly&&!photoBusy&&!visionInProgress));
+    }
+
     private void showSplitInterpretationScreen() {
-        LinearLayout sheet = splitPage("대화 통역");
-
-        LinearLayout languageBar = new LinearLayout(this);
-        languageBar.setGravity(Gravity.CENTER_VERTICAL);
-        languageBar.setOrientation(LinearLayout.HORIZONTAL);
-        languageBar.setPadding(dp(8), dp(2), dp(8), dp(10));
-        sheet.addView(languageBar, new LinearLayout.LayoutParams(-1, dp(58)));
-        ((android.view.ViewGroup) incomingLanguageSelector.getParent()).removeView(incomingLanguageSelector);
+        LinearLayout page=splitPage("대화 통역");
+        LinearLayout inside=Mint.body(page,307);
+        LinearLayout strip=bar(inside);
+        Mint.detach(incomingLanguageSelector);
         styleLanguageSelector(incomingLanguageSelector);
-        languageBar.addView(incomingLanguageSelector, new LinearLayout.LayoutParams(0, dp(54), 1f));
-        TextView swap = new TextView(this);
-        swap.setText("⇄");
-        swap.setTextColor(Color.rgb(245, 206, 22));
-        swap.setTextSize(26f);
-        swap.setGravity(Gravity.CENTER);
-        swap.setContentDescription("두 언어와 통역 방향 맞바꾸기");
-        swap.setFocusable(true);
-        swap.setOnClickListener(v -> changeDirection(direction.reversed()));
-        languageBar.addView(swap, new LinearLayout.LayoutParams(dp(56), dp(52)));
-        targetLanguageSelector = new Spinner(this);
-        languageBar.addView(targetLanguageSelector, new LinearLayout.LayoutParams(0, dp(54), 1f));
+        strip.addView(incomingLanguageSelector,Mint.lp(0,-1,1));
+        ImageView swap=Mint.tool(this,"swap","두 언어와 통역 방향 맞바꾸기",v->changeDirection(direction.reversed()));
+        swap.setColorFilter(Mint.GREEN);
+        strip.addView(swap,dp(48),dp(48));
+        targetLanguageSelector=new Spinner(this);
+        strip.addView(targetLanguageSelector,Mint.lp(0,-1,1));
+        LinearLayout original=pane(inside,true,.47f);
+        mintSource=caption(original,"mic",direction.sourceName(),Mint.GREEN);
+        interpretationSourceView=reading(original,null,interpretationSources.length()==0?
+                "통역 시작을 누르고 말씀해 주세요.":interpretationSources.toString(),19);
+        LinearLayout translated=pane(inside,false,.53f);
+        mintTarget=caption(translated,"lang",direction.targetName(),Mint.HINT);
+        interpretationTargetView=reading(translated,null,interpretationTargets.length()==0?
+                "번역한 문장이 여기에 표시돼요.":interpretationTargets.toString(),21);
         bindDirection();
-
-        LinearLayout originalZone = new LinearLayout(this);
-        originalZone.setOrientation(LinearLayout.VERTICAL);
-        originalZone.setBackgroundColor(Color.rgb(8, 8, 9));
-        originalZone.setPadding(dp(14), dp(12), dp(14), dp(10));
-        sheet.addView(originalZone, new LinearLayout.LayoutParams(-1, 0, .46f));
-        ScrollView originalScroll = new ScrollView(this);
-        originalZone.addView(originalScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        interpretationSourceView = new TextView(this);
-        interpretationSourceView.setText("상대방의 말이 여기에 표시돼요.");
-        interpretationSourceView.setTextSize(17f);
-        interpretationSourceView.setLineSpacing(dp(7), 1f);
-        interpretationSourceView.setTextColor(Color.rgb(235, 235, 235));
-        originalScroll.addView(interpretationSourceView);
-
-        View separator = new View(this);
-        separator.setBackgroundColor(Color.rgb(244, 201, 16));
-        sheet.addView(separator, new LinearLayout.LayoutParams(-1, dp(4)));
-        LinearLayout translatedZone = new LinearLayout(this);
-        translatedZone.setOrientation(LinearLayout.VERTICAL);
-        translatedZone.setBackgroundColor(Color.rgb(43, 41, 8));
-        translatedZone.setPadding(dp(14), dp(20), dp(14), dp(16));
-        sheet.addView(translatedZone, new LinearLayout.LayoutParams(-1, 0, .54f));
-        ScrollView translatedScroll = new ScrollView(this);
-        translatedZone.addView(translatedScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        interpretationTargetView = new TextView(this);
-        interpretationTargetView.setText("한국어 통역이 여기에 표시돼요.");
-        interpretationTargetView.setTextSize(19f);
-        interpretationTargetView.setLineSpacing(dp(8), 1f);
-        interpretationTargetView.setTextColor(Color.WHITE);
-        translatedScroll.addView(interpretationTargetView);
-
-        LinearLayout controls = new LinearLayout(this);
-        controls.setGravity(Gravity.CENTER);
-        controls.setOrientation(LinearLayout.HORIZONTAL);
-        controls.setBackgroundColor(Color.rgb(43, 41, 8));
-        sheet.addView(controls, new LinearLayout.LayoutParams(-1, dp(84)));
-        interpretationMainButton = roundAction(controls, "▶", "통역 시작/종료", true);
-        interpretationMainButton.setOnClickListener(v -> {
-            if (conversationInterpretMode) stopConversationMode();
+        interpretationMainButton=Mint.action(this,"통역 시작","mic",true);
+        interpretationMainButton.setOnClickListener(v->{
+            if(conversationInterpretMode)stopConversationMode();
             else startConversationMode(false);
         });
-        interpretationSourceView.setText(interpretationSources.length() == 0 ?
-                "통역 시작을 누르면 상대방의 말이 표시돼요." : interpretationSources.toString());
-        interpretationTargetView.setText(interpretationTargets.length() == 0 ?
-                "한국어 통역" : interpretationTargets.toString());
+        page.addView(interpretationMainButton,Mint.gap(this,-1,dp(56),0,12));
+        note(page,"가운데 화살표를 누르면 언어를 바꿔요.");
     }
 
-    private Button roundAction(LinearLayout parent, String symbol, String description, boolean primary) {
-        Button b = new Button(this);
-        b.setText(symbol);
-        b.setContentDescription(description);
-        b.setTextSize(primary ? 26f : 24f);
-        b.setAllCaps(false);
-        b.setTextColor(primary ? Color.BLACK : Color.rgb(30, 30, 32));
-        b.setBackground(rounded(primary ? Color.rgb(255, 211, 24) :
-                Color.rgb(238, 239, 239), dp(100)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(primary ? 66 : 48),
-                dp(primary ? 66 : 48));
-        // Stay inside narrow phones: distribute buttons without fixed 54dp margins.
-        lp.leftMargin = dp(9);
-        lp.rightMargin = dp(9);
-        parent.addView(b, lp);
-        return b;
+    private void setInterpretationButton(boolean active) {
+        if(interpretationMainButton==null)return;
+        interpretationMainButton.setText(active?"통역 중지":"통역 시작");
+        Mint.style(interpretationMainButton,active?"stop":"mic",active?Mint.STOP_BG:Mint.GREEN,
+                active?Mint.STOP:Mint.INK,17,22);
+    }
+
+    private void showSettingsOrGallery(boolean gallery) {
+        LinearLayout page=splitPage(gallery?"사진첩":"설정");
+        ScrollView scroll=new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        page.addView(scroll,Mint.lp(-1,0,1));
+        LinearLayout content=Mint.box(this,true);
+        content.setPadding(0,dp(6),0,dp(14));
+        scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
+        if(gallery) {
+            Mint.detach(photoWifiButton);
+            Mint.style(photoWifiButton,"wifi",Mint.SOFT,Mint.GREEN,15,16);
+            content.addView(photoWifiButton,-1,dp(50));
+            Mint.detach(photoStatus);
+            photoStatus.setText("안경에서 최근 원본 한 장을 받을 수 있어요.");
+            photoStatus.setTextSize(13);
+            photoStatus.setTextColor(Mint.HINT);
+            content.addView(photoStatus,Mint.gap(this,-1,-2,0,10));
+            Mint.detach(photoLibraryStatus);
+            photoLibraryStatus.setTextSize(15);
+            photoLibraryStatus.setTextColor(Mint.TEXT);
+            content.addView(photoLibraryStatus,Mint.gap(this,-1,-2,0,19));
+            Mint.detach(photoLibraryList);
+            content.addView(photoLibraryList,Mint.gap(this,-1,-2,0,10));
+            refreshPhotoLibrary();
+            RecentActivityStore.record(this,7);
+        } else {
+            Mint.detach(statusView);
+            statusView.setTextSize(14);
+            statusView.setTextColor(Mint.GREEN);
+            statusView.setPadding(dp(14),dp(13),dp(14),dp(13));
+            statusView.setBackground(Mint.round(this,Mint.SOFT,17));
+            content.addView(statusView,-1,-2);
+            LinearLayout[] sections={settingsConnectionPanel,accountPanel,audioPanel,diagnosticsPanel};
+            String[] icons={"bluetooth","key","sound","settings"};
+            for(int i=0;i<sections.length;i++){
+                LinearLayout section=sections[i];
+                Button label=accordionHeaders.get(section);
+                Mint.detach(label);
+                Mint.detach(section);
+                section.setVisibility(View.GONE);
+                Mint.style(label,icons[i],Mint.CARD,Mint.TEXT,16,16);
+                label.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+                Mint.mark(label,icons[i],Mint.GREEN,22);
+                content.addView(label,Mint.gap(this,-1,dp(60),0,10));
+                content.addView(section,Mint.gap(this,-1,-2,0,5));
+            }
+            TextView info=Mint.text(this,"주머니 모드는 홈에서 켜고 끌 수 있어요.",14,Mint.MUTED,false);
+            content.addView(info,Mint.gap(this,-1,-2,0,16));
+        }
+        page.addView(Mint.nav(this,gallery?7:6),-1,-2);
     }
 
     @Override @SuppressWarnings("deprecation")
@@ -2153,7 +2155,7 @@ public class MainActivity extends Activity {
             retryCapture = false;
             photoWifiButton.setText(GET_ORIGINAL);
             photoAnalyzeButton.setText("이 사진 설명해 줘");
-            photoStatus.setTextColor(Color.rgb(197, 209, 231));
+            photoStatus.setTextColor(Mint.HINT);
             photoStatus.setText("사진을 선택했어.");
             photoAnalyzeButton.setEnabled(!visionInProgress);
             if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
@@ -2239,7 +2241,7 @@ public class MainActivity extends Activity {
         if (conversationModeButton != null)
             conversationModeButton.setText(broadcast ? "🗣 대화 통역 시작 (외국어 → 안경으로 한국어)" : "■ 대화 통역 종료");
         if (interpretationMainButton != null) {
-            interpretationMainButton.setText("Ⅱ");
+            setInterpretationButton(true);
             interpretationMainButton.setContentDescription("통역 중지");
         }
         if (broadcastModeButton != null)
@@ -2258,7 +2260,7 @@ public class MainActivity extends Activity {
         broadcastInterpretMode = false;
         if (conversationModeButton != null) conversationModeButton.setText("🗣 대화 통역 시작 (외국어 → 안경으로 한국어)");
         if (interpretationMainButton != null) {
-            interpretationMainButton.setText("▶");
+            setInterpretationButton(false);
             interpretationMainButton.setContentDescription("통역 시작");
         }
         if (broadcastModeButton != null) broadcastModeButton.setText("📺 실시간 통역 시작 (주변 소리)");
@@ -2462,7 +2464,7 @@ public class MainActivity extends Activity {
     private void describeSelectedPhoto() {
         releaseHeldLink();
         byte[] captured = selectedJpeg;
-        if (captured == null || visionInProgress) {
+        if (captured == null || visionInProgress || (featureScreen==4 && (previewOnly || photoBusy))) {
             log("먼저 사진을 선택하거나 안경 사진 복원을 완료해 줘.");
             return;
         }
@@ -2476,7 +2478,7 @@ public class MainActivity extends Activity {
         photoAnswerView.setVisibility(View.VISIBLE);
         photoAnswerView.setText("사진을 살펴보는 중...");
         photoAnalyzeButton.setEnabled(false);
-        photoStatus.setTextColor(Color.rgb(197, 209, 231));
+        photoStatus.setTextColor(Mint.HINT);
         photoStatus.setText("사진을 살펴보는 중...");
         String prompt = promptInput == null ? "" : promptInput.getText().toString().trim();
         new Thread(() -> {
@@ -2800,6 +2802,7 @@ public class MainActivity extends Activity {
         outboundInProgress = true;
         lastOutboundText = "";
         outboundTranslationButton.setEnabled(false);
+        if(mintWatchStatus!=null)mintWatchStatus.setText("현지어로 번역 중");
         outboundResult.setText(featureScreen == 3 ? "번역해서 워치로 보내는 중..." : "번역 중...");
         new Thread(() -> {
             try {
@@ -2816,9 +2819,9 @@ public class MainActivity extends Activity {
                                 main.post(() -> {
                                     if (disposed) return;
                                     if (success) RecentActivityStore.record(this, 3);
-                                    outboundResult.setText(success ?
-                                            result + "\n\n⌚ 전송 요청 완료" :
-                                            result + "\n\n" + status);
+                                    if(mintWatchStatus!=null)
+                                        mintWatchStatus.setText(success?"워치로 전송했어요":"워치 연결 확인");
+                                    outboundResult.setText(success ? result : result + "\n\n" + status);
                                 }));
                     } else if (speechOutput != null) {
                         speechOutput.speakInLanguage(result, locale);
@@ -2828,7 +2831,10 @@ public class MainActivity extends Activity {
                 String reason = error.getMessage() == null ?
                         error.getClass().getSimpleName() : error.getMessage();
                 main.post(() -> {
-                    if (!disposed) outboundResult.setText("현지어 번역 실패: " + reason);
+                    if (!disposed) {
+                        if(mintWatchStatus!=null)mintWatchStatus.setText("번역 상태 확인");
+                        outboundResult.setText("현지어 번역 실패 · " + reason);
+                    }
                 });
             } finally {
                 main.post(() -> {
@@ -3499,18 +3505,19 @@ public class MainActivity extends Activity {
 
     private void setPhotoBusy(boolean busy) {
         photoBusy = busy;
-        if (busy) photoStatus.setTextColor(Color.rgb(197, 209, 231));
+        if (busy) photoStatus.setTextColor(Mint.HINT);
         photoPickerButton.setEnabled(!busy && !visionInProgress);
         photoWifiButton.setEnabled(!busy && !visionInProgress);
         if (fastPhotoToggle != null) fastPhotoToggle.setEnabled(!busy && !visionInProgress);
         photoButton.setEnabled(!busy && !visionInProgress && isConnected && writeCharacteristic != null);
-        photoAnalyzeButton.setEnabled(!busy && selectedJpeg != null && !visionInProgress);
+        photoAnalyzeButton.setEnabled(!busy && !previewOnly && selectedJpeg != null && !visionInProgress);
     }
 
     private void beginPhoto(boolean capture) { beginPhoto(capture, false); }
 
     private void beginPhoto(boolean capture, boolean fromGlasses) {
         if (photoBusy || visionInProgress || disposed || !appForeground) return;
+        if (photoSpeaking && speechOutput!=null) { speechOutput.stop(); photoAudio(false); }
         long tappedAt = android.os.SystemClock.elapsedRealtime();
         if (!isConnected || writeCharacteristic == null || !hasBluetoothPermission()) {
             photoStatus.setText("먼저 안경을 연결해 줘.");
@@ -3556,10 +3563,10 @@ public class MainActivity extends Activity {
         photoPackets = 0;
         selectedJpeg = null;
         previewOnly = false;
-        photoAnalyzeButton.setVisibility(View.GONE);
+        photoAnalyzeButton.setEnabled(false);
         photoPreview.setImageDrawable(null);
         photoPreview.setVisibility(View.GONE);
-        photoStatus.setTextColor(Color.rgb(197, 209, 231));
+        photoStatus.setTextColor(Mint.HINT);
         photoStatus.setText("안경으로 촬영 중…");
         photoAnswerView.setText("사진을 기다리는 중…");
         waitingForShot = true;
@@ -3679,8 +3686,8 @@ public class MainActivity extends Activity {
         photoPreview.setImageBitmap(preview);
         photoPreview.setVisibility(View.VISIBLE);
         photoAnalyzeButton.setText("이 사진 설명해 줘");
-        photoAnalyzeButton.setVisibility(small ? View.GONE : View.VISIBLE);
-        photoAnalyzeButton.setEnabled(!photoBusy && !visionInProgress);
+        photoAnalyzeButton.setVisibility(View.VISIBLE);
+        photoAnalyzeButton.setEnabled(!small && !photoBusy && !visionInProgress);
     }
 
     private void onBlePhoto(BleJpegAssembler.Result image, int session) {
@@ -3742,7 +3749,7 @@ public class MainActivity extends Activity {
                     }
                     finishWifiTransferSafely(true);
                     photoWifiButton.setText(GET_ORIGINAL);
-                    photoStatus.setTextColor(Color.rgb(105, 222, 167));
+                    photoStatus.setTextColor(Mint.GREEN);
                     if (featureScreen == 4) {
                         showPhoto(jpeg, preview, false);
                         photoAnswerView.setText(timing + (linkHeld ?
@@ -3817,6 +3824,11 @@ public class MainActivity extends Activity {
 
     private void setControlsEnabled(boolean enabled) {
         updateDialogueKeys();
+        if(featureScreen==0 && !sharedDialogue && mintPhase!=null)
+            renderTalk(aiSpeechPlaying?PocketMode.SPEAKING:oneButtonTalkActive?PocketMode.HEARING:
+                    voicePhotoPending?PocketMode.PHOTO:
+                    closingQuestion||voiceCommandBusy||aiRequestInProgress||visionInProgress?
+                            PocketMode.THINKING:PocketMode.IDLE,enabled && writeCharacteristic!=null);
         if (talkButton != null) {
             talkButton.setEnabled(oneButtonTalkActive || aiSpeechPlaying || closingQuestion ||
                     voiceCommandBusy || aiRequestInProgress ||

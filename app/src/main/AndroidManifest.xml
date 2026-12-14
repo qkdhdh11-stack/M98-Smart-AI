@@ -22,7 +22,7 @@
         android:allowBackup="false"
         android:label="AI안경"
         android:icon="@drawable/ic_jaehoon_glasses"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@style/MintNight"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/glasses_network">
         <activity android:name=".HomeActivity" android:exported="true">

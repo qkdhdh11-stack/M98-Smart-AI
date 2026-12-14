@@ -28,6 +28,7 @@ final class HomeBatteryPanel {
     private final SharedPreferences prefs;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Row glasses, watch;
+    private final TextView connection;
     private boolean visible;
     private int request;
     private boolean watchLinked, watchFresh, charging;
@@ -41,12 +42,37 @@ final class HomeBatteryPanel {
         home = activity;
         prefs = home.getSharedPreferences(GlassesBackgroundService.PREFS, Context.MODE_PRIVATE);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(16), dp(6), dp(16), dp(6));
-        glasses = new Row(card, "내 안경");
-        View divider = new View(home);
-        divider.setBackgroundColor(0xff303948);
-        card.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
-        watch = new Row(card, "워치");
+        int pad=dp(Mint.compact(home)?12:16);
+        card.setPadding(pad,dp(12),pad,dp(12));
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,new int[]{0xff214347,0xff1e3d43,0xff172a33});
+        bg.setCornerRadius(dp(22));
+        card.setBackground(bg);
+        LinearLayout header=Mint.box(home,false);
+        connection=label(13,Mint.GREEN,true);
+        connection.setMaxLines(1);
+        connection.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        header.addView(connection,Mint.lp(0,-2,1));
+        TextView model=label(12,Mint.HINT,true);
+        model.setText("M98");
+        model.setLetterSpacing(.08f);
+        header.addView(model);
+        card.addView(header,-1,-2);
+        android.widget.ImageView image=new android.widget.ImageView(home);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        image.setImageResource(R.drawable.mint_glasses);
+        image.setPadding(0,dp(4),0,dp(4));
+        int drawingHeight=Mint.compact(home)?98:Math.min(135,
+                Math.max(110,home.getResources().getConfiguration().screenWidthDp*32/100));
+        card.addView(image,-1,dp(drawingHeight));
+        LinearLayout levels=Mint.box(home,false);
+        card.addView(levels,-1,-2);
+        glasses=new Row(levels,"안경","logo",false);
+        View divider=new View(home);
+        divider.setBackgroundColor(0x4879abac);
+        levels.addView(divider,dp(1),dp(18));
+        watch=new Row(levels,"워치","watch",true);
     }
 
     void resume() {
@@ -98,6 +124,8 @@ final class HomeBatteryPanel {
         int level = same ? prefs.getInt(DevicePower.PERCENT, -1) : -1;
         long time = prefs.getLong(DevicePower.TIME, 0L);
         if (linked && !PowerReadings.usable(level, time, now)) state = "연결됨 · 잔량 대기";
+        connection.setText("●  "+state);
+        connection.setTextColor(linked ? Mint.GREEN : Mint.HINT);
         glasses.set(state, linked, level, time, linked && now - time < 300_000L, now);
 
         String storedId = prefs.getString(DevicePower.WATCH_ID, "");
@@ -182,44 +210,34 @@ final class HomeBatteryPanel {
     }
 
     private final class Row {
-        final TextView dot = label(11, DIM, false);
-        final TextView name = label(15, WHITE, true);
-        final TextView status = label(12, 0xffb4c1d4, false);
-        final TextView number = label(17, WHITE, true);
-        final Meter meter = new Meter(home);
-
-        Row(LinearLayout panel, String title) {
-            LinearLayout row = new LinearLayout(home);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setMinimumHeight(dp(39));
-            row.setPadding(0, dp(5), 0, dp(5));
-            panel.addView(row, new LinearLayout.LayoutParams(-1, -2));
-            dot.setText("●");
-            dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            row.addView(dot, dp(18), -2);
-            name.setText(title);
-            name.setMinWidth(dp(62));
-            row.addView(name);
-            status.setPadding(dp(4), 0, dp(4), 0);
-            row.addView(status, new LinearLayout.LayoutParams(0, -2, 1f));
-            row.addView(meter, dp(26), dp(14));
-            number.setGravity(Gravity.END);
-            number.setMinWidth(dp(57));
-            number.setPadding(dp(5), 0, 0, 0);
-            row.addView(number);
+        final TextView number=label(17,Mint.TEXT,true);
+        final Meter meter=new Meter(home);
+        final LinearLayout row=Mint.box(home,false);
+        final String name;
+        Row(LinearLayout parent,String title,String icon,boolean end) {
+            name=title;
+            row.setGravity((end?Gravity.END:Gravity.START)|Gravity.CENTER_VERTICAL);
+            parent.addView(row,Mint.lp(0,-2,1));
+            row.addView(Mint.icon(home,icon,Mint.HINT,18),dp(19),dp(24));
+            TextView label=Mint.text(home,title,13,Mint.HINT,true);
+            Mint.single(label,10,13);
+            label.setGravity(Gravity.CENTER);
+            row.addView(label,dp(34),dp(26));
+            number.setGravity(Gravity.CENTER);
+            Mint.single(number,11,17);
+            row.addView(number,dp(Mint.compact(home)?41:46),dp(28));
+            row.addView(meter,dp(23),dp(11));
+            row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         }
-
-        void set(String state, boolean linked, int percent, long at, boolean live, long now) {
-            boolean known = PowerReadings.usable(percent, at, now);
-            int color = !known || !live ? DIM : percent <= 20 ? WARNING : GREEN;
-            number.setText(known ? percent + "%" : "—");
-            number.setTextColor(!known || !live ? DIM : percent <= 20 ? WARNING : WHITE);
-            number.setContentDescription(name.getText() + " 배터리 " +
-                    (known ? (this == glasses && !live ? "최근 측정 " : "") + percent + "%" : "미확인"));
-            dot.setTextColor(linked ? GREEN : DIM);
-            status.setText(this == watch && known && !live ? state + "\n" + PowerReadings.timeLabel(at, now) : state);
-            meter.level = known ? percent : -1;
-            meter.tint = color;
+        void set(String state,boolean linked,int percent,long at,boolean live,long now) {
+            boolean known=PowerReadings.usable(percent,at,now);
+            String value=known?percent+"%":"—";
+            number.setText(value);
+            number.setTextColor(!known||!live?Mint.MUTED:percent<=20?WARNING:Mint.TEXT);
+            row.setContentDescription(name+", "+state+", "+(known?(live?"":"최근 측정 ")+value:"잔량 미확인"));
+            row.setTooltipText(name+" · "+state+(known&&!live?" · 최근 측정값":""));
+            meter.level=known?percent:-1;
+            meter.tint=!known||!live?Mint.MUTED:percent<=20?WARNING:Mint.GREEN;
             meter.invalidate();
         }
     }
