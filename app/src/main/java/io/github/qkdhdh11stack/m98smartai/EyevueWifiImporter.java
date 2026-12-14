@@ -51,6 +51,25 @@ final class EyevueWifiImporter {
     private volatile String lastHost;
     private FastCapture shot;
     private long listStarted;
+    private boolean unique;
+    private String connectedName = "";
+    String actualName() { return connectedName; }
+
+    private String selectedName(Network network) {
+        if (Build.VERSION.SDK_INT < 29) return "";
+        try {
+            NetworkCapabilities caps = connectivity.getNetworkCapabilities(network);
+            if (caps != null && caps.getTransportInfo() instanceof android.net.wifi.WifiInfo) {
+                String ssid = ((android.net.wifi.WifiInfo)caps.getTransportInfo()).getSSID();
+                if (ssid != null && ssid.length() > 2 && ssid.startsWith("\"") && ssid.endsWith("\""))
+                    ssid = ssid.substring(1,ssid.length()-1);
+                if (ssid != null && ssid.length() <= 32 &&
+                        (ssid.startsWith(OriginalPhoto.M98_PREFIX) || ssid.startsWith("DH-WIFI"))) return ssid;
+            }
+        } catch (RuntimeException unavailable) { }
+        return "";
+    }
+    boolean uniqueSuccessor() { return unique; }
 
     EyevueWifiImporter(Context context, Listener listener) {
         this.listener = listener;
@@ -77,6 +96,8 @@ final class EyevueWifiImporter {
 
     void begin(String ssid, String previousPhoto, FastCapture current) {
         cancel();
+        unique = false;
+        connectedName = "";
         final int link = ++linkId;
         shot = current;
         listStarted = 0;
@@ -111,6 +132,7 @@ final class EyevueWifiImporter {
                         if (token != generation || finished || downloading) return;
                         downloading = true;
                         held = network;
+                        connectedName = networkName.isEmpty() ? selectedName(network) : networkName;
                         current.connected(android.os.SystemClock.elapsedRealtime());
                         long time = android.os.SystemClock.elapsedRealtime() - beganAt;
                         listener.status("Wi-Fi 연결 " + time + "ms · 사진 목록 확인 중…");
@@ -219,6 +241,9 @@ final class EyevueWifiImporter {
                         });
                         return;
                     }
+                    // Only a single new name after the known prior capture can be
+                    // described by the locked phone. A gap is safe to save but ambiguous.
+                    final boolean matched = PocketShot.singleNewFile(filenames,previousPhoto,latest);
                     stage = "원본 수신";
                     if (token != generation || finished) return;
                     handler.post(() -> {
@@ -242,6 +267,7 @@ final class EyevueWifiImporter {
                         // Keep processing on this single approved link until the UI confirms save.
                         finished = true;
                         // Pending timeouts have a download token; do not drop queued onLost.
+                        unique = matched;
                         listener.original(jpeg, latest, elapsed);
                     });
                     return;

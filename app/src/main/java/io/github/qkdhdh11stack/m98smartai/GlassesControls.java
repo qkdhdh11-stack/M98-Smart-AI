@@ -2,7 +2,7 @@ package io.github.qkdhdh11stack.m98smartai;
 
 /** Decode only validated M98 control notifications. Does not write to firmware. */
 final class GlassesControls {
-    enum Event { NONE, INVOKE, CANCEL, MIC_END, SHUTTER_KEY, CAPTURE_ACK, CAPTURE_DONE }
+    enum Event { NONE, INVOKE, REAR_KEY, CANCEL, MIC_END, SHUTTER_KEY, CAPTURE_ACK, CAPTURE_DONE }
     enum Action { IGNORE, START, INTERRUPT, STOP }
     private long lastKey = -1, lastWake = -1;
     private boolean lastStopOnly;
@@ -19,7 +19,8 @@ final class GlassesControls {
         if (kind == 0x22 && value == 1) return Event.CAPTURE_ACK;
         if (kind == 0xf8 && value == 0) return Event.SHUTTER_KEY;
         if (kind == 0x97 && value == 1) return Event.INVOKE;
-        if ((kind == 0xf8 && value == 1) || (kind == 0x51 && value == 0)) return Event.CANCEL;
+        if (kind == 0xf8 && value == 1) return Event.REAR_KEY;
+        if (kind == 0x51 && value == 0) return Event.CANCEL;
         if (kind == 0x56 && value == 0) return Event.MIC_END;
         return Event.NONE;
     }

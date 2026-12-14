@@ -1,0 +1,503 @@
+package io.github.qkdhdh11stack.m98smartai;
+
+import static io.github.qkdhdh11stack.m98smartai.PocketMode.*;
+import android.content.Context;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** A single foreground-service owner for a user-enabled M98. No phone microphone. */
+final class PocketSession {
+    interface Host {
+        boolean write(int command, int value);
+        void state(String status, boolean busy);
+        void resetCamera();
+        void shutterObserved();
+        void cancelTransfer();
+        void voiceFinished();
+    }
+    private final Context context;
+    private final Host host;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final OpusFrameBuffer input = new OpusFrameBuffer();
+    private final PocketControls keys = new PocketControls();
+    private final GlassesMediaKeys media = new GlassesMediaKeys();
+    private final ExecutorService work = Executors.newFixedThreadPool(2);
+    private final AudioManager audio;
+    private final PowerManager.WakeLock cpu;
+    private final SpeechOutput speech;
+    private GeminiClient client;
+    private ToneGenerator cue;
+    private VoiceEndpointDetector endpoint;
+    private volatile int generation;
+    private volatile boolean closed;
+    private boolean commanded, followUp, checking, finalCheck;
+    private int lastFrames;
+    private long began, lastStart, lastPhoto;
+    private String lastSpoken = "";
+    private int retrySpeech;
+    private PocketShot photoTurn;
+    boolean waitingForOriginal() { return photoTurn != null; }
+    boolean takingPhotoCommand() { return photoTurn != null && phase == HEARING; }
+    int phase = IDLE;
+    String question = "", answer = "";
+
+    PocketSession(Context context, Host host) {
+        this.context = context.getApplicationContext();
+        this.host = host;
+        audio = context.getSystemService(AudioManager.class);
+        PowerManager pm = context.getSystemService(PowerManager.class);
+        cpu = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AI안경:dialogue");
+        cpu.setReferenceCounted(false);
+        client = new GeminiClient(this.context);
+        speech = new SpeechOutput(this.context, this::onSpeech);
+    }
+
+    private static long now() { return SystemClock.elapsedRealtime(); }
+    private boolean valid(int token) { return !closed && token == generation; }
+    private boolean listening(int token) { return valid(token) && phase == HEARING; }
+
+    private void hold(long ms) {
+        if (cpu.isHeld()) cpu.release();
+        cpu.acquire(ms);
+    }
+    private void release() { if (cpu.isHeld()) cpu.release(); }
+
+    private void state(String label) {
+        if (closed) return;
+        host.state(label, phase != IDLE);
+        PocketMode.changed(this, label);
+    }
+
+    void ready() { if (phase == IDLE) state(READY); }
+    void photoStatus(String label) { if (phase == IDLE) state(label); }
+    void event(GlassesControls.Event event) {
+        if (closed) return;
+        long time = now();
+        if (event == GlassesControls.Event.INVOKE && phase == HEARING &&
+                (time-lastStart < 600L || takingPhotoCommand())) return;
+        PocketControls.Step action = keys.key(event, time, phase != IDLE, phase == HEARING, phase == SPEAKING);
+        switch (action) {
+            case CAMERA_KEY:
+                // The glasses have already fired. Never synthesize a second exposure.
+                host.cancelTransfer();
+                clear(true);
+                lastPhoto = time;
+                if (!prefs(context).getBoolean(PHOTO_AUTO,true)) {
+                    host.resetCamera();
+                    state("앞버튼 · 안경 촬영");
+                    break;
+                }
+                photoTurn = new PocketShot();
+                host.shutterObserved();
+                begin(true,false);
+                break;
+            case LISTEN: begin(false,false); break;
+            case NATIVE_LISTEN: begin(false,true); break;
+            case STOP: stop(); break;
+            case END:
+                if (now()-lastStart > 320L) finishInput(true);
+                break;
+            default: break;
+        }
+    }
+
+    void phoneButton() {
+        if (phase == HEARING) finishInput(false);
+        else if (phase == IDLE) begin(false,false);
+        else stop();
+    }
+
+    private void mediaButton(boolean stopOnly) {
+        if (closed || phase != SPEAKING) return;
+        PocketControls.Step action = keys.touch(now(), true, stopOnly);
+        if (action == PocketControls.Step.INTERRUPT) interrupt();
+        else if (action == PocketControls.Step.STOP) stop();
+    }
+    void interrupt() {
+        if (closed || phase != SPEAKING) return;
+        // Invalidate old speech callbacks before opening the next glasses stream.
+        clear(false);
+        begin(false,false);
+    }
+
+    private boolean bluetoothAudio() {
+        try {
+            if (audio == null || audio.getMode() == AudioManager.MODE_IN_CALL ||
+                    audio.getMode() == AudioManager.MODE_IN_COMMUNICATION) return false;
+            for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int type = device.getType();
+                if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                        type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_HEARING_AID)
+                    return true;
+            }
+        } catch (RuntimeException ignored) {}
+        return false;
+    }
+
+    private void begin(boolean next, boolean nativeStream) {
+        if (closed || phase != IDLE || !enabled(context)) return;
+        if (photoTurn == null) host.cancelTransfer();
+        if (!bluetoothAudio()) {
+            if (nativeStream) host.write(0x56,0);
+            idle("안경 미디어 오디오를 연결해 줘.");
+            return;
+        }
+        final int token = ++generation;
+        input.clear();
+        phase = HEARING;
+        followUp = next;
+        endpoint = new VoiceEndpointDetector();
+        lastFrames = 0;
+        checking = finalCheck = false;
+        commanded = nativeStream;
+        lastStart = now();
+        hold(next ? 7500L : 28000L);
+        state(photoTurn != null ? "촬영 · ‘이거 뭐야?’ 대기 5초" :
+                next ? "다음 질문 대기 · 5초" : "안경으로 듣는 중");
+        if (nativeStream) {
+            armInput(token);
+        } else {
+            try {
+                if (cue == null) cue = new ToneGenerator(AudioManager.STREAM_MUSIC, 45);
+                cue.startTone(ToneGenerator.TONE_PROP_BEEP, 90);
+            } catch (RuntimeException ignored) { }
+            ui.postDelayed(() -> {
+                if (!listening(token)) return;
+                // A simultaneous native stream takes precedence over a synthetic microphone start.
+                commanded = input.acceptedCount() > 0 || host.write(0x57,0);
+                if (!commanded && photoTurn != null) {
+                    ui.postDelayed(() -> {
+                        if (!listening(token)) return;
+                        commanded = input.acceptedCount() > 0 || host.write(0x57,0);
+                        if (commanded) armInput(token);
+                        else idle("안경 마이크를 열지 못했어.");
+                    },350L);
+                    return;
+                }
+                if (!commanded) { idle("안경 마이크를 열지 못했어."); return; }
+                armInput(token);
+            }, 150L);
+        }
+    }
+
+    void packet(byte[] packet) {
+        if (!closed && phase == HEARING) input.offer(packet);
+    }
+
+    private void armInput(int token) {
+        began = now();
+        ui.postDelayed(() -> poll(token), 480L);
+        if (followUp) ui.postDelayed(() -> deadline(token),VoiceEndpointDetector.FOLLOW_UP_MS);
+        ui.postDelayed(() -> {
+            if (!listening(token)) return;
+            if (endpoint.hasHeardSpeech()) finishInput(false);
+            else idle(READY);
+        },25000L);
+        ui.postDelayed(() -> {
+            if (listening(token) && input.acceptedCount() == 0) idle("안경 음성 신호 없음");
+        },photoTurn == null ? 2600L : 5000L);
+    }
+
+    private void deadline(int token) {
+        if (!listening(token) || !followUp || endpoint.hasHeardSpeech()) return;
+        long elapsed = now() - began;
+        if (!endpoint.shouldExpire(true, elapsed)) {
+            ui.postDelayed(() -> deadline(token),VoiceEndpointDetector.FOLLOW_UP_MS - elapsed);
+            return;
+        }
+        finalCheck = true;
+        List<byte[]> tail = input.recentFrames(45);
+        if (tail.isEmpty()) { idle(READY); return; }
+        work.execute(() -> {
+            boolean voice = voiced(tail,800);
+            ui.post(() -> {
+                if (!listening(token) || !finalCheck) return;
+                finalCheck = false;
+                if (voice || endpoint.hasHeardSpeech()) {
+                    if (!endpoint.hasHeardSpeech()) markSpeech();
+                    ui.postDelayed(() -> poll(token),480L);
+                } else idle(READY);
+            });
+        });
+        ui.postDelayed(() -> {
+            if (listening(token) && finalCheck && !endpoint.hasHeardSpeech()) idle(READY);
+        },400L);
+    }
+
+    private static boolean voiced(List<byte[]> frames, int tail) {
+        try {
+            OpusPcmDecoder.Result a = OpusPcmDecoder.decode(frames);
+            return VoiceEndpointDetector.containsSpeech(a.pcm, a.sampleRate, a.channelCount, tail);
+        } catch (Exception failure) { return false; }
+    }
+
+    private void markSpeech() {
+        boolean first = !endpoint.hasHeardSpeech();
+        endpoint.sample(true);
+        if (first && followUp) {
+            hold(27000L);
+            state("안경으로 듣는 중");
+        }
+    }
+
+    private void poll(int token) {
+        if (!listening(token) || checking || finalCheck) return;
+        int count = input.acceptedCount();
+        if (count < 10 || count == lastFrames) {
+            if (endpoint.hasHeardSpeech() && endpoint.sample(false)) finishInput(false);
+            else ui.postDelayed(() -> poll(token),480L);
+            return;
+        }
+        lastFrames = count;
+        List<byte[]> tail = input.recentFrames(45);
+        checking = true;
+        work.execute(() -> {
+            boolean voiced = voiced(tail,620);
+            ui.post(() -> {
+                if (!listening(token)) return;
+                checking = false;
+                if (finalCheck) return;
+                if (voiced) markSpeech();
+                else if (endpoint.sample(false)) { finishInput(false); return; }
+                ui.postDelayed(() -> poll(token),480L);
+            });
+        });
+    }
+
+    private void finishInput(boolean hardwareEnded) {
+        if (phase != HEARING || closed) return;
+        if (!hardwareEnded && commanded) host.write(0x56,0);
+        commanded = false;
+        final List<byte[]> clip = input.snapshot();
+        input.clear();
+        if (clip.isEmpty()) { idle(READY); return; }
+        final int token = ++generation;
+        phase = THINKING;
+        if (photoTurn != null) host.voiceFinished();
+        state("음성 확인 중");
+        limit(token, 35000L);
+        GeminiClient activeClient = client;
+        work.execute(() -> {
+            try {
+                if (!valid(token)) return;
+                OpusPcmDecoder.Result a = OpusPcmDecoder.decode(clip);
+                if (!VoiceEndpointDetector.containsSpeech(a.pcm,a.sampleRate,a.channelCount,0)) {
+                    ui.post(() -> { if (valid(token)) idle(READY); });
+                    return;
+                }
+                if (!valid(token)) return;
+                if (!activeClient.hasKey()) {
+                    ui.post(() -> { if (valid(token)) idle("설정에서 Gemini 키를 확인해 줘."); });
+                    return;
+                }
+                String text = GeminiAudioTranscriber.transcribeQuestion(activeClient,a.pcm,a.sampleRate,
+                        a.channelCount, ignored -> {});
+                ui.post(() -> { if (valid(token)) handle(text); });
+            } catch (Exception error) { failed(token, "음성을 인식하지 못했어."); }
+        });
+    }
+
+    private void limit(int token, long ms) {
+        hold(ms+1500L);
+        ui.postDelayed(() -> { if (valid(token)) idle("응답 시간이 지났어."); },ms);
+    }
+
+    private void failed(int token, String reason) {
+        ui.post(() -> { if (valid(token)) idle(reason); });
+    }
+
+    private void handle(String text) {
+        WakePhrase.Result wake = WakePhrase.parse(DialogueTranscript.clean(text));
+        String q = wake.command.trim();
+        if (photoTurn != null) {
+            PocketShot.Result result = photoTurn.decide(q);
+            if (result == PocketShot.Result.KEEP) { idle(READY); return; }
+            question = q;
+            answer = "";
+            phase = PHOTO;
+            int token = ++generation;
+            state("방금 찍은 원본 확인 중");
+            limit(token,20000L);
+            resolve(result);
+            return;
+        }
+        if (q.isEmpty()) {
+            idle(READY);
+            if (wake.invoked) begin(true,false);
+            return;
+        }
+        if (PocketControls.stopWords(q)) { stop(); return; }
+        question = q;
+        answer = "";
+        if (PocketControls.shutterWords(q)) {
+            idle(READY);
+            if (host.write(0x22,0x31)) {
+                lastPhoto = now();
+                host.shutterObserved();
+                state("안경에 촬영 요청 보냄");
+            } else state("촬영 요청 실패");
+            return;
+        }
+        if (PocketControls.visualWords(q)) {
+            if (lastPhoto > 0 && now()-lastPhoto < 4500L) { idle("앞 사진 저장 후 다시 말해 줘."); return; }
+            host.resetCamera();
+            phase = PHOTO;
+            int token = ++generation;
+            state("안경으로 사진 확인 중");
+            if (!host.write(0x22,0x31)) { idle("안경 촬영 실패"); return; }
+            limit(token,12000L);
+            return;
+        }
+        String compact = PocketControls.compact(q);
+        boolean sendWatch = compact.equals("워치로보내") || compact.equals("워치로보내줘") ||
+                compact.equals("시계로보내") || compact.equals("시계로보내줘");
+        if (sendWatch && lastSpoken.isEmpty()) { idle("먼저 보낼 말을 해 줘."); return; }
+        if (!sendWatch) lastSpoken = q;
+        final String source = lastSpoken;
+        final String lang = prefs(context).getString(WATCH_LANG,"ja");
+        final int token = ++generation;
+        limit(token,30000L);
+        GeminiClient activeClient = client;
+        state(sendWatch ? "현지어로 번역 중" : "답변 준비 중");
+        work.execute(() -> {
+            try {
+                if (!valid(token)) return;
+                if (sendWatch) {
+                    String translated = activeClient.translateForSpeaking(source,lang);
+                    ui.post(() -> {
+                        if (!valid(token)) return;
+                        new WatchSpeechSender(context).speak(translated,lang,(sent,ignored) ->
+                                ui.post(() -> {
+                                    if (!valid(token)) return;
+                                    if (sent) { answer = translated; idle("워치에 번역 문장 전송"); }
+                                    else idle("워치 연결을 확인해 줘.");
+                                }));
+                    });
+                } else {
+                    String local = OfflineQuickAnswer.answer(q,prefs(context).getInt(DevicePower.PERCENT,-1));
+                    String response = local == null ? activeClient.ask(q) : local;
+                    ui.post(() -> { if (valid(token)) speak(response); });
+                }
+            } catch (Exception error) { failed(token,"답변을 가져오지 못했어."); }
+        });
+    }
+
+    void photoResult(byte[] original, boolean matched) {
+        if (closed || photoTurn == null) return;
+        resolve(photoTurn.saved(original,matched));
+    }
+
+    private void resolve(PocketShot.Result result) {
+        if (photoTurn == null) return;
+        if (result == PocketShot.Result.DESCRIBE) {
+            byte[] captured = photoTurn.take();
+            photoTurn = null;
+            if (captured != null) image(captured);
+        } else if (result == PocketShot.Result.MISSING) {
+            photoTurn.cancel();
+            photoTurn = null;
+            speak("방금 찍은 원본을 확인하지 못했어.");
+        }
+    }
+
+    void image(byte[] jpeg) {
+        if (closed || phase != PHOTO || photoTurn != null) return; // A physical shutter alone never authorizes a cloud request.
+        final int token = ++generation;
+        final String prompt = question;
+        phase = THINKING;
+        state("사진 설명 준비 중");
+        limit(token,30000L);
+        work.execute(() -> {
+            try {
+                if (!valid(token)) return;
+                byte[] prepared = PhotoEnhancer.prepareForAnalysis(jpeg);
+                if (!valid(token)) return;
+                String result = new GeminiVisionClient(context).describe(prepared,prompt);
+                ui.post(() -> { if (valid(token)) speak(result); });
+            } catch (Exception error) { failed(token,"사진 설명을 받지 못했어."); }
+        });
+    }
+
+    private void speak(String response) {
+        if (closed) return;
+        if (response == null || response.trim().isEmpty()) { idle(READY); return; }
+        answer = response;
+        retrySpeech = 0;
+        phase = SPEAKING;
+        final int token = ++generation;
+        limit(token,90000L);
+        startSpeech(token);
+    }
+
+    private void startSpeech(int token) {
+        if (!valid(token) || phase != SPEAKING) return;
+        if (!bluetoothAudio()) { idle("안경 미디어 오디오 연결 확인"); return; }
+        if (!speech.isReady()) {
+            if (++retrySpeech > 16) { idle("한국어 음성 출력 준비 실패"); return; }
+            ui.postDelayed(() -> startSpeech(token),180L);
+            return;
+        }
+        RecentActivityStore.record(context,0);
+        media.update(context,true,true,this::mediaButton);
+        state("답변 중 · 터치로 끼어들기");
+        speech.speak(answer);
+    }
+
+    private void onSpeech(String status) {
+        if (closed || phase != SPEAKING) return;
+        if ("AI 음성 재생 완료".equals(status)) {
+            idle(READY);
+            if (enabled(context) && bluetoothAudio()) begin(true,false);
+        } else if (status.contains("오류") || status.contains("실패") || status.contains("음성팩"))
+            idle("안경 음성 출력 확인");
+    }
+
+    void stop() {
+        if (!closed) {
+            host.cancelTransfer();
+            idle(READY);
+        }
+    }
+
+    private void idle(String label) {
+        if (closed) return;
+        clear(true);
+        state(label);
+    }
+
+    private void clear(boolean sendStop) {
+        ++generation;
+        ui.removeCallbacksAndMessages(null);
+        if (phase == HEARING && commanded && sendStop) host.write(0x56,0);
+        if (phase == THINKING && answer.isEmpty()) client = new GeminiClient(context);
+        commanded = false;
+        phase = IDLE;
+        if (photoTurn != null) {
+            photoTurn.cancel();
+            photoTurn = null;
+            host.voiceFinished();
+        }
+        media.close();
+        if (speech.hasUtterance()) speech.stop();
+        if (cue != null) { cue.release(); cue = null; }
+        input.clear();
+        release();
+    }
+
+    void close() {
+        if (closed) return;
+        clear(true);
+        closed = true;
+        speech.close();
+        work.shutdownNow();
+        lastSpoken = question = answer = "";
+    }
+}

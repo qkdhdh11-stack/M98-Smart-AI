@@ -119,6 +119,22 @@ public class MainActivity extends Activity {
     private String lastSpokenKorean = "";
     private boolean voiceCommandBusy, closingQuestion, controlsVisible;
     private final GlassesControls hardware = new GlassesControls();
+    private final PocketControls physicalKeys = new PocketControls();
+    private boolean sharedDialogue;
+    private final PocketMode.Screen pocketScreen = this::renderPocket;
+
+    private void renderPocket(String message, int phase, String question, String answer) {
+        if (disposed || !sharedDialogue || !appForeground || aiQuestionView == null) return;
+        aiQuestionView.setText(phase == PocketMode.HEARING || question.isEmpty() ? message : question);
+        if (phase == PocketMode.THINKING || phase == PocketMode.PHOTO) aiAnswerView.setText(message);
+        else if (!answer.isEmpty()) aiAnswerView.setText(answer);
+        else aiAnswerView.setText("답변 중에 안경을 터치하거나 이곳을 누르면 새 질문을 받아.");
+        if (phase == PocketMode.IDLE && !PocketMode.READY.equals(message))
+            aiQuestionView.setText(message);
+        talkButton.setEnabled(PocketMode.available());
+        talkButton.setText(phase == PocketMode.IDLE ? "🎙  AI 대화 시작" :
+                phase == PocketMode.HEARING ? "■  질문 끝내기" : "■  AI 중지");
+    }
     private final GlassesMediaKeys mediaKeys = new GlassesMediaKeys();
     private boolean aiFollowUpEnabled;
     private static final long INTERPRET_IDLE_MS = 20_000L;
@@ -324,6 +340,11 @@ public class MainActivity extends Activity {
         conversationHistory.append(getPreferences(MODE_PRIVATE).getString("conversation_history", ""));
         featureScreen = getIntent().getIntExtra("feature", 0);
         buildUi();
+        if (featureScreen == 0 && PocketMode.enabled(this)) {
+            sharedDialogue = true;
+            if (callTone != null) { callTone.release(); callTone = null; }
+            return;
+        }
         speechOutput = new SpeechOutput(this, message -> {
             if (disposed) return;
             log(message);
@@ -561,11 +582,20 @@ public class MainActivity extends Activity {
     }
 
     private void onVoiceEvent(GlassesControls.Event event) {
-        if (event == GlassesControls.Event.INVOKE) onDialogueKey(true, false);
-        else if (event == GlassesControls.Event.CANCEL) onDialogueKey(false, true);
-        else if (event == GlassesControls.Event.MIC_END && oneButtonTalkActive && micActive) {
-            // A hardware stream may end between polls. Verify its final PCM before any upload.
-            finishSpokenQuestion(true, true);
+        boolean talking = aiSpeechPlaying || (speechOutput != null && speechOutput.hasUtterance());
+        boolean busy = talking || micActive || closingQuestion || aiRequestInProgress ||
+                voiceCommandBusy || voicePhotoPending || visionInProgress;
+        PocketControls.Step decision = physicalKeys.key(android.os.SystemClock.elapsedRealtime(),
+                event,busy,micActive,talking);
+        switch (decision) {
+            case LISTEN: startGlassesAiCapture(false); break;
+            case NATIVE_LISTEN: startGlassesAiCapture(false,true); break;
+            case STOP:
+                stopDialogue();
+                updateAiCards("대화를 멈췄어.", "");
+                break;
+            case END: if (oneButtonTalkActive && micActive) finishSpokenQuestion(true,true); break;
+            default: break;
         }
     }
 
@@ -827,7 +857,10 @@ public class MainActivity extends Activity {
         keepBackgroundToggle.setOnCheckedChangeListener((button, checked) -> {
             getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
                     .edit().putBoolean(GlassesBackgroundService.KEY_KEEP, checked).apply();
-            if (!checked) stopService(new Intent(this, GlassesBackgroundService.class));
+            if (!checked) {
+                PocketMode.configure(this,false);
+                stopService(new Intent(this, GlassesBackgroundService.class));
+            }
         });
         root.addView(keepBackgroundToggle);
 
@@ -844,6 +877,7 @@ public class MainActivity extends Activity {
         talkButton.setAllCaps(false);
         primaryButton(talkButton, Color.rgb(57, 87, 151));
         talkButton.setOnClickListener(v -> {
+            if (sharedDialogue) { PocketMode.talk(); return; }
             if (closingQuestion || voiceCommandBusy || aiRequestInProgress) {
                 stopDialogue();
                 return;
@@ -998,6 +1032,19 @@ public class MainActivity extends Activity {
         ArrayAdapter<String> outboundChoices = new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_dropdown_item, languages);
         outboundLanguageSelector.setAdapter(outboundChoices);
+        final java.util.List<String> watchCodes = java.util.Arrays.asList("ja","en","zh","vi","th");
+        int savedLanguage = watchCodes.indexOf(PocketMode.prefs(this).getString(PocketMode.WATCH_LANG,"ja"));
+        outboundLanguageSelector.setSelection(Math.max(0,savedLanguage),false);
+        if (featureScreen == 3) outboundLanguageSelector.setOnItemSelectedListener(
+                new android.widget.AdapterView.OnItemSelectedListener() {
+                    @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+                    @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view,
+                                                         int position, long id) {
+                        if (position >= 0 && position < watchCodes.size())
+                            PocketMode.prefs(MainActivity.this).edit()
+                                    .putString(PocketMode.WATCH_LANG,watchCodes.get(position)).apply();
+                    }
+                });
         outboundPanel.addView(outboundLanguageSelector,
                 new LinearLayout.LayoutParams(-1, dp(56)));
         autoWatchSpeakCheck = new android.widget.CheckBox(this);
@@ -1775,6 +1822,7 @@ public class MainActivity extends Activity {
         page.addView(answer, new LinearLayout.LayoutParams(-1, 0, 0.57f));
         aiAnswerView = splitText(answer, lastAnswer, 20);
         aiAnswerView.setOnClickListener(v -> {
+            if (sharedDialogue) { PocketMode.interrupt(); return; }
             if (aiSpeechPlaying && canUseDialogue()) onDialogueKey(false, false);
         });
         LinearLayout controls = new LinearLayout(this);
@@ -3681,6 +3729,13 @@ public class MainActivity extends Activity {
                     String timing = shot.timing(savedAt);
                     retryCapture = false;
                     lastImportedPhoto = remoteName;
+                    if (gatt != null && hasBluetoothPermission()) {
+                        try {
+                            PocketPhotos.confirmed(this,gatt.getDevice().getAddress(),
+                                    transfer.networkName() != null ? transfer.networkName() :
+                                            wifiImporter.actualName(),remoteName);
+                        } catch (SecurityException ignored) { }
+                    }
                     finishWifiTransferSafely(true);
                     photoWifiButton.setText(GET_ORIGINAL);
                     photoStatus.setTextColor(Color.rgb(105, 222, 167));
@@ -3795,7 +3850,8 @@ public class MainActivity extends Activity {
         stopConversationMode();
         if (userInitiated) {
             getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
-                    .edit().remove(GlassesBackgroundService.KEY_MAC).apply();
+                    .edit().remove(GlassesBackgroundService.KEY_MAC)
+                    .putBoolean(PocketMode.ENABLED,false).remove(PocketMode.DEVICE).apply();
             stopService(new Intent(this, GlassesBackgroundService.class));
             userRequestedDisconnect = true;
             reconnectGeneration++;
@@ -3851,6 +3907,12 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         appForeground = true;
+        if (sharedDialogue) {
+            if (!PocketMode.enabled(this)) { finish(); return; }
+            PocketMode.attach(pocketScreen);
+            PocketMode.ensure(this);
+            return;
+        }
         stopService(new Intent(this, GlassesBackgroundService.class));
         // Reclaim the BLE connection for foreground dialogue and camera commands.
         if (gatt == null && hasBluetoothPermission()) {
@@ -3882,6 +3944,7 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         controlsVisible = true;
+        if (sharedDialogue) { PocketMode.render(); return; }
         updateDialogueKeys();
     }
 
@@ -3889,8 +3952,14 @@ public class MainActivity extends Activity {
         controlsVisible = false;
         mediaKeys.close();
         releaseHeldLink();
-        // Start from a still-visible Activity: Android restricts starting foreground
-        // services from the background. The Service only receives BLE photos, never mic.
+        if (sharedDialogue) { super.onPause(); return; }
+        // Return ownership from settings, gallery or translation while still visible.
+        if (PocketMode.enabled(this) && hasBluetoothPermission() && !photoBusy) {
+            PocketMode.ensure(this);
+            super.onPause();
+            return;
+        }
+        // Keep the passive receiver for users who did not enable pocket controls.
         if (!photoBusy && isConnected && lastSelectedDevice != null && hasBluetoothPermission() &&
                 getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
                         .getBoolean(GlassesBackgroundService.KEY_KEEP, true)) {
@@ -3908,10 +3977,18 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        if (sharedDialogue) {
+            PocketMode.detach(pocketScreen);
+            appForeground = false;
+            super.onStop();
+            return;
+        }
         stopConversationMode();
         stopMicWhenLeavingScreen();
         // Handoff to connectedDevice foreground service; do not keep a second
         // competing GATT connection tied to a stopped Activity.
+        if (photoBusy && PocketMode.enabled(this) && hasBluetoothPermission())
+            PocketMode.ensure(this);
         if (gatt != null) disconnectInternal(false);
         appForeground = false;
         reconnectGeneration++;
@@ -3920,6 +3997,11 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         disposed = true;
+        if (sharedDialogue) {
+            PocketMode.detach(pocketScreen);
+            super.onDestroy();
+            return;
+        }
         mediaKeys.close();
         ++photoGeneration;
         transfer.disconnect();

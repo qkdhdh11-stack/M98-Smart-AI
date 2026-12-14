@@ -8,7 +8,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.KeyEvent;
 
-/** Standard headset events, only for the visible, connected AI dialogue. */
+/** Use only for foreground dialogue or while the pocket service is speaking. */
 final class GlassesMediaKeys {
     interface Press { void onKey(boolean stopOnly); }
     private MediaSession session;

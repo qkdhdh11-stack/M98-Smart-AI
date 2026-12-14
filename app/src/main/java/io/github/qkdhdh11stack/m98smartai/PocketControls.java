@@ -1,0 +1,59 @@
+package io.github.qkdhdh11stack.m98smartai;
+
+/** Pure input arbitration. No key event may simulate a second camera shutter. */
+final class PocketControls {
+    enum Step { NONE, CAMERA_KEY, LISTEN, NATIVE_LISTEN, STOP, INTERRUPT, END }
+    private long lastRear = -1, lastNative = -1, lastTouch = -1, lastPhoto = -1;
+    private static boolean within(long now, long prior, long interval) {
+        return prior >= 0 && now >= prior && now - prior < interval;
+    }
+
+    Step key(GlassesControls.Event e, long now, boolean busy, boolean mic, boolean speaking) {
+        switch (e) {
+            case SHUTTER_KEY:
+                if (within(now, lastPhoto, 420)) return Step.NONE;
+                lastPhoto = now;
+                return Step.CAMERA_KEY;
+            case REAR_KEY:
+                if (within(now, lastRear, 350) || within(now, lastNative, 175)) return Step.NONE;
+                lastRear = now;
+                return busy ? Step.STOP : Step.LISTEN;
+            case CANCEL:
+                // Some devices send 51 immediately after F8 01. This is never a new request.
+                return !busy || within(now, lastRear, 420) ? Step.NONE : Step.STOP;
+            case INVOKE:
+                // 97 can also accompany a button-initiated stream.
+                if (within(now, lastNative, 600) || within(now, lastRear, 450) ||
+                        within(now, lastTouch, 450)) return Step.NONE;
+                lastNative = now;
+                return busy ? Step.STOP : Step.NATIVE_LISTEN;
+            case MIC_END: return mic ? Step.END : Step.NONE;
+            default: return Step.NONE;
+        }
+    }
+
+    Step touch(long now, boolean speaking, boolean stopOnly) {
+        if (!speaking || within(now, lastTouch, 420) || within(now, lastRear, 350)) return Step.NONE;
+        lastTouch = now;
+        return stopOnly ? Step.STOP : Step.INTERRUPT;
+    }
+
+    static String compact(String text) {
+        return text == null ? "" : text.replaceAll("[\\s?!？！.,]", "");
+    }
+    static boolean stopWords(String text) {
+        return compact(text).matches("(?:그만|그만해|멈춰|대화종료|대화중지|답변중지|종료해줘)");
+    }
+    static boolean shutterWords(String text) {
+        return compact(text).matches("(?:사진|사진을|사진한장|사진좀|사진한장만)(?:찍어|찍어줘|촬영해줘)");
+    }
+    static boolean visualWords(String text) {
+        String q = compact(text);
+        return q.equals("이거모야") || q.equals("이게모야") || q.contains("이게뭐야") || q.contains("이거뭐야") || q.contains("이게뭔지")
+                || q.contains("이거설명해줘") || q.contains("지금보고있는게뭐야")
+                || q.contains("내가보고있는게뭐야") || q.contains("지금뭐보고있어")
+                || q.contains("눈앞에뭐가있어") || q.contains("앞에뭐가보여")
+                || q.contains("보이는거설명해줘");
+    }
+
+}

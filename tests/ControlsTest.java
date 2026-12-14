@@ -17,7 +17,7 @@ public final class ControlsTest {
 
     public static void main(String[] args) {
         packet(0x97,1,INVOKE);
-        packet(0xF8,1,CANCEL);
+        packet(0xF8,1,REAR_KEY);
         packet(0x51,0,CANCEL);
         packet(0xF8,0,SHUTTER_KEY);
         packet(0x22,1,CAPTURE_ACK);

@@ -17,6 +17,18 @@ import android.widget.TextView;
 public final class HomeActivity extends Activity {
     private LinearLayout recentActivityArea;
     private HomeBatteryPanel batteryPanel;
+    private android.widget.Switch pocketToggle;
+    private TextView pocketState;
+    private boolean binding;
+    private final PocketMode.Screen listener = (status, phase, question, answer) -> {
+        if (pocketState == null) return;
+        boolean enabled = PocketMode.enabled(this);
+        binding = true;
+        pocketToggle.setChecked(enabled);
+        binding = false;
+        pocketState.setText(enabled ? status : "화면을 잠가도 안경으로 대화하고 촬영해.");
+        pocketState.setTextColor(enabled ? 0xff88dfbc : 0xffb3bdcf);
+    };
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
@@ -67,6 +79,35 @@ public final class HomeActivity extends Activity {
         // Read-only status. The Settings tile alone opens connection controls.
         connection.setClickable(false);
         connection.setFocusable(false);
+
+        LinearLayout pocket = new LinearLayout(this);
+        pocket.setOrientation(LinearLayout.VERTICAL);
+        pocket.setPadding(dp(16),dp(6),dp(14),dp(11));
+        pocket.setBackground(round(0xff162328,18));
+        body.addView(pocket,new LinearLayout.LayoutParams(-1,-2));
+        pocketToggle = new android.widget.Switch(this);
+        pocketToggle.setText("주머니 모드");
+        pocketToggle.setTextSize(17);
+        pocketToggle.setTextColor(Color.WHITE);
+        pocketToggle.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        pocketToggle.setMinHeight(dp(44));
+        pocketToggle.setThumbTintList(android.content.res.ColorStateList.valueOf(0xfff4c919));
+        pocket.addView(pocketToggle,new LinearLayout.LayoutParams(-1,-2));
+        pocketState = new TextView(this);
+        pocketState.setTextSize(13);
+        pocket.addView(pocketState);
+        pocketToggle.setOnCheckedChangeListener((button, checked) -> {
+            if (binding) return;
+            if (!checked) {
+                PocketMode.configure(this,false);
+                refreshConnectionMode();
+            } else {
+                binding = true;
+                button.setChecked(false);
+                binding = false;
+                enablePocket();
+            }
+        });
 
         // Second approved dark layout: only the functions people actually use.
         addRow(body,
@@ -134,13 +175,59 @@ public final class HomeActivity extends Activity {
         caption.setTextColor(Color.rgb(165, 171, 183));
         card.addView(caption);
     }
+    private void enablePocket() {
+        if (PocketMode.prefs(this).getString(GlassesBackgroundService.KEY_MAC,"").isEmpty() ||
+                (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED)) {
+            android.widget.Toast.makeText(this,"설정에서 내 안경을 먼저 연결해 줘.",android.widget.Toast.LENGTH_LONG).show();
+            openFeature(6);
+            return;
+        }
+        android.widget.CheckBox photos = new android.widget.CheckBox(this);
+        photos.setPadding(dp(8),dp(8),dp(12),dp(10));
+        photos.setText("안경 Wi-Fi 원본 저장 및 사진 설명");
+        photos.setChecked(PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true));
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("주머니 모드 켜기")
+                .setMessage("뒷버튼이나 ‘헤이 엘리스’로 불러 줘. 뒷버튼을 다시 누르면 멈추고, 답변 중에 터치하면 새 질문을 받아.\n\n호출 후 안경 음성은 Gemini로 전송돼. 답변 뒤 5초 동안 다음 말을 기다려. 폰 마이크는 켜지지 않아.\n\n앞버튼으로 찍고 5초 안에 “이거 뭐야?”라고 물어봐. 요청이 없으면 사진만 저장해. 사진 설명에는 원본이 필요해. 처음엔 ‘AI 사진 설명’에서 Wi-Fi로 한 번 받아 줘.")
+                .setView(photos)
+                .setNegativeButton("취소",null)
+                .setPositiveButton("켜기",(dialog,which) -> {
+                    PocketMode.prefs(this).edit().putBoolean(PocketMode.PHOTO_AUTO,photos.isChecked()).apply();
+                    PocketMode.configure(this,true);
+                    if (!PocketMode.ensure(this)) {
+                        PocketMode.configure(this,false);
+                        pocketState.setText("연결을 다시 확인해 줘.");
+                        return;
+                    }
+                    java.util.ArrayList<String> permissions = new java.util.ArrayList<>();
+                    if (photos.isChecked() && Build.VERSION.SDK_INT >= 33 &&
+                            checkSelfPermission(android.Manifest.permission.NEARBY_WIFI_DEVICES)
+                                    != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        permissions.add(android.Manifest.permission.NEARBY_WIFI_DEVICES);
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        permissions.add(android.Manifest.permission.POST_NOTIFICATIONS);
+                    if (!permissions.isEmpty()) requestPermissions(permissions.toArray(new String[0]),177);
+                }).show();
+    }
+
+    private void refreshConnectionMode() {
+        if (!PocketMode.prefs(this).getBoolean(GlassesBackgroundService.KEY_KEEP,true)) return;
+        try { startForegroundService(new Intent(this,GlassesBackgroundService.class)); }
+        catch (RuntimeException ignored) { }
+    }
+
     @Override protected void onResume() {
         super.onResume();
         refreshRecentActivity();
+        PocketMode.attach(listener);
         batteryPanel.resume();
     }
 
     @Override protected void onPause() {
+        PocketMode.detach(listener);
         batteryPanel.pause();
         super.onPause();
     }
