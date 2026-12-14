@@ -1,6 +1,7 @@
 package io.github.qkdhdh11stack.m98smartai.wear;
 
 import android.content.Context;
+import io.github.qkdhdh11stack.m98smartai.WatchLanguages;
 import android.content.Intent;
 import android.os.Vibrator;
 import android.os.VibrationEffect;
@@ -19,9 +20,11 @@ public final class WatchSpeechService extends WearableListenerService {
     public static final String KEY_LANG = "last_language";
     public static final String KEY_VIBRATE = "vibrate_on_receive";
     private static final String TAG = "AIWatchSpeech";
-    /** Reply only to the paired app. No periodic watch job, vibration, or speech. */
+    /** New languages use a receipt. The battery request and five original languages are unchanged. */
     @Override public com.google.android.gms.tasks.Task<byte[]> onRequest(
             String nodeId, String path, byte[] request) {
+        if(WatchLanguages.EXTENDED_PATH.equals(path))
+            return com.google.android.gms.tasks.Tasks.forResult(new byte[]{(byte)(receive(request)?1:0)});
         if (!"/m98/battery/v1".equals(path) || request == null || request.length != 1 || request[0] != 1)
             return null;
         int percent = -1;
@@ -48,11 +51,19 @@ public final class WatchSpeechService extends WearableListenerService {
     }
 
     @Override public void onMessageReceived(MessageEvent event) {
-        if (!PATH.equals(event.getPath())) return;
+        if(WatchRoute.PATH.equals(event.getPath())){
+            if(WatchRoute.accept(event.getData()))
+                sendBroadcast(new Intent(WatchRoute.UPDATED).setPackage(getPackageName()));
+            return;
+        }
+        if(PATH.equals(event.getPath()))receive(event.getData());
+    }
+    private boolean receive(byte[] payload) {
+        if(payload==null)return false;
         try {
-            if (event.getData().length > 9000)
+            if (payload.length > 9000)
                 throw new IllegalArgumentException("번역 문장 크기 제한 초과");
-            JSONObject data = new JSONObject(new String(event.getData(), StandardCharsets.UTF_8));
+            JSONObject data = new JSONObject(new String(payload, StandardCharsets.UTF_8));
             String text = data.optString("text", "").trim();
             String lang = data.optString("lang", "");
             if (text.isEmpty() || text.length() > 1600)
@@ -72,9 +83,10 @@ public final class WatchSpeechService extends WearableListenerService {
                     else motor.vibrate(100);
                 }
             }
-            // Display/store the translated text. Do not play speech on arrival.
+            return true;
         } catch (Exception e) {
-            Log.w(TAG, "Invalid voice message", e);
+            Log.w(TAG, "Invalid translation message");
+            return false;
         }
     }
 }

@@ -19,6 +19,7 @@ public final class HomeActivity extends Activity {
     private android.widget.Switch pocketToggle;
     private TextView pocketState;
     private boolean binding;
+    private LocationControls location;
     private final PocketMode.Screen listener = (status, phase, question, answer) -> {
         if (pocketState == null) return;
         boolean enabled = PocketMode.enabled(this);
@@ -90,6 +91,14 @@ public final class HomeActivity extends Activity {
 
         addRow(body,0,4);
         addRow(body,1,3);
+        LinearLayout navigation=Mint.box(this,false);
+        android.widget.Button directions=Mint.action(this,"길찾기","send",false);
+        directions.setOnClickListener(v->startActivity(new Intent(this,DirectionsActivity.class)));
+        navigation.addView(directions,Mint.lp(0,-1,1));
+        navigation.addView(new View(this),dp(11),1);
+        location=new LocationControls(this);
+        navigation.addView(location.button,Mint.lp(0,-1,1));
+        body.addView(navigation,Mint.gap(this,-1,dp(52),0,12));
         screen.addView(Mint.nav(this,-1),-1,-2);
         setContentView(screen);
     }
@@ -175,8 +184,14 @@ public final class HomeActivity extends Activity {
         super.onResume();
         PocketMode.attach(listener);
         batteryPanel.resume();
+        location.refresh();
+        if(LocationControls.enabled(this) && PocketMode.enabled(this))PocketMode.ensure(this);
     }
 
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results) {
+        super.onRequestPermissionsResult(request,permissions,results);
+        if(request==LocationControls.PERMISSION)location.permissionResult();
+    }
     @Override protected void onPause() {
         PocketMode.detach(listener);
         batteryPanel.pause();

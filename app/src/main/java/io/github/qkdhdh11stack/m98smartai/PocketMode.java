@@ -45,6 +45,7 @@ final class PocketMode {
         if (!enabled(owner)) return false;
         try {
             owner.startForegroundService(new Intent(owner,GlassesBackgroundService.class)
+                    .putExtra(LocationControls.VISIBLE,true)
                     .putExtra(GlassesBackgroundService.EXTRA_MAC,
                             prefs(owner).getString(GlassesBackgroundService.KEY_MAC,"")));
             return true;

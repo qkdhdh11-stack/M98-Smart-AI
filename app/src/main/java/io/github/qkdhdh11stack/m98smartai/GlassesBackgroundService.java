@@ -64,6 +64,27 @@ public final class GlassesBackgroundService extends Service implements PocketSes
     private PocketPhotos transfer;
     private String notificationState;
     private boolean notificationBusy, notificationPocket;
+    static volatile boolean locationReady;
+    private void promote(boolean visible) {
+        int flags=android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+        boolean permit=armed() && LocationControls.enabled(this) &&
+                (visible || locationReady);
+        String label=notificationState==null?"안경 연결 대기 중":notificationState;
+        locationReady=false;
+        if(Build.VERSION.SDK_INT>=29 && permit) {
+            try {
+                locationReady=true;
+                startForeground(NOTIFICATION_ID,notification(label,notificationBusy),flags |
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+                return;
+            } catch(RuntimeException denied){ locationReady=false; }
+        }
+        if(Build.VERSION.SDK_INT>=29)startForeground(NOTIFICATION_ID,notification(label,notificationBusy),flags);
+        else {
+            startForeground(NOTIFICATION_ID,notification(label,notificationBusy));
+            locationReady=permit;
+        }
+    }
     private final android.content.BroadcastReceiver audioLost = new android.content.BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (pocket != null) pocket.stop();
@@ -113,7 +134,7 @@ public final class GlassesBackgroundService extends Service implements PocketSes
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = new Notification.Builder(this,CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle(enabled ? "AI 안경 · 주머니 모드" : "AI 안경 · 연결 유지")
+                .setContentTitle(enabled ? (locationReady?"AI 안경 · 주머니 모드 · 위치 요청 가능":"AI 안경 · 주머니 모드") : "AI 안경 · 연결 유지")
                 .setContentText(enabled ? label : "안경 연결과 사진 수신 대기")
                 .setShowWhen(false).setOnlyAlertOnce(true).setContentIntent(click)
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setOngoing(true);
@@ -206,7 +227,11 @@ public final class GlassesBackgroundService extends Service implements PocketSes
             stopSelf();
             return START_NOT_STICKY;
         }
+        boolean visible=intent!=null && intent.getBooleanExtra(LocationControls.VISIBLE,false);
         if (active && requested.equals(address)) {
+            if(visible || (locationReady && (!armed() || !LocationControls.enabled(this)))) {
+                try { promote(visible); } catch(RuntimeException denied){locationReady=false;}
+            }
             if (subscribed && armed() && !audioReady) {
                 close(gatt);
                 gatt = null;
@@ -227,12 +252,8 @@ public final class GlassesBackgroundService extends Service implements PocketSes
         attempt = 0;
         active = true;
         updateStatus("연결 중");
-        Notification notice = notification("안경 연결 대기 중",false);
         try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFICATION_ID, notice,
-                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
-            } else startForeground(NOTIFICATION_ID, notice);
+            promote(visible);
         } catch (Exception exception) {
             Log.w("GlassesBackground", "Foreground notification unavailable", exception);
             stopSelf();
@@ -468,6 +489,7 @@ public final class GlassesBackgroundService extends Service implements PocketSes
     }
 
     @Override public void onDestroy() {
+        locationReady=false;
         active = false;
         resetLink();
         try { unregisterReceiver(audioLost); } catch (RuntimeException ignored) {}

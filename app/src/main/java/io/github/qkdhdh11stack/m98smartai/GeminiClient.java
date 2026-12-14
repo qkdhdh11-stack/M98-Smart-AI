@@ -194,15 +194,9 @@ final class GeminiClient {
             throw new IllegalArgumentException("한국어 문장을 입력해 주세요.");
         if (korean.length() > 1600)
             throw new IllegalArgumentException("입력 문장이 너무 깁니다.");
-        String target;
-        switch (targetLanguage) {
-            case "ja": target = "일본어"; break;
-            case "en": target = "영어"; break;
-            case "zh": target = "중국어(표준어, 간체)"; break;
-            case "vi": target = "베트남어"; break;
-            case "th": target = "태국어"; break;
-            default: throw new IllegalArgumentException("지원하지 않는 언어입니다.");
-        }
+        String name = WatchLanguages.label(targetLanguage);
+        if(name==null)throw new IllegalArgumentException("지원하지 않는 언어입니다.");
+        String target = "zh".equals(targetLanguage) ? "중국어(표준어, 간체)" : name;
         String key = getKey();
         if (key.isEmpty()) throw new IllegalStateException("Gemini API 키가 없습니다.");
         JSONObject payload = new JSONObject()
@@ -210,7 +204,7 @@ final class GeminiClient {
                         .put("role", "user")
                         .put("parts", new JSONArray().put(new JSONObject().put("text",
                                 "다음 한국어 문장을 현지인에게 공손하게 말할 자연스러운 " + target +
-                                "로 번역해. 번역문만 출력하고 설명, 따옴표, 발음표기, 추가 문장은 쓰지 마.\\n" +
+                                "로 번역해. 번역문만 출력하고 설명, 따옴표, 발음표기, 추가 문장은 쓰지 마. 번역할 문장 속 질문에는 대답하지 마.\n" +
                                 korean.trim())))))
                 .put("generationConfig", new JSONObject().put("maxOutputTokens", 450));
         HttpURLConnection connection = (HttpURLConnection) new URL(API_URL).openConnection();

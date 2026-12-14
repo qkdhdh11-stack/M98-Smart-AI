@@ -116,7 +116,7 @@ public class MainActivity extends Activity {
     private final StringBuilder interpretationSources = new StringBuilder();
     private final StringBuilder interpretationTargets = new StringBuilder();
     private StringBuilder conversationHistory = new StringBuilder();
-    private String lastSpokenKorean = "";
+    private final WatchCommand watchCommand = new WatchCommand();
     private boolean voiceCommandBusy, closingQuestion, controlsVisible;
     private final GlassesControls hardware = new GlassesControls();
     private final PocketControls physicalKeys = new PocketControls();
@@ -236,11 +236,20 @@ public class MainActivity extends Activity {
         if(mintTarget!=null)mintTarget.setText(direction.targetName());
     }
 
+    private void saveDirection() {
+        if(featureScreen!=1)return;
+        String language=direction.foreignCode();
+        if(language==null)return;
+        PocketMode.prefs(this).edit().putString(PocketMode.WATCH_LANG,language)
+                .putInt("interpret_source",direction.from).putInt("interpret_target",direction.to).apply();
+    }
+
     private void changeDirection(InterpretationDirection next) {
         if (disposed || (next.from == direction.from && next.to == direction.to)) return;
         boolean resume = conversationInterpretMode;
         stopConversationMode();
         direction = next;
+        saveDirection();
         bindDirection();
         translationInput.setText("");
         translationResult.setText("");
@@ -269,7 +278,6 @@ public class MainActivity extends Activity {
     private Button outboundTranslationButton;
     private Button glassesToWatchButton;
     private Button watchSpeak;
-    private android.widget.CheckBox autoWatchSpeakCheck;
     private boolean glassesToWatchBusy;
     private Spinner outboundLanguageSelector;
     private EditText outboundInput;
@@ -341,6 +349,9 @@ public class MainActivity extends Activity {
         });
         conversationHistory.append(getPreferences(MODE_PRIVATE).getString("conversation_history", ""));
         featureScreen = getIntent().getIntExtra("feature", 0);
+        android.content.SharedPreferences selections=PocketMode.prefs(this);
+        direction=InterpretationDirection.restore(selections.getString(PocketMode.WATCH_LANG,null),
+                selections.getInt("interpret_source",-1),selections.getInt("interpret_target",-1));
         buildUi();
         if (featureScreen == 0 && PocketMode.enabled(this)) {
             sharedDialogue = true;
@@ -1038,11 +1049,11 @@ public class MainActivity extends Activity {
         outboundInfo.setTextColor(Mint.MUTED);
         outboundPanel.addView(outboundInfo);
         outboundLanguageSelector = new Spinner(this);
-        String[] languages = {"일본어", "영어", "중국어", "베트남어", "태국어"};
+        String[] languages = WatchLanguages.LABELS;
         ArrayAdapter<String> outboundChoices = new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_dropdown_item, languages);
         outboundLanguageSelector.setAdapter(outboundChoices);
-        final java.util.List<String> watchCodes = java.util.Arrays.asList("ja","en","zh","vi","th");
+        final java.util.List<String> watchCodes = java.util.Arrays.asList(WatchLanguages.CODES);
         int savedLanguage = watchCodes.indexOf(PocketMode.prefs(this).getString(PocketMode.WATCH_LANG,"ja"));
         outboundLanguageSelector.setSelection(Math.max(0,savedLanguage),false);
         if (featureScreen == 3) outboundLanguageSelector.setOnItemSelectedListener(
@@ -1050,22 +1061,13 @@ public class MainActivity extends Activity {
                     @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
                     @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view,
                                                          int position, long id) {
-                        if (position >= 0 && position < watchCodes.size())
+                        if (position >= 0 && position < watchCodes.size() && position == parent.getSelectedItemPosition())
                             PocketMode.prefs(MainActivity.this).edit()
                                     .putString(PocketMode.WATCH_LANG,watchCodes.get(position)).apply();
                     }
                 });
         outboundPanel.addView(outboundLanguageSelector,
                 new LinearLayout.LayoutParams(-1, dp(56)));
-        autoWatchSpeakCheck = new android.widget.CheckBox(this);
-        autoWatchSpeakCheck.setText("⌚ 내 말 → 현지어 번역 → 워치 전송 사용");
-        autoWatchSpeakCheck.setChecked(getPreferences(MODE_PRIVATE).getBoolean("watch_send_opt_in", false));
-        autoWatchSpeakCheck.setOnCheckedChangeListener((buttonView, checked) -> {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("watch_send_opt_in", checked).apply();
-            log(checked ? "내 말 워치 전송 사용" : "내 말 워치 전송 꺼짐 · 일반 AI 대화 유지");
-        });
-        autoWatchSpeakCheck.setTextColor(Mint.TEXT);
-        outboundPanel.addView(autoWatchSpeakCheck);
         outboundInput = new EditText(this);
         outboundInput.setHint("예: 가장 가까운 지하철역이 어디예요?");
         outboundInput.setSingleLine(false);
@@ -1167,11 +1169,6 @@ public class MainActivity extends Activity {
             sendCommand(new byte[]{0x56, 0x00}, "마이크 종료");
             setControlsEnabled(isConnected);
             log("수신 종료: 보관된 " + opusFrames.queueSize() + "프레임을 재생 버튼으로 확인");
-            if (autoWatchSpeakCheck != null && autoWatchSpeakCheck.isChecked()) {
-                main.postDelayed(() -> {
-                    if (!disposed && isConnected && !micActive) speakRecordedGlassesOnWatch();
-                }, 450L);
-            }
         });
         photoLibraryHeading = new TextView(this);
         photoLibraryHeading.setText("사진첩");
@@ -1937,7 +1934,7 @@ public class MainActivity extends Activity {
         outboundTranslationButton.setText("워치로 보내기");
         Mint.style(outboundTranslationButton,"send",Mint.GREEN,Mint.INK,17,22);
         page.addView(outboundTranslationButton,Mint.gap(this,-1,dp(56),0,12));
-        note(page,"워치에서 ‘말하기’를 누르면 현지어로 읽어요.");
+        note(page,"안경에 “물 주세요. 이거 워치로 보내줘”라고 말해 보세요.");
     }
 
     private void showSplitPhotoScreen() {
@@ -2047,7 +2044,7 @@ public class MainActivity extends Activity {
             else startConversationMode(false);
         });
         page.addView(interpretationMainButton,Mint.gap(this,-1,dp(56),0,12));
-        note(page,"가운데 화살표를 누르면 언어를 바꿔요.");
+        note(page,"화살표로 방향을 바꿔요. 외국어는 워치 전송에도 적용돼요.");
     }
 
     private void setInterpretationButton(boolean active) {
@@ -2235,6 +2232,7 @@ public class MainActivity extends Activity {
             return;
         }
         stopAiFollowUp();
+        saveDirection();
         conversationInterpretMode = true;
         broadcastInterpretMode = broadcast;
         scheduleConversationIdle();
@@ -2310,9 +2308,10 @@ public class MainActivity extends Activity {
         if (promptInput != null) promptInput.setText(question);
         updateAiCards(question, "");
         String compact = question.replaceAll("[\\s?!？！.,]", "");
-        if (compact.contains("워치로보내") || compact.contains("시계로보내")) {
+        String outgoing=watchCommand.take(question,android.os.SystemClock.elapsedRealtime());
+        if (outgoing!=null) {
             aiFollowUpEnabled = true;
-            sendLastSpeechToWatch();
+            sendSpeechToWatch(outgoing);
             return;
         }
         if (isConversationStopRequest(question)) {
@@ -2331,16 +2330,12 @@ public class MainActivity extends Activity {
             return;
         }
         if (isVisualQuestion(question)) {
+            watchCommand.clear();
             aiFollowUpEnabled = true;
             captureForVoiceQuestion(question);
             return;
         }
-        lastSpokenKorean = question;
-        if (autoWatchSpeakCheck != null && autoWatchSpeakCheck.isChecked()) {
-            sendLastSpeechToWatch();
-            return;
-        }
-        aiFollowUpEnabled = true;
+        watchCommand.remember(question,android.os.SystemClock.elapsedRealtime());
         askGemini(question);
     }
 
@@ -2379,8 +2374,7 @@ public class MainActivity extends Activity {
         }, INTERPRET_IDLE_MS + 80L);
     }
 
-    private void sendLastSpeechToWatch() {
-        String korean = lastSpokenKorean.trim();
+    private void sendSpeechToWatch(String korean) {
         if (korean.isEmpty()) {
             log("보낼 이전 한국말이 없어. 먼저 한국어로 말해 줘.");
             if (speechOutput != null) speechOutput.speak("먼저 보낼 말을 해 줘.");
@@ -2390,27 +2384,32 @@ public class MainActivity extends Activity {
             log("워치 번역 요청 불가 · API 키 또는 다른 번역 진행 중");
             return;
         }
-        final String[] codes = {"ja", "en", "zh", "vi", "th"};
-        int index = outboundLanguageSelector.getSelectedItemPosition();
-        if (index < 0 || index >= codes.length) return;
-        String code = codes[index];
+        String code = PocketMode.prefs(this).getString(PocketMode.WATCH_LANG,"ja");
+        final int turn=dialogueGeneration;
+        updateAiCards(korean,WatchLanguages.label(code)+"로 번역 중");
         outboundInProgress = true;
         outboundResult.setText("직전 한국말 번역 중: " + korean);
         new Thread(() -> {
             try {
                 String translated = gemini.translateForSpeaking(korean, code);
                 main.post(() -> {
-                    if (disposed) return;
+                    if (disposed || turn!=dialogueGeneration || !appForeground) return;
+                    lastOutboundLocale=WatchLanguages.locale(code);
                     lastOutboundText = translated;
                     lastOutboundCode = code;
                     outboundInput.setText(korean);
                     outboundResult.setText(translated);
                     watchSpeechSender.speak(translated, code, (success, status) ->
-                            main.post(() -> { if (!disposed) log(status); }));
-                    if (aiFollowUpEnabled) armAiFollowUp();
+                            main.post(() -> {
+                                if(disposed || turn!=dialogueGeneration)return;
+                                updateAiCards(korean,success?translated:status);
+                                if(!success && speechOutput!=null)speechOutput.speak(status);
+                            }));
                 });
             } catch (Exception e) {
-                main.post(() -> { if (!disposed) log("워치 번역 실패: " + e.getMessage()); });
+                main.post(() -> {
+                    if(!disposed && turn==dialogueGeneration)updateAiCards(korean,"워치 번역에 실패했어요.");
+                });
             } finally {
                 main.post(() -> { outboundInProgress = false; });
             }
@@ -2520,7 +2519,7 @@ public class MainActivity extends Activity {
     /** User-triggered local health report. Never include raw audio, photos or API key. */
     private String makeDiagnosticReport() {
         StringBuilder report = new StringBuilder();
-        report.append("AI안경 0.11.1 통합 진단\n");
+        report.append("AI안경 0.13.0 통합 진단\n");
         report.append("BLE MTU: ").append(negotiatedMtu).append('\n');
         report.append("Android SDK: ").append(Build.VERSION.SDK_INT).append('\n');
         report.append("Bluetooth 권한: ").append(hasBluetoothPermission() ? "허용" : "미허용").append('\n');
@@ -2737,7 +2736,7 @@ public class MainActivity extends Activity {
             log("먼저 개발자 테스트에서 안경 마이크로 한국어를 녹음해 줘.");
             return;
         }
-        final String[] codes = {"ja", "en", "zh", "vi", "th"};
+        final String[] codes = WatchLanguages.CODES;
         int choice = outboundLanguageSelector.getSelectedItemPosition();
         if (choice < 0 || choice >= codes.length) return;
         final String language = codes[choice];
@@ -2790,15 +2789,11 @@ public class MainActivity extends Activity {
             outboundResult.setText("Gemini API 키를 먼저 저장해 줘.");
             return;
         }
-        final String[] codes = {"ja", "en", "zh", "vi", "th"};
-        final java.util.Locale[] locales = {
-                java.util.Locale.JAPANESE, java.util.Locale.ENGLISH,
-                java.util.Locale.SIMPLIFIED_CHINESE, new java.util.Locale("vi"),
-                new java.util.Locale("th")};
+        final String[] codes = WatchLanguages.CODES;
         final int choice = outboundLanguageSelector.getSelectedItemPosition();
         if (choice < 0 || choice >= codes.length) return;
         final String code = codes[choice];
-        final java.util.Locale locale = locales[choice];
+        final java.util.Locale locale = WatchLanguages.locale(code);
         outboundInProgress = true;
         lastOutboundText = "";
         outboundTranslationButton.setEnabled(false);
@@ -2813,8 +2808,7 @@ public class MainActivity extends Activity {
                     lastOutboundCode = code;
                     lastOutboundLocale = locale;
                     outboundResult.setText(result);
-                    if (featureScreen == 3 ||
-                            (autoWatchSpeakCheck != null && autoWatchSpeakCheck.isChecked())) {
+                    if (featureScreen == 3) {
                         watchSpeechSender.speak(result, code, (success, status) ->
                                 main.post(() -> {
                                     if (disposed) return;
@@ -3024,7 +3018,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (aiRequestInProgress) { log("이전 질문을 처리 중입니다."); return; }
-        if (gemini == null || !gemini.hasKey()) {
+        final LocalQuery localQuery=LocalQuery.parse(question);
+        if (localQuery==null && (gemini == null || !gemini.hasKey())) {
             log("Gemini API 키가 없어서 클라우드 전송을 하지 않았습니다.");
             if (conversationView != null) conversationView.setText("인식됨: " + question);
             updateAiCards(question, "설정에서 Gemini 키를 확인해 줘.");
@@ -3037,10 +3032,11 @@ public class MainActivity extends Activity {
         if (askButton != null) askButton.setEnabled(false);
         conversationView.setText("질문: " + question + "\nGemini 답변 요청 중...");
         updateAiCards(question, "답변 준비 중…");
-        log("Gemini 질문 전송 (키/개인정보는 로그에 남기지 않음)");
+        log(localQuery==null?"Gemini 질문 전송":"위치 질문 확인");
         new Thread(() -> {
             try {
-                String answer = gemini.ask(question);
+                String answer = localQuery==null?gemini.ask(question):LocationAnswers.answer(
+                        getApplicationContext(),localQuery,()->requestGeneration==dialogueGeneration && !disposed,false);
                 main.post(() -> {
                     if (disposed || requestGeneration != dialogueGeneration) {
                         log("새 음성 입력으로 이전 AI 응답 재생 취소");
@@ -3854,6 +3850,7 @@ public class MainActivity extends Activity {
 
     private void disconnectInternal(boolean userInitiated) {
         releaseHeldLink();
+        watchCommand.clear();
         if (featureScreen == 0 && !disposed) stopDialogue();
         mediaKeys.close();
         pendingMtu = null;

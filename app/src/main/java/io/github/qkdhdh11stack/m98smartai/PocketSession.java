@@ -41,7 +41,7 @@ final class PocketSession {
     private boolean commanded, followUp, checking, finalCheck;
     private int lastFrames;
     private long began, lastStart, lastPhoto;
-    private String lastSpoken = "";
+    private final WatchCommand watch = new WatchCommand();
     private int retrySpeech;
     private PocketShot photoTurn;
     boolean waitingForOriginal() { return photoTurn != null; }
@@ -89,6 +89,7 @@ final class PocketSession {
                 // The glasses have already fired. Never synthesize a second exposure.
                 host.cancelTransfer();
                 clear(true);
+                watch.clear();
                 lastPhoto = time;
                 if (!prefs(context).getBoolean(PHOTO_AUTO,true)) {
                     host.resetCamera();
@@ -334,10 +335,14 @@ final class PocketSession {
             if (wake.invoked) begin(true,false);
             return;
         }
-        if (PocketControls.stopWords(q)) { stop(); return; }
-        question = q;
+        String requested=watch.take(q,now());
+        boolean sendWatch=requested!=null;
+        if (sendWatch && requested.isEmpty()) { speak("먼저 보낼 말을 해 줘."); return; }
+        if (!sendWatch && PocketControls.stopWords(q)) { stop(); return; }
+        question = sendWatch ? requested : q;
         answer = "";
-        if (PocketControls.shutterWords(q)) {
+        if (!sendWatch && PocketControls.shutterWords(q)) {
+            watch.clear();
             idle(READY);
             if (host.write(0x22,0x31)) {
                 lastPhoto = now();
@@ -346,7 +351,8 @@ final class PocketSession {
             } else state("촬영 요청 실패");
             return;
         }
-        if (PocketControls.visualWords(q)) {
+        if (!sendWatch && PocketControls.visualWords(q)) {
+            watch.clear();
             if (lastPhoto > 0 && now()-lastPhoto < 4500L) { idle("앞 사진 저장 후 다시 말해 줘."); return; }
             host.resetCamera();
             phase = PHOTO;
@@ -356,17 +362,15 @@ final class PocketSession {
             limit(token,12000L);
             return;
         }
-        String compact = PocketControls.compact(q);
-        boolean sendWatch = compact.equals("워치로보내") || compact.equals("워치로보내줘") ||
-                compact.equals("시계로보내") || compact.equals("시계로보내줘");
-        if (sendWatch && lastSpoken.isEmpty()) { idle("먼저 보낼 말을 해 줘."); return; }
-        if (!sendWatch) lastSpoken = q;
-        final String source = lastSpoken;
+        if (!sendWatch) watch.remember(q,now());
+        final String source = sendWatch ? requested : q;
+        final LocalQuery query = sendWatch ? null : LocalQuery.parse(q);
         final String lang = prefs(context).getString(WATCH_LANG,"ja");
         final int token = ++generation;
-        limit(token,30000L);
+        limit(token,sendWatch ? 40000L : query!=null ? 35000L : 30000L);
         GeminiClient activeClient = client;
-        state(sendWatch ? "현지어로 번역 중" : "답변 준비 중");
+        state(sendWatch ? WatchLanguages.label(lang)+"로 번역 중" :
+                query!=null ? "휴대폰 위치 확인 중" : "답변 준비 중");
         work.execute(() -> {
             try {
                 if (!valid(token)) return;
@@ -378,15 +382,20 @@ final class PocketSession {
                                 ui.post(() -> {
                                     if (!valid(token)) return;
                                     if (sent) { answer = translated; idle("워치에 번역 문장 전송"); }
-                                    else idle("워치 연결을 확인해 줘.");
+                                    else speak(ignored);
                                 }));
                     });
                 } else {
-                    String local = OfflineQuickAnswer.answer(q,prefs(context).getInt(DevicePower.PERCENT,-1));
+                    String local = query!=null ?
+                            LocationAnswers.answer(context,query,()->valid(token),true) :
+                            OfflineQuickAnswer.answer(q,prefs(context).getInt(DevicePower.PERCENT,-1));
                     String response = local == null ? activeClient.ask(q) : local;
                     ui.post(() -> { if (valid(token)) speak(response); });
                 }
-            } catch (Exception error) { failed(token,"답변을 가져오지 못했어."); }
+            } catch (Exception error) {
+                if(sendWatch)ui.post(()->{if(valid(token))speak("워치 번역에 실패했어. 다시 말해 줘.");});
+                else failed(token,"답변을 가져오지 못했어.");
+            }
         });
     }
 
@@ -461,6 +470,7 @@ final class PocketSession {
     }
 
     void stop() {
+        watch.clear();
         if (!closed) {
             host.cancelTransfer();
             idle(READY);
@@ -498,6 +508,7 @@ final class PocketSession {
         closed = true;
         speech.close();
         work.shutdownNow();
-        lastSpoken = question = answer = "";
+        watch.clear();
+        question = answer = "";
     }
 }

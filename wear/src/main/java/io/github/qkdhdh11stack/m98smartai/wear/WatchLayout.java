@@ -1,6 +1,7 @@
 package io.github.qkdhdh11stack.m98smartai.wear;
 
 import java.util.Locale;
+import io.github.qkdhdh11stack.m98smartai.WatchLanguages;
 
 /** Diameter-relative bands leave room for the round edge and a full-size touch target. */
 final class WatchLayout {
@@ -22,25 +23,11 @@ final class WatchLayout {
     }
 
     static Locale locale(String code) {
-        switch(code==null?"":code) {
-            case "ja":return Locale.JAPAN;
-            case "en":return Locale.US;
-            case "zh":return Locale.SIMPLIFIED_CHINESE;
-            case "vi":return Locale.forLanguageTag("vi-VN");
-            case "th":return Locale.forLanguageTag("th-TH");
-            default:return null;
-        }
+        return WatchLanguages.locale(code);
     }
-
     static String label(String code) {
-        switch(code==null?"":code) {
-            case "ja":return "일본어";
-            case "en":return "영어";
-            case "zh":return "중국어";
-            case "vi":return "베트남어";
-            case "th":return "태국어";
-            default:return "워치 전송";
-        }
+        String label=WatchLanguages.label(code);
+        return label==null?"워치 전송":label;
     }
     private WatchLayout() {}
 }

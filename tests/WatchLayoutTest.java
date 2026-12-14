@@ -14,11 +14,11 @@ public final class WatchLayoutTest {
                 if(d==432)System.out.printf("Band %d at y=%d, %d x %d%n",section,b.top,b.width,b.height);
             }
         }
-        for(String code:new String[]{"ja","en","zh","vi","th"}){
+        for(String code:new String[]{"ja","en","zh","vi","th","es","fr","de","it","pt","ru","ar","hi","id","ms","fil","tr","nl","pl","uk","sv","nb","da","fi","el","cs","hu","ro","he","bn"}){
             if(!code.equals(WatchLayout.locale(code).getLanguage())||
                     WatchLayout.label(code).equals("워치 전송"))throw new AssertionError(code);
         }
         if(WatchLayout.locale("xx")!=null||WatchLayout.locale(null)!=null)throw new AssertionError("unknown locale");
-        System.out.println("Round screen: 461 sizes, 5 language routes and unsupported input checks passed.");
+        System.out.println("Round screen: 461 sizes, 30 language routes and unsupported input checks passed.");
     }
 }

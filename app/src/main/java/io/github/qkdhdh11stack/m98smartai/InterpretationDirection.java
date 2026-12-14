@@ -2,24 +2,22 @@ package io.github.qkdhdh11stack.m98smartai;
 
 /** A single language index determines recognition, translation and spoken output. */
 final class InterpretationDirection {
-    static final String[] NAMES = {
-        "영어", "일본어", "중국어", "베트남어", "태국어", "한국어",
-        "스페인어", "프랑스어", "독일어", "이탈리아어", "포르투갈어",
-        "러시아어", "아랍어", "힌디어", "인도네시아어", "말레이어",
-        "필리핀어", "터키어", "네덜란드어", "폴란드어", "우크라이나어",
-        "스웨덴어", "노르웨이어", "덴마크어", "핀란드어", "그리스어",
-        "체코어", "헝가리어", "루마니아어", "히브리어", "벵골어"
-    };
-    static final String[] LOCALES = {
-        "en-US", "ja-JP", "zh-CN", "vi-VN", "th-TH", "ko-KR",
-        "es-ES", "fr-FR", "de-DE", "it-IT", "pt-PT",
-        "ru-RU", "ar-SA", "hi-IN", "id-ID", "ms-MY",
-        "fil-PH", "tr-TR", "nl-NL", "pl-PL", "uk-UA",
-        "sv-SE", "nb-NO", "da-DK", "fi-FI", "el-GR",
-        "cs-CZ", "hu-HU", "ro-RO", "he-IL", "bn-BD"
-    };
-
-    static final int KOREAN = 5;
+    static final String[] NAMES=WatchLanguages.NAMES;
+    static final String[] LOCALES=WatchLanguages.LOCALES;
+    static final int KOREAN=WatchLanguages.KOREAN;
+    String foreignCode() {
+        int id=to==KOREAN ? from : to;
+        return id==KOREAN ? null : WatchLanguages.code(id);
+    }
+    static InterpretationDirection restore(String key, int source, int target) {
+        int foreign=WatchLanguages.index(key);
+        if(source>=0 && target>=0 && source<NAMES.length && target<NAMES.length) {
+            InterpretationDirection saved=new InterpretationDirection(source,target);
+            if(foreign<0 || key.equals(saved.foreignCode()))return saved;
+            if(source==KOREAN)return new InterpretationDirection(KOREAN,foreign);
+        }
+        return new InterpretationDirection(foreign<0?0:foreign,KOREAN);
+    }
     final int from, to;
 
     InterpretationDirection(int from, int to) {

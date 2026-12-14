@@ -20,6 +20,22 @@ public final class WatchActivity extends Activity {
     private static final int ACCENT=0xff64e8c5, LIGHT=0xfff4fafc, INK=0xff0b302b;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private FrameLayout face;
+    private WatchRoute route;
+    private boolean showTranslation;
+    private final Runnable expiry=()->routeChanged();
+    private void routeChanged(){
+        ui.removeCallbacks(expiry);
+        WatchRoute.Frame f=WatchRoute.current();
+        if(f==null)showTranslation=false;
+        else ui.postDelayed(expiry,Math.max(200L,42200L-(SystemClock.elapsedRealtime()-f.received)));
+        boolean display=f!=null && !showTranslation;
+        if(display && route.getVisibility()!=View.VISIBLE)halt();
+        route.setVisibility(display?View.VISIBLE:View.GONE);
+        if(display){
+            route.setContentDescription("도보 경로. "+f.hint+". 탭하여 확대 또는 축소. 길게 누르면 번역.");
+            route.invalidate();
+        }
+    }
     private TextView language, sentence;
     private ScrollView scroller;
     private Button play;
@@ -29,7 +45,11 @@ public final class WatchActivity extends Activity {
     private TextToSpeech tts;
     private SharedPreferences data;
     private final BroadcastReceiver update=new BroadcastReceiver(){
-        @Override public void onReceive(Context context,Intent intent){showLatest();}
+        @Override public void onReceive(Context context,Intent intent){
+            if(WatchRoute.UPDATED.equals(intent.getAction())){routeChanged();return;}
+            showTranslation=WatchRoute.current()!=null;
+            showLatest();routeChanged();
+        }
     };
     private GradientDrawable bg(int color) {
         GradientDrawable d=new GradientDrawable();
@@ -132,6 +152,14 @@ public final class WatchActivity extends Activity {
             else if(tts==null)initSpeech();
         });
         face.addView(play);
+        route=new WatchRoute(this);
+        route.setVisibility(View.GONE);
+        route.setOnLongClickListener(v->{showTranslation=true;routeChanged();toast("언어를 길게 누르면 경로로 돌아가요.");return true;});
+        language.setOnLongClickListener(v->{
+            if(WatchRoute.current()==null)return false;
+            showTranslation=false;routeChanged();return true;
+        });
+        face.addView(route,-1,-1);
         face.addOnLayoutChangeListener((v,l,t,r,b,pl,pt,pr,pb)->{
             if(r-l!=pr-pl||b-t!=pb-pt)fit();
         });
@@ -244,9 +272,10 @@ public final class WatchActivity extends Activity {
         super.onStart();
         visible=true;
         IntentFilter filter=new IntentFilter(WatchSpeechService.ACTION_TRANSLATION_UPDATED);
+        filter.addAction(WatchRoute.UPDATED);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(update,filter,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(update,filter);
-        showLatest();
+        showLatest();routeChanged();
     }
     @Override protected void onStop(){
         visible=false;
