@@ -27,7 +27,7 @@ public final class WatchActivity extends Activity {
         ui.removeCallbacks(expiry);
         WatchRoute.Frame f=WatchRoute.current();
         if(f==null)showTranslation=false;
-        else ui.postDelayed(expiry,Math.max(200L,42200L-(SystemClock.elapsedRealtime()-f.received)));
+        else ui.postDelayed(expiry,Math.max(200L,WatchRoute.LIFETIME_MS+200L-(SystemClock.elapsedRealtime()-f.received)));
         boolean display=f!=null && !showTranslation;
         if(display && route.getVisibility()!=View.VISIBLE)halt();
         route.setVisibility(display?View.VISIBLE:View.GONE);
@@ -40,6 +40,7 @@ public final class WatchActivity extends Activity {
     private ScrollView scroller;
     private Button play;
     private String code="",text="",utterance;
+    private String tileAction, translationId;
     private boolean pending,ready,visible;
     private int epoch;
     private TextToSpeech tts;
@@ -88,6 +89,7 @@ public final class WatchActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state == null) tileAction = takeTileAction(getIntent());
         getWindow().setDecorFitsSystemWindows(false);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         data=getSharedPreferences(WatchSpeechService.PREFS,MODE_PRIVATE);
@@ -143,14 +145,7 @@ public final class WatchActivity extends Activity {
         play.setBackgroundTintList(null);
         play.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,TypedValue.COMPLEX_UNIT_SP);
         play.setPadding(4,0,4,0);
-        play.setOnClickListener(v->{
-            if(utterance!=null || pending) { halt(); return; }
-            if(text.isEmpty() || !visible)return;
-            pending=true;
-            controls();
-            if(ready) speak();
-            else if(tts==null)initSpeech();
-        });
+        play.setOnClickListener(v->toggleSpeech());
         face.addView(play);
         route=new WatchRoute(this);
         route.setVisibility(View.GONE);
@@ -164,6 +159,49 @@ public final class WatchActivity extends Activity {
             if(r-l!=pr-pl||b-t!=pb-pt)fit();
         });
         setContentView(face);
+    }
+    private void toggleSpeech() {
+        if (utterance != null || pending) { halt(); return; }
+        if (text.isEmpty() || !visible || WatchLayout.locale(code) == null) return;
+        pending = true;
+        controls();
+        if (ready) speak();
+        else if (tts == null) initSpeech();
+    }
+
+    private static String takeTileAction(Intent intent) {
+        if (intent == null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0)
+            return null;
+        String action = intent.getStringExtra(WatchTileCard.EXTRA);
+        intent.removeExtra(WatchTileCard.EXTRA);
+        return action;
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        tileAction = takeTileAction(intent);
+        if (visible) displayLatest();
+    }
+
+    private void displayLatest() {
+        String action = tileAction;
+        tileAction = null;
+        showLatest();
+        if (action != null) {
+            boolean routeTap = WatchTileCard.ROUTE.equals(action);
+            showTranslation = !routeTap;
+            if (routeTap && WatchRoute.current() == null) {
+                toast("진행 중인 도보 안내가 없어요.");
+                AiTranslationTileService.refresh(this);
+            }
+        }
+        routeChanged();
+        if (WatchTileCard.canPlay(action, translationId)) {
+            if (!pending && utterance == null) toggleSpeech();
+        } else if (action != null && action.startsWith("play:")) {
+            toast("번역이 바뀌었어요. 확인 후 말하기를 눌러 주세요.");
+            AiTranslationTileService.refresh(this);
+        }
     }
     private void refreshHeader() {
         boolean vibrate=data.getBoolean(WatchSpeechService.KEY_VIBRATE,false);
@@ -182,13 +220,14 @@ public final class WatchActivity extends Activity {
                 bg(!have?0xff1a2b34:busy?0xff21443f:ACCENT),bg(LIGHT)));
     }
     private void showLatest() {
-        Map<String,?> latest=data.getAll();
+        Map<String,?> latest=WatchSpeechService.latest(this);
+        String id=(String)latest.get(WatchSpeechService.KEY_ID);
         String next=latest.get(WatchSpeechService.KEY_TEXT) instanceof String ?
                 (String)latest.get(WatchSpeechService.KEY_TEXT):"";
         String lang=latest.get(WatchSpeechService.KEY_LANG) instanceof String ?
                 (String)latest.get(WatchSpeechService.KEY_LANG):"";
-        if(!next.equals(text)||!lang.equals(code))halt();
-        text=next;code=lang;
+        if(!next.equals(text)||!lang.equals(code)||!java.util.Objects.equals(translationId,id))halt();
+        text=next;code=lang;translationId=id;
         refreshHeader();
         Locale locale=WatchLayout.locale(code);
         if(locale!=null)sentence.setTextLocale(locale);
@@ -238,6 +277,12 @@ public final class WatchActivity extends Activity {
     }
     private void speak() {
         if(!visible||!pending||!ready||tts==null)return;
+        // The reader may have been waiting for the voice engine while a new message arrived.
+        if (!java.util.Objects.equals(translationId,data.getString(WatchSpeechService.KEY_ID,null))) {
+            halt();
+            showLatest();
+            return;
+        }
         pending=false;
         controls();
         Locale locale=WatchLayout.locale(code);
@@ -275,7 +320,7 @@ public final class WatchActivity extends Activity {
         filter.addAction(WatchRoute.UPDATED);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(update,filter,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(update,filter);
-        showLatest();routeChanged();
+        displayLatest();
     }
     @Override protected void onStop(){
         visible=false;

@@ -8,6 +8,7 @@ import java.io.*;
 
 /** North-up local route line. Relative metres only, in memory until the walk ends. */
 final class WatchRoute extends View {
+    static final long LIFETIME_MS = 42_000L;
     static final String PATH="/m98/walk/v1";
     static final String UPDATED="io.github.qkdhdh11stack.m98smartai.wear.ROUTE_UPDATED";
     private static volatile WatchRoute.Frame latest;
@@ -19,7 +20,7 @@ final class WatchRoute extends View {
     }
     static Frame current(){
         Frame f=latest;
-        if(f!=null && SystemClock.elapsedRealtime()-f.received<42000L)return f;
+        if(f!=null && SystemClock.elapsedRealtime()-f.received<LIFETIME_MS)return f;
         return null;
     }
     static boolean accept(byte[] message) {

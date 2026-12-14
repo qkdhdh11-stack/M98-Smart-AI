@@ -1,6 +1,7 @@
 package io.github.qkdhdh11stack.m98smartai.wear;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import io.github.qkdhdh11stack.m98smartai.WatchLanguages;
 import android.content.Intent;
 import android.os.Vibrator;
@@ -10,6 +11,8 @@ import com.google.android.gms.wearable.MessageEvent;
 import com.google.android.gms.wearable.WearableListenerService;
 import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.UUID;
 
 /** Receives translated text; speech starts only after a watch button press. */
 public final class WatchSpeechService extends WearableListenerService {
@@ -18,8 +21,25 @@ public final class WatchSpeechService extends WearableListenerService {
     public static final String PREFS = "watch_translations";
     public static final String KEY_TEXT = "last_text";
     public static final String KEY_LANG = "last_language";
+    static final String KEY_ID = "translation_id";
     public static final String KEY_VIBRATE = "vibrate_on_receive";
     private static final String TAG = "AIWatchSpeech";
+
+    // One snapshot for the tile and reader. Give an existing pre-update translation
+    // a private ID once, so its speech button also works immediately after an upgrade.
+    static synchronized Map<String,?> latest(Context context) {
+        SharedPreferences data = context.getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (data.contains(KEY_TEXT) && !data.contains(KEY_ID))
+            data.edit().putString(KEY_ID, UUID.randomUUID().toString()).apply();
+        return data.getAll();
+    }
+
+    private static synchronized void save(Context context, String text, String lang) {
+        context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(KEY_TEXT, text).putString(KEY_LANG, lang)
+                .putString(KEY_ID, UUID.randomUUID().toString()).apply();
+    }
+
     /** New languages use a receipt. The battery request and five original languages are unchanged. */
     @Override public com.google.android.gms.tasks.Task<byte[]> onRequest(
             String nodeId, String path, byte[] request) {
@@ -52,8 +72,12 @@ public final class WatchSpeechService extends WearableListenerService {
 
     @Override public void onMessageReceived(MessageEvent event) {
         if(WatchRoute.PATH.equals(event.getPath())){
-            if(WatchRoute.accept(event.getData()))
+            boolean walking = WatchRoute.current() != null;
+            if(WatchRoute.accept(event.getData())) {
                 sendBroadcast(new Intent(WatchRoute.UPDATED).setPackage(getPackageName()));
+                // Route progress changes every few seconds. The tile only needs the button.
+                if (walking != (WatchRoute.current() != null)) AiTranslationTileService.refresh(this);
+            }
             return;
         }
         if(PATH.equals(event.getPath()))receive(event.getData());
@@ -69,11 +93,11 @@ public final class WatchSpeechService extends WearableListenerService {
             if (text.isEmpty() || text.length() > 1600)
                 throw new IllegalArgumentException("빈 번역 또는 길이 제한");
             if (WatchLayout.locale(lang)==null) throw new IllegalArgumentException("지원되지 않는 언어");
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                    .putString(KEY_TEXT, text).putString(KEY_LANG, lang).apply();
+            save(this, text, lang);
             Intent update = new Intent(ACTION_TRANSLATION_UPDATED);
             update.setPackage(getPackageName());
             sendBroadcast(update);
+            AiTranslationTileService.refresh(this);
             if (getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_VIBRATE, false)) {
                 Vibrator motor = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
                 if (motor != null && motor.hasVibrator()) {
