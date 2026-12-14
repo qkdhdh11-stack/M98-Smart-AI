@@ -2,18 +2,62 @@ package io.github.qkdhdh11stack.m98smartai;
 
 /** Offline check on the already decoded glasses stream. No new microphone or file access. */
 final class VoiceEndpointDetector {
-    static final long FOLLOW_UP_MS = 5_000L;
+    // Wait for the start of speech after a reply or physical shutter. Once the
+    // user starts a question, only end-of-speech and the session limit apply.
+    static final long FOLLOW_UP_MS = 2_500L;
+    static final String FOLLOW_UP_LABEL = (FOLLOW_UP_MS / 1000.0) + "초";
+    static final int WINDOW_FRAMES = 55;
+    static final int WINDOW_MS = WINDOW_FRAMES * 20;
+    static final int POLL_MS=480;
+    private static final int END_MS=780;
+    private int nextPoll=POLL_MS;
+    private boolean onsetGrace;
     private boolean heardSpeech;
     private int silentWindows;
 
+    // Keep the 3-poll grace period for a stalled Bluetooth stream. Missing packets are
+    // not the same as measured silence. The normal streaming path uses sample(Window).
     boolean sample(boolean voiced) {
+        nextPoll=POLL_MS;
         if (voiced) {
+            onsetGrace = false;
             heardSpeech = true;
             silentWindows = 0;
         } else if (heardSpeech) {
             ++silentWindows;
         }
         return heardSpeech && silentWindows >= 3;
+    }
+
+    static final class Window {
+        final boolean speech, possibleOnset;
+        final int quietMs;
+        Window(boolean speech,int quietMs,boolean possibleOnset) {
+            this.speech=speech;this.quietMs=quietMs;this.possibleOnset=possibleOnset;
+        }
+    }
+
+    int nextPollMs(){return nextPoll;}
+
+    // Count actual trailing audio once, even though consecutive decoded windows overlap.
+    // Decode errors cannot stop a sentence. A possible new syllable earns one recheck.
+    boolean sample(Window w) {
+        nextPoll=POLL_MS;
+        if(w==null)return false;
+        silentWindows=0;
+        if(w.speech)heardSpeech=true;
+        if(!heardSpeech)return false;
+        if(w.quietMs<END_MS){
+            onsetGrace=false;
+            nextPoll=Math.max(90,Math.min(POLL_MS,END_MS-w.quietMs));
+            return false;
+        }
+        if(w.possibleOnset && !onsetGrace) {
+            onsetGrace=true;
+            nextPoll=150;
+            return false;
+        }
+        return true;
     }
 
     boolean hasHeardSpeech() { return heardSpeech; }
@@ -28,17 +72,23 @@ final class VoiceEndpointDetector {
      * Analyze 32 ms frames every 10 ms. A short run is enough for a one-syllable reply.
      * Limit analysis to a recent tail during capture, or pass zero to check the whole utterance.
      */
-    static boolean containsSpeech(byte[] pcm, int rate, int channels, int tailMs) {
+    static boolean containsSpeech(byte[] pcm,int rate,int channels,int tailMs) {
+        Window w=analyze(pcm,rate,channels,tailMs);
+        return w!=null && w.speech;
+    }
+
+    static Window analyze(byte[] pcm, int rate, int channels, int tailMs) {
         if (pcm == null || rate < 8000 || rate > 96000 || channels < 1 || channels > 2 ||
-                pcm.length % (2 * channels) != 0) return false;
+                pcm.length % (2 * channels) != 0) return null;
         int stride = 2 * channels;
         int count = pcm.length / stride;
         int start = tailMs <= 0 ? 0 : Math.max(0, count - rate * tailMs / 1000);
-        if (count - start < rate * 60 / 1000) return false;
+        if (count - start < rate * 60 / 1000) return null;
         // Bin-average to 8 kHz. Remove slowly varying offset and sub-bass rumble.
         int samples = (int)((long)(count - start) * 8000 / rate);
         double[] x = new double[samples];
-        double mean = 0;
+        // 120 Hz, 2nd-order Butterworth high-pass for pitch decisions only. Keep the microphone PCM unchanged.
+        double x1=0,x2=0,y1=0,y2=0;
         int at = start;
         for (int i=0; i<samples; i++) {
             int end = start + (int)((long)(i+1)*rate / 8000);
@@ -49,18 +99,48 @@ final class VoiceEndpointDetector {
                     sum += (short)((pcm[p]&255) | (pcm[p+1]<<8));
             }
             double value = (double)sum / n;
-            mean += .05 * (value - mean);
-            x[i] = value - mean;
+            double filtered=0.9355267070*(value-2*x1+x2)+1.8668922797*y1-0.8752145483*y2;
+            x2=x1;x1=value;y2=y1;y1=filtered;
+            x[i]=filtered;
         }
-        int mask = 0;
-        for (int i=0; i+256<=samples; i+=80) {
-            mask = ((mask << 1) | (voiced(x, i) ? 1 : 0)) & 63;
-            if (Integer.bitCount(mask) >= 4) return true;
+        int mask=0;
+        boolean onset=false;
+        Spectrum shape=new Spectrum();
+        // Walk backwards to find the last confirmed speech, keeping the same 4-of-6
+        // decision as the original forward scan. One 8 kHz hop is 10 ms.
+        int last=(samples-256)/80*80;
+        for(int i=last;i>=0;i-=80){
+            mask=((mask<<1)|(voiced(x,i,shape)?1:0))&63;
+            if(i>=last-4*80 && Integer.bitCount(mask)>=2)onset=true;
+            if(Integer.bitCount(mask)>=4){
+                int newest=i+(31-Integer.numberOfLeadingZeros(mask))*80;
+                int end=newest+256;
+                if(samples-end>=500*8)end=protectConsonants(x,end);
+                return new Window(true,(samples-end)/8,onset);
+            }
         }
-        return false;
+        return new Window(false,samples/8,onset);
     }
 
-    private static boolean voiced(double[] x, int offset) {
+    // A final unvoiced sound (e.g. s or f) has energy but little pitch. Extend the
+    // last syllable over sustained energy relative to the subsequent noise floor.
+    // Ignore isolated transients and never keep extending into steady background.
+    private static int protectConsonants(double[] pcm,int end){
+        double floor=0;
+        for(int i=end+340*8;i<end+500*8;i++)floor+=pcm[i]*pcm[i];
+        double threshold=Math.max(55.0*55.0,3*floor/(160*8));
+        int through=end,run=0;
+        for(int i=end;i+80<=end+320*8;i+=80){
+            double energy=0;
+            for(int n=i;n<i+80;n++)energy+=pcm[n]*pcm[n];
+            if(energy>=80*threshold){
+                if(++run>=4)through=i+80;
+            }else run=0;
+        }
+        return through;
+    }
+
+    private static boolean voiced(double[] x, int offset, Spectrum shape) {
         double total = 0, weakest = Double.MAX_VALUE, peak = 0;
         int crossings = 0;
         for (int block=0; block<4; block++) {
@@ -88,8 +168,50 @@ final class VoiceEndpointDetector {
             double product = 0;
             for (int j=lag; j<256; j++)
                 product += x[offset+j]*x[offset+j-lag];
-            if (product > 0 && product*product > .56*.56*left*right) return true;
+            if (product > 0 && product*product > .56*.56*left*right) return !shape.tonal(x,offset);
         }
         return false;
+    }
+
+    // A periodic waveform can also be a single beep or low-frequency motor noise.
+    // Check spectral concentration only after the cheaper energy and pitch tests.
+    // Scratch arrays belong to this analysis, never to the retained recording.
+    private static final class Spectrum {
+        private static final int N=256;
+        private static final double[] HANN=new double[N], COS=new double[N/2], SIN=new double[N/2];
+        static {
+            for(int i=0;i<N;i++)HANN[i]=.5-.5*Math.cos(2*Math.PI*i/N);
+            for(int k=0;k<N/2;k++){
+                COS[k]=Math.cos(2*Math.PI*k/N);SIN[k]=-Math.sin(2*Math.PI*k/N);
+            }
+        }
+        private final double[] re=new double[N], im=new double[N];
+        boolean tonal(double[] x,int at){
+            for(int k=0;k<N;k++){
+                int j=Integer.reverse(k)>>>24;
+                re[j]=x[at+k]*HANN[k];im[j]=0;
+            }
+            for(int len=2;len<=N;len*=2){
+                int half=len/2;
+                for(int base=0;base<N;base+=len){
+                    for(int j=0;j<half;j++){
+                        int a=base+j,b=a+half,k=j*(N/len);
+                        double r=re[b]*COS[k]-im[b]*SIN[k];
+                        double i=re[b]*SIN[k]+im[b]*COS[k];
+                        re[b]=re[a]-r;im[b]=im[a]-i;re[a]+=r;im[a]+=i;
+                    }
+                }
+            }
+            double total=0,low=0,peak=0,last=0,prev=0;
+            for(int k=1;k<=N/2;k++){
+                double band=re[k]*re[k]+im[k]*im[k];
+                total+=band;
+                if(k<=5)low+=band;
+                peak=Math.max(peak,prev+last+band);
+                prev=last;last=band;
+            }
+            // 31.25 Hz bins. Keep low voices with harmonics above the rumble band.
+            return low>=.95*total || peak>=.97*total;
+        }
     }
 }

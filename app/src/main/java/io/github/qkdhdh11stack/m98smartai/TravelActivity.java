@@ -209,7 +209,7 @@ public final class TravelActivity extends Activity {
         }).show();
     }
     private void info(){
-        StringBuilder s=new StringBuilder("여행 전에 필요한 언어팩을 받아 두세요. 대화 통역에서 언어를 고르고 통역 시작을 누르면 연결 상태에 따라 자동으로 전환돼요.\n\n안경 뒷버튼이나 헤이 엘리스로 불러서 “통역 시작”이라고 말하면 상대방의 다음 한 문장을 한국어로 들려줘요. “물 한 잔 주세요. 이거 워치로 보내줘”라고 하면 내 말만 번역해 보내요.\n\n기기 안에서 음성은 Whisper로 받아쓰고 문장은 Google 번역을 사용해요. 기계 번역의 정확성과 신뢰성에 대한 명시적 또는 묵시적 보증은 없어요. 번역 오류가 있을 수 있어요.\nhttps://cloud.google.com/translate\nhttps://translate.google.com/\n\n");
+        StringBuilder s=new StringBuilder("여행 전에 필요한 언어팩을 받아 두세요. 대화 통역에서 언어를 고르고 통역 시작을 누르면 연결 상태에 따라 자동으로 전환돼요.\n\n안경 뒷버튼이나 헤이 엘리스로 불러서 “통역 시작”이라고 말하면 상대방의 다음 한 문장을 한국어로 들려줘요. “물 한 잔 주세요. 워치로 보내줘”라고 하면 내 말만 번역해 보내요.\n\n기기 안에서 음성은 Whisper로 받아쓰고 문장은 Google 번역을 사용해요. 기계 번역의 정확성과 신뢰성에 대한 명시적 또는 묵시적 보증은 없어요. 번역 오류가 있을 수 있어요.\nhttps://cloud.google.com/translate\nhttps://translate.google.com/\n\n");
         try(BufferedReader in=new BufferedReader(new InputStreamReader(getAssets().open("whisper_licenses.txt"),"UTF-8"))){
             String l;while((l=in.readLine())!=null)s.append(l).append('\n');
         }catch(IOException ignored){}

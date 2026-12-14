@@ -310,8 +310,8 @@ public class MainActivity extends Activity {
     private boolean oneButtonTalkActive;
     private VoiceEndpointDetector speechEndpoint = new VoiceEndpointDetector();
     private boolean endpointChecking;
-    // Faster, still conservative sampling: two consecutive silent windows (~1 sec).
-    private static final long ENDPOINT_SAMPLE_MS = 480L;
+    private int endpointLastFrameCount;
+    private static final long ENDPOINT_SAMPLE_MS = VoiceEndpointDetector.POLL_MS;
     private boolean automaticFollowUpCapture;
     private boolean aiSpeechPlaying;
     private TextView aiQuestionView;
@@ -515,6 +515,7 @@ public class MainActivity extends Activity {
     private void startAutomaticEndpointCheck() {
         speechEndpoint = new VoiceEndpointDetector();
         endpointChecking = false;
+        endpointLastFrameCount = 0;
         final int session = micSessionGeneration;
         main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
         if (automaticFollowUpCapture) {
@@ -577,31 +578,34 @@ public class MainActivity extends Activity {
             main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
             return;
         }
-        java.util.List<byte[]> frames = opusFrames.recentFrames(45);
-        if (frames.size() < 24) {
-            main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
+        int count = opusFrames.acceptedCount();
+        if (count < 10 || count == endpointLastFrameCount) {
+            if (speechEndpoint.hasHeardSpeech() && speechEndpoint.sample(false)) finishSpokenQuestion(true);
+            else main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
             return;
         }
+        endpointLastFrameCount = count;
+        java.util.List<byte[]> frames = opusFrames.recentFrames(VoiceEndpointDetector.WINDOW_FRAMES);
         endpointChecking = true;
         new Thread(() -> {
-            Boolean speech = null;
+            VoiceEndpointDetector.Window speech = null;
             try {
                 OpusPcmDecoder.Result audio = OpusPcmDecoder.decode(frames);
-                speech = VoiceEndpointDetector.containsSpeech(audio.pcm, audio.sampleRate,
-                        audio.channelCount, 620);
+                speech = VoiceEndpointDetector.analyze(audio.pcm, audio.sampleRate,
+                        audio.channelCount, VoiceEndpointDetector.WINDOW_MS);
             } catch (Exception ignored) { /* Keep recording; manual stop still works. */ }
-            final Boolean measured = speech;
+            final VoiceEndpointDetector.Window measured = speech;
             main.post(() -> {
                 if (!listening(session)) return;
                 endpointChecking = false;
                 boolean started = speechEndpoint.hasHeardSpeech();
-                if (measured != null && speechEndpoint.sample(measured)) {
+                if (speechEndpoint.sample(measured)) {
                     finishSpokenQuestion(true);
                     return;
                 }
                 if (!started && speechEndpoint.hasHeardSpeech() && automaticFollowUpCapture)
                     updateAiCards("듣고 있어. 계속 말해 줘.", "");
-                main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
+                main.postDelayed(() -> examineSpeechEndpoint(session), speechEndpoint.nextPollMs());
             });
         }, "glasses-voice-endpoint").start();
     }
@@ -727,7 +731,7 @@ public class MainActivity extends Activity {
 
     private void startGlassesAiCapture(boolean followUp, boolean nativeStreaming) {
         if (disposed || !appForeground || !isConnected || writeCharacteristic == null || micActive) return;
-        updateAiCards(followUp ? "다음 질문을 5초 동안 기다릴게." : "듣고 있어. 질문을 말해 줘.", "");
+        updateAiCards(followUp ? "다음 질문을 " + VoiceEndpointDetector.FOLLOW_UP_LABEL + " 동안 기다릴게." : "듣고 있어. 질문을 말해 줘.", "");
         dialogueMicStartedAt = android.os.SystemClock.elapsedRealtime();
         oneButtonTalkActive = true;
         speechEndpoint = new VoiceEndpointDetector();
@@ -1965,7 +1969,7 @@ public class MainActivity extends Activity {
         outboundTranslationButton.setText("워치로 보내기");
         Mint.style(outboundTranslationButton,"send",Mint.GREEN,Mint.INK,17,22);
         page.addView(outboundTranslationButton,Mint.gap(this,-1,dp(56),0,12));
-        note(page,"“이거 워치로 보내줘” · 오프라인은 Google 번역 사용");
+        note(page,"“워치로 보내줘” · 오프라인은 Google 번역 사용");
     }
 
     private void showSplitPhotoScreen() {

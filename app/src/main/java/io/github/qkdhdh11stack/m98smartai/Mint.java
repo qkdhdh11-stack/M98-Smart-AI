@@ -147,10 +147,10 @@ final class Mint {
         sheet.setPadding(inset,inset,inset,inset);
         sheet.setBackground(round(a,CARD,24));
         sheet.addView(text(a,"안경 버튼 안내",21,TEXT,true));
-        String[][] options={{"camera","앞버튼","한 장 촬영해요. 주머니 모드에서는 5초 안에 “이거 뭐야?”라고 물어보세요."},
+        String[][] options={{"camera","앞버튼","한 장 촬영해요. 주머니 모드에서는 " + VoiceEndpointDetector.FOLLOW_UP_LABEL + " 안에 “이거 뭐야?”라고 물어보세요."},
                 {"mic","뒷버튼","한 번 누르면 AI를 부르고, 다시 누르면 대화를 멈춰요."},
                 {"wave","터치","답변 중에 터치하면 새 질문을 할 수 있어요."},
-                {"watch","워치 전송","“물 한 잔 주세요. 이거 워치로 보내줘”라고 말하세요. 직전 말을 보내려면 답변 뒤에 “이거 워치로 보내줘”라고 해도 돼요."},
+                {"watch","워치 전송","“물 한 잔 주세요. 워치로 보내줘”라고 말하세요. 직전 말을 보내려면 답변 뒤에 “워치로 보내줘”라고 해도 돼요."},
                 {"send","날씨와 길찾기","홈에서 위치를 켜고 “현재 날씨는?” 또는 “서울역까지 길 안내해 줘”라고 해 보세요."},
                 {"logo","헤이 엘리스","안경의 음성 호출어예요. 잠금 상태에서는 주머니 모드를 켜 주세요."}};
         for(String[] row:options) {

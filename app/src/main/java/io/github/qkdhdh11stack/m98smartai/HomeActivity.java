@@ -150,7 +150,7 @@ public final class HomeActivity extends Activity {
         photos.setChecked(PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true));
         new android.app.AlertDialog.Builder(this)
                 .setTitle("주머니 모드 켜기")
-                .setMessage("뒷버튼이나 ‘헤이 엘리스’로 불러 줘. 뒷버튼을 다시 누르면 멈추고, 답변 중에 터치하면 새 질문을 받아.\n\n호출 후 안경 음성은 Gemini로 전송돼. 답변 뒤 5초 동안 다음 말을 기다려. 폰 마이크는 켜지지 않아.\n\n앞버튼으로 찍고 5초 안에 “이거 뭐야?”라고 물어봐. 요청이 없으면 사진만 저장해. 사진 설명에는 원본이 필요해. 처음엔 ‘사진 설명’에서 Wi-Fi로 한 번 받아 줘.")
+                .setMessage("뒷버튼이나 ‘헤이 엘리스’로 불러 줘. 뒷버튼을 다시 누르면 멈추고, 답변 중에 터치하면 새 질문을 받아.\n\n호출 후 안경 음성은 Gemini로 전송돼. 답변 뒤 " + VoiceEndpointDetector.FOLLOW_UP_LABEL + " 동안 다음 말을 기다려. 폰 마이크는 켜지지 않아.\n\n앞버튼으로 찍고 " + VoiceEndpointDetector.FOLLOW_UP_LABEL + " 안에 “이거 뭐야?”라고 물어봐. 요청이 없으면 사진만 저장해. 사진 설명에는 원본이 필요해. 처음엔 ‘사진 설명’에서 Wi-Fi로 한 번 받아 줘.")
                 .setView(photos)
                 .setNegativeButton("취소",null)
                 .setPositiveButton("켜기",(dialog,which) -> {

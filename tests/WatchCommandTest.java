@@ -6,7 +6,7 @@ public final class WatchCommandTest {
         ok("".equals(c.take("이거 워치로 보내 줘",12)));
         c.remember("첫 번째 말",100);
         ok("첫 번째 말".equals(c.take("이거 워치로 보내 줘!",1000)));
-        for(String cmd:new String[]{"이거 워치로 보내줘","이걸 워치로 보내 줘.","이거워치로보내줘","시계로 보내","워치로 보내줘!","이거, 워치에 보내 주세요"}){
+        for(String cmd:new String[]{"이거 워치로 보내줘","이걸 워치로 보내 줘.","이거워치로보내줘","시계로 보내","워치로 보내줘!","워치로 보내줘","워치로보내줘","워치로 보내 줘","이거, 워치에 보내 주세요"}){
             ok("얼마예요?".equals(c.take("얼마예요? "+cmd,2000)));
             ok("얼마예요?".equals(c.take(cmd,2300)));
         }

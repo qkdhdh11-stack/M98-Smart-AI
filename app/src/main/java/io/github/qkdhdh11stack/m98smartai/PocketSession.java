@@ -163,10 +163,10 @@ final class PocketSession {
         checking = finalCheck = false;
         commanded = nativeStream;
         lastStart = now();
-        hold(next ? 7500L : 28000L);
+        hold(next ? VoiceEndpointDetector.FOLLOW_UP_MS + 2500L : 28000L);
         state(hearingForeign!=null ? WatchLanguages.label(hearingForeign)+" 한 문장 듣는 중" :
-                photoTurn != null ? "촬영 · ‘이거 뭐야?’ 대기 5초" :
-                next ? "다음 질문 대기 · 5초" : "안경으로 듣는 중");
+                photoTurn != null ? "촬영 · ‘이거 뭐야?’ 대기 " + VoiceEndpointDetector.FOLLOW_UP_LABEL :
+                next ? "다음 질문 대기 · " + VoiceEndpointDetector.FOLLOW_UP_LABEL : "안경으로 듣는 중");
         if (nativeStream) {
             armInput(token);
         } else {
@@ -199,16 +199,17 @@ final class PocketSession {
 
     private void armInput(int token) {
         began = now();
-        ui.postDelayed(() -> poll(token), 480L);
+        ui.postDelayed(() -> poll(token), VoiceEndpointDetector.POLL_MS);
         if (followUp) ui.postDelayed(() -> deadline(token),VoiceEndpointDetector.FOLLOW_UP_MS);
         ui.postDelayed(() -> {
             if (!listening(token)) return;
             if (endpoint.hasHeardSpeech()) finishInput(false);
             else idle(READY);
         },25000L);
-        ui.postDelayed(() -> {
+        // Follow-up and shutter sessions already handle missing audio at the deadline.
+        if (!followUp) ui.postDelayed(() -> {
             if (listening(token) && input.acceptedCount() == 0) idle("안경 음성 신호 없음");
-        },photoTurn == null ? 2600L : 5000L);
+        },2600L);
     }
 
     private void deadline(int token) {
@@ -222,13 +223,16 @@ final class PocketSession {
         List<byte[]> tail = input.recentFrames(45);
         if (tail.isEmpty()) { idle(READY); return; }
         work.execute(() -> {
-            boolean voice = voiced(tail,800);
+            VoiceEndpointDetector.Window last = measure(tail,800);
             ui.post(() -> {
                 if (!listening(token) || !finalCheck) return;
                 finalCheck = false;
-                if (voice || endpoint.hasHeardSpeech()) {
-                    if (!endpoint.hasHeardSpeech()) markSpeech();
-                    ui.postDelayed(() -> poll(token),480L);
+                if ((last != null && last.speech) || endpoint.hasHeardSpeech()) {
+                    if (!endpoint.hasHeardSpeech()) {
+                        endpoint.sample(true);
+                        onSpeechStarted();
+                    }
+                    ui.postDelayed(() -> poll(token), VoiceEndpointDetector.POLL_MS);
                 } else idle(READY);
             });
         });
@@ -237,17 +241,15 @@ final class PocketSession {
         },400L);
     }
 
-    private static boolean voiced(List<byte[]> frames, int tail) {
+    private static VoiceEndpointDetector.Window measure(List<byte[]> frames, int tail) {
         try {
             OpusPcmDecoder.Result a = OpusPcmDecoder.decode(frames);
-            return VoiceEndpointDetector.containsSpeech(a.pcm, a.sampleRate, a.channelCount, tail);
-        } catch (Exception failure) { return false; }
+            return VoiceEndpointDetector.analyze(a.pcm, a.sampleRate, a.channelCount, tail);
+        } catch (Exception failure) { return null; }
     }
 
-    private void markSpeech() {
-        boolean first = !endpoint.hasHeardSpeech();
-        endpoint.sample(true);
-        if (first && followUp) {
+    private void onSpeechStarted() {
+        if (followUp) {
             hold(27000L);
             state("안경으로 듣는 중");
         }
@@ -258,21 +260,22 @@ final class PocketSession {
         int count = input.acceptedCount();
         if (count < 10 || count == lastFrames) {
             if (endpoint.hasHeardSpeech() && endpoint.sample(false)) finishInput(false);
-            else ui.postDelayed(() -> poll(token),480L);
+            else ui.postDelayed(() -> poll(token), VoiceEndpointDetector.POLL_MS);
             return;
         }
         lastFrames = count;
-        List<byte[]> tail = input.recentFrames(45);
+        List<byte[]> tail = input.recentFrames(VoiceEndpointDetector.WINDOW_FRAMES);
         checking = true;
         work.execute(() -> {
-            boolean voiced = voiced(tail,620);
+            VoiceEndpointDetector.Window measured = measure(tail, VoiceEndpointDetector.WINDOW_MS);
             ui.post(() -> {
                 if (!listening(token)) return;
                 checking = false;
                 if (finalCheck) return;
-                if (voiced) markSpeech();
-                else if (endpoint.sample(false)) { finishInput(false); return; }
-                ui.postDelayed(() -> poll(token),480L);
+                boolean started = endpoint.hasHeardSpeech();
+                if (endpoint.sample(measured)) { finishInput(false); return; }
+                if (!started && endpoint.hasHeardSpeech()) onSpeechStarted();
+                ui.postDelayed(() -> poll(token), endpoint.nextPollMs());
             });
         });
     }
@@ -422,7 +425,7 @@ final class PocketSession {
                     if(local==null && (!Travel.online(context,false) || !activeClient.hasKey())){
                         ui.post(()->{
                             if(!valid(token))return;
-                            idle("보낼 말 확인 · ‘이거 워치로 보내줘’");
+                            idle("보낼 말 확인 · ‘워치로 보내줘’");
                             if(enabled(context)&&bluetoothAudio())begin(true,false);
                         });
                         return;
