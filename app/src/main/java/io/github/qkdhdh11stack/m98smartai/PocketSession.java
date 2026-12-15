@@ -30,6 +30,7 @@ final class PocketSession {
     private final OpusFrameBuffer input = new OpusFrameBuffer();
     private final PocketControls keys = new PocketControls();
     private final GlassesMediaKeys media = new GlassesMediaKeys();
+    final GlassesControls.ReplySignals signals = new GlassesControls.ReplySignals();
     private final ExecutorService work = Executors.newFixedThreadPool(2);
     private final AudioManager audio;
     private final PowerManager.WakeLock cpu;
@@ -139,6 +140,7 @@ final class PocketSession {
     private void mediaButton(boolean stopOnly) {
         if (closed || phase != SPEAKING) return;
         PocketControls.Step action = keys.touch(now(), true, stopOnly);
+        signals.media(stopOnly,action==PocketControls.Step.NONE);
         if (action == PocketControls.Step.INTERRUPT) interrupt();
         else if (action == PocketControls.Step.STOP) stop();
     }
@@ -563,8 +565,9 @@ final class PocketSession {
             return;
         }
         RecentActivityStore.record(context,0);
-        media.update(context,true,true,this::mediaButton);
-        state("답변 중 · 터치로 끼어들기");
+        boolean mediaReady = media.update(context,true,true,this::mediaButton);
+        signals.begin(mediaReady);
+        state(mediaReady ? "답변 중 · 뒷버튼으로 중지" : "답변 중 · 미디어 제어 준비 실패");
         if(offlineResponse || !Travel.online(context,false))speech.speakInLanguage(answer,java.util.Locale.KOREAN,true);
         else speech.speak(answer);
     }

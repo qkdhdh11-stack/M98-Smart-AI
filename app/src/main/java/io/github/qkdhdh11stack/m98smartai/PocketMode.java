@@ -71,6 +71,7 @@ final class PocketMode {
     }
     static boolean visible() { return view.get() != null; }
     static boolean available() { return current != null; }
+    static String replySignals() { return current==null ? "" : current.signals.summary(); }
     static void talk() {
         if (current != null) current.phoneButton();
         else render();

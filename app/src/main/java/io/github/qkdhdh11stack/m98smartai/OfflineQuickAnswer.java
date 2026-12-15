@@ -3,14 +3,58 @@ package io.github.qkdhdh11stack.m98smartai;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * A tiny offline fallback only for clearly recognized local facts.
  * Avoid making up weather, navigation, medical or other live facts.
  */
 final class OfflineQuickAnswer {
+    // Explicit Korean counting requests only. Keep ranges bounded for spoken output.
+    private static final String NUMBER = "([0-9]{1,3}|[가-힣]{1,4})";
+    private static final Pattern COUNT = Pattern.compile(
+            "^(?:숫자(?:를)?)?(?:천천히)?" + NUMBER + "부터" + NUMBER +
+            "까지(?:숫자(?:를)?)?(?:좀)?(?:천천히)?(?:하나씩)?(?:세어?|헤아려)" +
+            "(?:줘요?|주세요|줄래요?)?[.?!？！。…]*$");
+    private static final String[] UNITS = {"","일","이","삼","사","오","육","칠","팔","구"};
+    private static final String[] NATIVE_UNITS = {"","하나","둘","셋","넷","다섯","여섯","일곱","여덟","아홉"};
+    private static final String[] NATIVE_TENS = {"","열","스물","서른","마흔","쉰","예순","일흔","여든","아흔"};
+
+    private static int number(String token) {
+        if (token.matches("[0-9]{1,3}")) return Integer.parseInt(token);
+        if ("영".equals(token) || "공".equals(token)) return 0;
+        if ("백".equals(token)) return 100;
+        for (int i=1; i<100; i++) {
+            int tens=i/10, units=i%10;
+            String prefix=tens==0 ? "" : tens==1 ? "십" : UNITS[tens]+"십";
+            if ((prefix+UNITS[units]).equals(token) ||
+                    (NATIVE_TENS[tens]+NATIVE_UNITS[units]).equals(token)) return i;
+        }
+        return -1;
+    }
+
+    private static String count(String spoken) {
+        if (spoken.length()>100 || !spoken.contains("부터")) return null;
+        String clean=spoken.trim().replaceAll("\\s+","");
+        Matcher match=COUNT.matcher(clean);
+        if (!match.matches()) return null;
+        int from=number(match.group(1)), to=number(match.group(2));
+        if (from<0 || to<0 || from>100 || to>100) return null;
+        StringBuilder out=new StringBuilder();
+        String pause=clean.contains("천천히") ? ". " : ", ";
+        int step=from<=to ? 1 : -1;
+        for (int i=from;;i+=step) {
+            if (i!=from) out.append(pause);
+            out.append(i);
+            if (i==to) return out.append('.').toString();
+        }
+    }
+
     static String answer(String spoken, int glassesBattery) {
         if (spoken == null) return null;
+        String sequence=count(spoken);
+        if (sequence!=null) return sequence;
         String text = spoken.trim().replaceAll("[?!！?。.,\\s]", "");
         if (text.isEmpty()) return null;
         if (text.contains("안경배터리") || text.contains("안경충전") ||

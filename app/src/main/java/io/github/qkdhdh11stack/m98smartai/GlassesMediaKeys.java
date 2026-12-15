@@ -2,6 +2,7 @@ package io.github.qkdhdh11stack.m98smartai;
 
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioAttributes;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Handler;
@@ -14,12 +15,15 @@ final class GlassesMediaKeys {
     private MediaSession session;
     private int lastState = -1;
 
-    void update(Context context, boolean active, boolean playing, Press press) {
-        if (!active) { close(); return; }
+    boolean update(Context context, boolean active, boolean playing, Press press) {
+        if (!active) { close(); return false; }
         try {
             if (session == null) {
                 session = new MediaSession(context, "M98 dialogue");
                 final MediaSession owner = session;
+                session.setPlaybackToLocal(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
                 session.setCallback(new MediaSession.Callback() {
                     private void handle(boolean stop) {
                         if (session == owner) press.onKey(stop);
@@ -42,17 +46,19 @@ final class GlassesMediaKeys {
                     @Override public void onSkipToNext() { handle(false); }
                     @Override public void onStop() { handle(true); }
                 }, new Handler(Looper.getMainLooper()));
-                session.setActive(true);
             }
             int state = playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
-            if (lastState == state) return;
-            session.setPlaybackState(new PlaybackState.Builder()
-                    .setActions(PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_PLAY |
-                            PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SKIP_TO_NEXT)
-                    .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, playing ? 1f : 0f)
-                    .build());
-            lastState = state;
-        } catch (RuntimeException unavailable) { close(); }
+            if (lastState != state) {
+                session.setPlaybackState(new PlaybackState.Builder()
+                        .setActions(PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_PLAY |
+                                PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_STOP | PlaybackState.ACTION_SKIP_TO_NEXT)
+                        .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, playing ? 1f : 0f)
+                        .build());
+                lastState = state;
+            }
+            if (!session.isActive()) session.setActive(true);
+            return session.isActive();
+        } catch (RuntimeException unavailable) { close(); return false; }
     }
 
     void close() {

@@ -149,13 +149,17 @@ final class Mint {
         sheet.addView(text(a,"안경 버튼 안내",21,TEXT,true));
         String[][] options={{"camera","앞버튼","한 장 촬영해요. 주머니 모드에서는 " + VoiceEndpointDetector.FOLLOW_UP_LABEL + " 안에 “이거 뭐야?”라고 물어보세요."},
                 {"mic","뒷버튼","한 번 누르면 AI를 부르고, 다시 누르면 대화를 멈춰요."},
-                {"wave","터치","답변 중에 터치하면 새 질문을 할 수 있어요."},
+                {"wave","터치로 끼어들기","답변 중에 안경에서 재생·일시정지 신호가 오면 새 질문을 받아요. 폰에서는 ‘끼어들기’를 눌러 주세요."},
                 {"watch","워치 전송","“물 한 잔 주세요. 워치로 보내줘”라고 말하세요. 직전 말을 보내려면 답변 뒤에 “워치로 보내줘”라고 해도 돼요."},
                 {"send","날씨와 길찾기","홈에서 위치를 켜고 “현재 날씨는?” 또는 “서울역까지 길 안내해 줘”라고 해 보세요."},
                 {"logo","헤이 엘리스","안경의 음성 호출어예요. 잠금 상태에서는 주머니 모드를 켜 주세요."}};
         for(String[] row:options) {
             sheet.addView(label(a,row[0],row[1],GREEN),gap(a,-1,-2,0,17));
             sheet.addView(text(a,row[2],14,TEXT,false),gap(a,-1,-2,0,5));
+            if ("wave".equals(row[0])) {
+                String signals=PocketMode.replySignals();
+                if (!signals.isEmpty()) sheet.addView(text(a,signals,13,HINT,false),gap(a,-1,-2,0,7));
+            }
         }
         Button exit=action(a,"닫기","check",true);
         sheet.addView(exit,gap(a,-1,dp(a,50),0,18));

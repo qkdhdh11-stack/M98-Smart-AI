@@ -463,6 +463,7 @@ public final class GlassesBackgroundService extends Service implements PocketSes
                     if (kind == 0x46) pocket.packet(value);
                     else if (kind == 0x25) transfer.announced(OriginalPhoto.mediaSsid(value));
                     else {
+                        if (pocket.phase == PocketMode.SPEAKING) pocket.signals.control(value);
                         GlassesControls.Event event = GlassesControls.parse(value);
                         if (event == GlassesControls.Event.CAPTURE_ACK) transfer.acknowledge();
                         if (event == GlassesControls.Event.CAPTURE_DONE) transfer.written();

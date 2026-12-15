@@ -129,7 +129,7 @@ public class MainActivity extends Activity {
         aiQuestionView.setText(phase == PocketMode.HEARING || question.isEmpty() ? message : question);
         if (phase == PocketMode.THINKING || phase == PocketMode.PHOTO) aiAnswerView.setText(message);
         else if (!answer.isEmpty()) aiAnswerView.setText(answer);
-        else aiAnswerView.setText("답변 중에 안경을 터치하거나 이곳을 누르면 새 질문을 받아.");
+        else aiAnswerView.setText("답변 중에 이곳을 누르면 새 질문을 받아.");
         if (phase == PocketMode.IDLE && !PocketMode.READY.equals(message))
             aiQuestionView.setText(message);
         talkButton.setEnabled(PocketMode.available());
@@ -1881,7 +1881,7 @@ public class MainActivity extends Activity {
         boolean stop=!idle&&!listening;
         Mint.style(talkButton,idle?"mic":listening?"check":"stop",stop?Mint.STOP_BG:Mint.GREEN,
                 stop?Mint.STOP:Mint.INK,17,playing?12:22);
-        mintTip.setText(playing?"안경을 터치해도 바로 끼어들 수 있어요.":listening?
+        mintTip.setText(playing?"새 질문은 ‘끼어들기’를 눌러 주세요.":listening?
                 "질문이 끝나면 잠시 쉬어 주세요.":idle?"뒷버튼이나 ‘헤이 엘리스’로 불러 주세요.":"뒷버튼을 누르면 멈춰요.");
     }
 
