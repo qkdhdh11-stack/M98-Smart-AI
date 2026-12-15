@@ -35,6 +35,7 @@ final class EyevueWifiImporter {
         void original(byte[] jpeg, String remoteName, long elapsedMs);
         void failed(String message);
         void idleLinkLost();
+        default void choose(List<String> names, java.util.function.IntConsumer pick) { pick.accept(-1); }
     }
     private static final int MAX_JPEG = 12_000_000;
     private static final String PASSWORD = "12345678";
@@ -82,6 +83,8 @@ final class EyevueWifiImporter {
     boolean reuse(String previous, FastCapture current) {
         if (!canReuse() || !current.reuse || !current.valid()) return false;
         int token = ++generation;
+        choosing = false;
+        selected = null;
         shot = current;
         downloading = true;
         finished = false;
@@ -94,8 +97,15 @@ final class EyevueWifiImporter {
         return true;
     }
 
+    private boolean choosing;
+    private String selected;
     void begin(String ssid, String previousPhoto, FastCapture current) {
+        begin(ssid,previousPhoto,current,false);
+    }
+    void begin(String ssid, String previousPhoto, FastCapture current, boolean choose) {
         cancel();
+        choosing = choose;
+        selected = null;
         unique = false;
         connectedName = "";
         final int link = ++linkId;
@@ -183,6 +193,8 @@ final class EyevueWifiImporter {
     }
 
     private void fetchLatest(Network network, int token, String previousPhoto, boolean first) {
+        final boolean listOnly = choosing;
+        final String pick = selected;
         try {
             String failure = "안경에서 응답이 없어.";
             boolean retryRead = false;
@@ -222,12 +234,28 @@ final class EyevueWifiImporter {
                         throw new IllegalStateException("저장된 원본이 아직 없어.");
                     }
                     // Compare camera file names first, even across DCIM subdirectories.
-                    String latest = Collections.min(filenames, (left, right) -> {
+                    filenames.sort((left, right) -> {
                         String a = left.substring(left.lastIndexOf('/') + 1);
                         String b = right.substring(right.lastIndexOf('/') + 1);
                         int cmp = b.compareToIgnoreCase(a);
                         return cmp != 0 ? cmp : right.compareToIgnoreCase(left);
                     });
+                    if (listOnly) {
+                        handler.post(() -> {
+                            if (token != generation || finished || !choosing) return;
+                            listener.choose(Collections.unmodifiableList(filenames), index -> {
+                                if (token != generation || finished || !choosing) return;
+                                choosing = false;
+                                if (index < 0 || index >= filenames.size()) { fail(token,"사진 선택 취소"); return; }
+                                selected = filenames.get(index);
+                                startDownload(network,token,null,true);
+                            });
+                        });
+                        return;
+                    }
+                    if (pick != null && !filenames.contains(pick))
+                        throw new IllegalStateException("선택한 원본이 안경에 없어.");
+                    String latest = pick == null ? filenames.get(0) : pick;
                     // Poll the directory, never the shutter. Never fall through to an old image.
                     if (latest.equals(previousPhoto)) {
                         handler.post(() -> {

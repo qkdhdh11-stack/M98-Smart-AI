@@ -45,8 +45,6 @@ public final class GlassesBackgroundService extends Service implements PocketSes
     private final BleJpegAssembler assembler = new BleJpegAssembler();
     private final java.util.ArrayDeque<BluetoothGattDescriptor> pendingSubscriptions =
             new java.util.ArrayDeque<>();
-    private final java.util.concurrent.ExecutorService saving =
-            java.util.concurrent.Executors.newSingleThreadExecutor();
     private volatile BluetoothGatt gatt;
     private volatile boolean active;
     private static volatile String connectedMac;
@@ -68,7 +66,6 @@ public final class GlassesBackgroundService extends Service implements PocketSes
     @Override public boolean glassesAudio() {
         return mediaAvailable && hasOutput(address) && selectedOutput();
     }
-    private GlassesPhotoLibrary photos;
     private static final String ACTION_STOP = "m98.pocket.STOP";
     private static final String ACTION_OFF = "m98.pocket.OFF";
     private static final UUID WRITE = uuid("AA13");
@@ -258,11 +255,9 @@ public final class GlassesBackgroundService extends Service implements PocketSes
     @Override public void shutterObserved() { assembler.reset(); transfer.shutter(); }
     @Override public void cancelTransfer() { if (transfer != null) transfer.cancel(); }
     @Override public void voiceFinished() { transfer.voiceFinished(); }
-    boolean idleForPhoto() {
-        return pocket != null && armed() &&
-                (pocket.phase == PocketMode.IDLE || pocket.waitingForOriginal());
+    boolean descriptionRequested() {
+        return pocket != null && armed() && pocket.waitingForOriginal() && pocket.phase == PocketMode.PHOTO;
     }
-    boolean photoMic() { return pocket != null && pocket.takingPhotoCommand(); }
     void photoResult(byte[] data,boolean matched) {
         if (pocket != null) pocket.photoResult(data,matched);
     }
@@ -301,8 +296,7 @@ public final class GlassesBackgroundService extends Service implements PocketSes
 
     @Override public void onCreate() {
         super.onCreate();
-        photos = new GlassesPhotoLibrary(this);
-        transfer = new PocketPhotos(this,photos,saving);
+        transfer = new PocketPhotos(this);
         android.content.IntentFilter filter = new android.content.IntentFilter(
                 android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(audioLost,filter,Context.RECEIVER_NOT_EXPORTED);
@@ -617,7 +611,7 @@ public final class GlassesBackgroundService extends Service implements PocketSes
             if (!PHOTO.equals(source) || value.length < 5) return;
             BleJpegAssembler.Result image = assembler.accept(value);
             if (image == null || !OriginalPhoto.complete(image.jpeg)) return;
-            if (pocket != null && armed()) pocket.image(image.jpeg);
+            if (pocket == null || !armed()) return;
             if (OriginalPhoto.fullSize(image.width,image.height)) {
                 transfer.bleOriginal(image.jpeg);
             } else if (pocket != null) transfer.written();
@@ -641,7 +635,6 @@ public final class GlassesBackgroundService extends Service implements PocketSes
         updateStatus("대기");
         ++connectionGeneration;
         handler.removeCallbacksAndMessages(null);
-        saving.shutdown();
         super.onDestroy();
     }
 

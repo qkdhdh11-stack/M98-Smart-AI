@@ -57,6 +57,11 @@ public final class PocketTest {
             PocketShot q = new PocketShot();
             ok(q.decide(s)==KEEP && q.saved(original,true)==KEEP && q.take()==null);
         }
+        PocketShot spoken = new PocketShot();
+        ok(spoken.requestDescription()==WAIT && spoken.take()==null);
+        ok(spoken.saved(original,true)==DESCRIBE && spoken.take()==original && spoken.take()==null);
+        ok(!PocketControls.visualWords("이거 뭐야라고 말하지 마"));
+        ok(PocketControls.visualWords("이거 모야?"));
         PocketShot failed = new PocketShot();
         ok(failed.decide("이거 뭐야")==WAIT && failed.saved(original,false)==MISSING && failed.take()==null);
         PocketShot old = new PocketShot();

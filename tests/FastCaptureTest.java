@@ -4,6 +4,14 @@ public final class FastCaptureTest {
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
 
     public static void main(String[] args) {
+        FastCapture early = new FastCapture(true,false,0);
+        early.shutter(0);
+        early.requireWritten();
+        check(early.acknowledge() && early.waitForFile(5000,true)>0 && !early.confirmedCapture());
+        early.written();
+        check(early.confirmedCapture() && early.waitForFile(5001,true)==0);
+        early.stop();
+        check(!early.confirmedCapture());
         PhotoTransferSession gate = new PhotoTransferSession();
         gate.start(1);
         gate.shutter(1, 0);

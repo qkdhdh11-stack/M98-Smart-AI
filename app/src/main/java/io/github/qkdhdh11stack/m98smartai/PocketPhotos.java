@@ -9,9 +9,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import java.util.concurrent.ExecutorService;
 
-/** One optional original copy after a physical shutter. No scan loop, shutter, AI or delete. */
+/** A single, requested original in memory. Never save, delete or trigger a shutter. */
 final class PocketPhotos implements EyevueWifiImporter.Listener {
     private static final String AP = "approved_media_name", OWNER = "approved_media_owner";
     private static final String LAST = "approved_media_last";
@@ -20,9 +19,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final PowerManager.WakeLock cpu;
     private final EyevueWifiImporter importer;
-    private final GlassesPhotoLibrary library;
-    private final ExecutorService disk;
-    private boolean opened, requested, complete, saving, scheduled, acknowledged;
+    private boolean opened, requested, complete, scheduled, acknowledged;
     private boolean allowSetup;
     private String approved, owner;
     private int token;
@@ -57,11 +54,14 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
                 && exactName(name) && OriginalPhoto.path(p.getString(LAST,null)) != null ? name : "";
     }
 
-    PocketPhotos(GlassesBackgroundService host, GlassesPhotoLibrary lib, ExecutorService executor) {
+    static String previous(Context ctx,String name) {
+        if (name == null || name.isEmpty() || !name.equals(trusted(ctx))) return null;
+        return PocketMode.prefs(ctx).getString(LAST,null);
+    }
+
+    PocketPhotos(GlassesBackgroundService host) {
         this.host = host;
         context = host.getApplicationContext();
-        library = lib;
-        disk = executor;
         importer = new EyevueWifiImporter(context,this);
         cpu = context.getSystemService(PowerManager.class).newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK,"AI안경:photo");
@@ -77,11 +77,12 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         approved = trusted(context,owner);
         allowSetup = unlocked();
         int id = ++token;
-        shot = new FastCapture(false,false,now);
+        shot = new FastCapture(true,false,now);
+        shot.requireWritten();
         shot.shutter(now);
         cpu.acquire(PocketShot.CAPTURE_LIMIT_MS + 1500L);
         timer.postDelayed(() -> {
-            if (id == token && !complete && !saving) defer("촬영 완료 신호 없음");
+            if (id == token && !complete) defer("촬영 완료 신호 없음");
         },PocketShot.CAPTURE_LIMIT_MS);
     }
 
@@ -89,29 +90,36 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         return PocketMode.visible() && !context.getSystemService(android.app.KeyguardManager.class).isKeyguardLocked()
                 && context.getSystemService(PowerManager.class).isInteractive();
     }
-    void acknowledge() { if (shot != null && !complete) acknowledged = true; }
+    void acknowledge() {
+        if (shot == null || complete || acknowledged) return;
+        acknowledged = true;
+        shot.acknowledge();
+        voiceFinished();
+    }
     void written() {
-        if (shot == null || complete || saving) return;
+        if (shot == null || complete) return;
         complete = true;
         shot.written();
         voiceFinished();
     }
     void voiceFinished() {
-        if (shot == null || !complete || saving || scheduled || host.photoMic()) return;
+        if (shot == null || scheduled || !host.descriptionRequested()) return;
+        // Only warm up an already paired link, never read before the camera finishes.
+        if (!complete && (!acknowledged || approved.isEmpty())) return;
         scheduled = true;
         final int id = token;
         if (cpu.isHeld()) cpu.release();
         cpu.acquire(PocketShot.COPY_LIMIT_MS + 1500L);
         timer.postDelayed(() -> {
-            if (id == token && !saving) defer("원본 수신 시간 초과");
+            if (id == token) defer("원본 수신 시간 초과");
         },PocketShot.COPY_LIMIT_MS);
-        timer.postDelayed(() -> open(id,false),320L);
+        timer.postDelayed(() -> open(id,false),approved.isEmpty() ? 320L : 120L);
     }
 
     private boolean eligible(int id) {
-        if (id != token || saving || shot == null) return false;
+        if (id != token || shot == null) return false;
         SharedPreferences p = PocketMode.prefs(context);
-        if (!host.idleForPhoto() || !p.getBoolean(PocketMode.PHOTO_AUTO,true) || owner.isEmpty()
+        if (!host.descriptionRequested() || !p.getBoolean(PocketMode.PHOTO_AUTO,true) || owner.isEmpty()
                 || !owner.equalsIgnoreCase(p.getString(GlassesBackgroundService.KEY_MAC,""))) {
             cancel();
             return false;
@@ -142,7 +150,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
             return;
         }
         host.photoState("3200×2400 원본 확인 중");
-        timer.postDelayed(() -> connect(id),1900L);
+        timer.postDelayed(() -> connect(id),approved.isEmpty() ? 1900L : 450L);
     }
 
     void announced(String name) {
@@ -151,7 +159,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         if (approved.isEmpty() && allowSetup && unlocked()) approved = name;
         if (!approved.equals(name)) { defer("안경 Wi-Fi 이름 불일치"); return; }
         final int id = token;
-        timer.postDelayed(() -> connect(id),450L);
+        timer.postDelayed(() -> connect(id),150L);
     }
     private void connect(int id) {
         if (id != token || !opened || requested || shot == null) return;
@@ -162,41 +170,23 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         importer.begin(approved,previous,shot);
     }
     void bleOriginal(byte[] jpeg) {
-        if (shot == null) {
-            disk.execute(() -> { try { library.save(jpeg); } catch (Exception ignored) {} });
-            return;
-        }
-        save(jpeg,null,acknowledged);
+        if (shot != null && acknowledged && OriginalPhoto.complete(jpeg)) deliver(jpeg,null,true);
     }
     @Override public void status(String message) {}
     @Override public void idleLinkLost() {}
     @Override public void original(byte[] jpeg,String path,long elapsed) {
+        if (shot == null || !requested || !host.descriptionRequested()) return;
         if (approved.isEmpty()) approved = importer.actualName();
-        save(jpeg,path,acknowledged && complete && importer.uniqueSuccessor());
+        deliver(jpeg,path,shot.confirmedCapture() && importer.uniqueSuccessor());
     }
-    private void save(byte[] jpeg,String path,boolean matched) {
-        if (shot == null || saving || !OriginalPhoto.complete(jpeg)) return;
-        final int id = token;
-        saving = true;
-        releaseLink();
-        disk.execute(() -> {
-            try {
-                library.save(jpeg,true);
-                timer.post(() -> {
-                    if (id != token) return;
-                    if (!owner.equalsIgnoreCase(PocketMode.prefs(context)
-                            .getString(GlassesBackgroundService.KEY_MAC,""))) { cancel(); return; }
-                    if (path != null) confirmed(context,owner,approved,path);
-                    cancel();
-                    host.photoState(matched ? "원본 저장 완료 · 3200×2400" : "원본 저장 완료 · 촬영 일치 미확인");
-                    host.photoResult(jpeg,matched);
-                });
-            } catch (Exception error) {
-                timer.post(() -> { if (id == token) defer(error instanceof IllegalStateException &&
-                        error.getMessage() != null && error.getMessage().startsWith("이미 받은") ?
-                        "이미 받은 원본" : "원본 저장 실패"); });
-            }
-        });
+    private void deliver(byte[] jpeg,String path,boolean matched) {
+        if (!owner.equalsIgnoreCase(PocketMode.prefs(context)
+                .getString(GlassesBackgroundService.KEY_MAC,""))) { cancel(); return; }
+        if (!OriginalPhoto.complete(jpeg)) { defer("원본 손상"); return; }
+        if (path != null) confirmed(context,owner,approved,path);
+        cancel();
+        host.photoState(matched ? "원본 수신 · 3200×2400" : "촬영 일치 미확인");
+        host.photoResult(jpeg,matched);
     }
     @Override public void failed(String message) {
         String m = message == null ? "" : message;
@@ -226,7 +216,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         if (shot != null) shot.stop();
         shot = null;
         releaseLink();
-        requested = complete = saving = scheduled = acknowledged = false;
+        requested = complete = scheduled = acknowledged = false;
         if (cpu.isHeld()) cpu.release();
     }
 }

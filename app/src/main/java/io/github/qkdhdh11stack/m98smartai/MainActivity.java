@@ -94,7 +94,9 @@ public class MainActivity extends Activity {
     private LinearLayout photoLibraryList;
     private TextView photoLibraryStatus;
 
-    private volatile long captureEndElapsed;
+    private boolean glassesSelection;
+    private String voicePhotoQuestion;
+    private AlertDialog glassesChooser;
     private static final int PHOTO_PICK_REQUEST = 1901;
     private ImageView photoPreview;
     private TextView photoStatus;
@@ -362,6 +364,18 @@ public class MainActivity extends Activity {
             }
             @Override public void failed(String message) { failPhoto(message); }
             @Override public void idleLinkLost() { releaseHeldLink(); }
+            @Override public void choose(java.util.List<String> names,java.util.function.IntConsumer pick) {
+                if (disposed || !appForeground || !photoBusy || featureScreen != 7 || isFinishing()) {
+                    pick.accept(-1);
+                    return;
+                }
+                photoStatus.setText("목록에서 저장할 사진 한 장을 골라 줘.");
+                glassesChooser = new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("안경 원본 · 최신순")
+                        .setItems(names.toArray(new String[0]),(dialog,index)->pick.accept(index))
+                        .setNegativeButton("취소",(dialog,index)->pick.accept(-1))
+                        .setOnCancelListener(dialog->pick.accept(-1)).show();
+            }
         });
         conversationHistory.append(getPreferences(MODE_PRIVATE).getString("conversation_history", ""));
         featureScreen = getIntent().getIntExtra("feature", 0);
@@ -672,7 +686,9 @@ public class MainActivity extends Activity {
         if (askButton != null) askButton.setEnabled(true);
         if (voicePhotoPending) {
             voicePhotoPending = false;
-            ++photoGeneration;
+            voicePhotoQuestion = null;
+            if (photoBusy) finishWifiTransferSafely(false);
+            else ++photoGeneration;
         }
         aiSpeechPlaying = false;
         if (speechOutput != null) speechOutput.stop();
@@ -1460,25 +1476,6 @@ public class MainActivity extends Activity {
         diagnosticsPanel.setPadding(dp(10), dp(6), dp(10), dp(8));
     }
 
-    /** All file operations run off the UI thread; original camera JPEG is preserved. */
-    private void saveReceivedPhoto(byte[] jpeg) {
-        new Thread(() -> {
-            try {
-                String name = photoLibrary.save(jpeg);
-                main.post(() -> {
-                    if (disposed) return;
-                    log("안경 사진 자동 보관 완료: " + name);
-                    if (photoStatus != null) photoStatus.setText("내 사진에 자동 저장됨 · " + name);
-                    refreshPhotoLibrary();
-                });
-            } catch (Exception ex) {
-                main.post(() -> {
-                    if (!disposed) log("안경 사진 보관 실패: " + ex.getMessage());
-                });
-            }
-        }, "glasses-photo-save").start();
-    }
-
     private void refreshPhotoLibrary() {
         if (photoLibraryList==null || featureScreen!=7 || disposed) return;
         final int seq=++libraryGeneration;
@@ -2057,7 +2054,7 @@ public class MainActivity extends Activity {
         photoAnalyzeButton.setEnabled(selectedJpeg!=null&&!visionInProgress);
         Mint.style(photoAnalyzeButton,"spark",Mint.GREEN,Mint.INK,17,18);
         page.addView(photoAnalyzeButton,Mint.gap(this,-1,dp(56),0,12));
-        note(page,"오른쪽 위 사진첩에서 저장한 원본을 볼 수 있어요.");
+        note(page,"자동 저장하지 않아요. 오른쪽 위 사진첩에서 원본을 골라 받으세요.");
         String saved=getIntent().getStringExtra("saved_original");
         if(saved!=null) openSavedOriginal(saved);
     }
@@ -2230,7 +2227,8 @@ public class MainActivity extends Activity {
             Mint.style(photoWifiButton,"wifi",Mint.SOFT,Mint.GREEN,15,16);
             content.addView(photoWifiButton,-1,dp(50));
             Mint.detach(photoStatus);
-            photoStatus.setText("안경에서 최근 원본 한 장을 받을 수 있어요.");
+            photoWifiButton.setText("안경에서 사진 골라 받기");
+            photoStatus.setText("선택한 원본만 앱 사진첩에 저장해요. 안경에는 그대로 남아요.");
             photoStatus.setTextSize(13);
             photoStatus.setTextColor(Mint.HINT);
             content.addView(photoStatus,Mint.gap(this,-1,-2,0,10));
@@ -2307,6 +2305,7 @@ public class MainActivity extends Activity {
             byte[] converted = bytes.toByteArray();
             if (converted.length > 1500000)
                 throw new IllegalArgumentException("이미지가 1.5MB를 넘어서 분석할 수 없음");
+            glassesSelection = false;
             selectedJpeg = converted;
             photoAnswerView.setVisibility(View.VISIBLE);
             photoPreview.setImageBitmap(bitmap);
@@ -2330,15 +2329,7 @@ public class MainActivity extends Activity {
 
 
     private boolean isVisualQuestion(String question) {
-        String compact = question == null ? "" : question.replaceAll("[\\s?!？！.,]", "");
-        return compact.contains("이게뭐야") || compact.contains("이거뭐야")
-                || compact.contains("이게뭔지") || compact.contains("이거설명해줘")
-                || compact.contains("지금보고있는게뭐야")
-                || compact.contains("내가보고있는게뭐야")
-                || compact.contains("지금뭐보고있어")
-                || compact.contains("눈앞에뭐가있어")
-                || compact.contains("앞에뭐가보여")
-                || compact.contains("보이는거설명해줘");
+        return PocketControls.visualWords(question);
     }
 
     private boolean isConversationRequest(String question) {
@@ -2363,26 +2354,12 @@ public class MainActivity extends Activity {
             log("Gemini 키가 없거나 이미 사진을 분석 중이야.");
             return;
         }
-        photoAssembler.reset();
-        photoPackets = 0;
-        selectedJpeg = null;
-        ++photoGeneration;
-        final int captureSession = photoGeneration;
-        voicePhotoPending = true; // Explicit spoken request authorizes one still image.
-        if (photoAnalyzeButton != null) photoAnalyzeButton.setEnabled(false);
-        if (photoPreview != null) photoPreview.setImageDrawable(null);
-        if (photoStatus != null) photoStatus.setText("음성 요청: 안경 사진 촬영 중...");
-        captureEndElapsed = android.os.SystemClock.elapsedRealtime() + 20000L;
-        sendCommand(new byte[]{0x22, 0x31}, "음성 질문 · 안경 사진 촬영");
-        if (conversationView != null) conversationView.setText("이게 뭐야? · 안경 사진을 기다리는 중...");
-        main.postDelayed(() -> {
-            if (!disposed && captureSession == photoGeneration && voicePhotoPending && android.os.SystemClock.elapsedRealtime() >= captureEndElapsed) {
-                voicePhotoPending = false;
-                log("사진 수신 제한시간 초과 · Gemini에 사진을 보내지 않았어.");
-                if (conversationView != null) conversationView.setText("사진을 받지 못했어. 안경 촬영 연결을 확인해 줘.");
-                if (speechOutput != null) speechOutput.speak("사진을 받지 못했어.");
-            }
-        }, 20500L);
+        if (photoBusy || !appForeground || !hasBluetoothPermission()) return;
+        voicePhotoQuestion = question;
+        voicePhotoPending = true;
+        conversationView.setText("안경 원본 확인 중…");
+        beginPhoto(true);
+        if (!photoBusy) { voicePhotoPending = false; voicePhotoQuestion = null; }
     }
 
     private void startConversationMode(boolean broadcast) {
@@ -2632,10 +2609,12 @@ public class MainActivity extends Activity {
         }, "m98-voice-command").start();
     }
 
-    private void describeSelectedPhoto() {
+    private void describeSelectedPhoto() { describeSelectedPhoto(null); }
+    private void describeSelectedPhoto(String spoken) {
         releaseHeldLink();
         byte[] captured = selectedJpeg;
-        if (captured == null || visionInProgress || (featureScreen==4 && (previewOnly || photoBusy))) {
+        final boolean fromGlasses = glassesSelection;
+        if (captured == null || visionInProgress || previewOnly || photoBusy) {
             log("먼저 사진을 선택하거나 안경 사진 복원을 완료해 줘.");
             return;
         }
@@ -2651,13 +2630,14 @@ public class MainActivity extends Activity {
         photoAnalyzeButton.setEnabled(false);
         photoStatus.setTextColor(Mint.HINT);
         photoStatus.setText("사진을 살펴보는 중...");
-        String prompt = promptInput == null ? "" : promptInput.getText().toString().trim();
+        String prompt = spoken != null ? spoken : promptInput == null ? "" : promptInput.getText().toString().trim();
+        if (spoken != null) selectedJpeg = null;
         new Thread(() -> {
             try {
-                // Preserve the original JPEG. Analyze only a gently corrected in-memory copy.
-                byte[] analysisJpeg = PhotoEnhancer.prepareForAnalysis(captured);
+                byte[] analysisJpeg = fromGlasses ? captured : PhotoEnhancer.prepareForAnalysis(captured);
                 if (featureScreen == 0 && visionTurn != dialogueGeneration) return;
-                String answer = visionClient.describe(analysisJpeg, prompt);
+                String answer = fromGlasses ? visionClient.describeOriginal(analysisJpeg,prompt)
+                        : visionClient.describe(analysisJpeg, prompt);
                 main.post(() -> {
                     if (disposed || (featureScreen == 0 && visionTurn != dialogueGeneration)) return;
                     photoStatus.setText("설명 완료");
@@ -3624,7 +3604,9 @@ public class MainActivity extends Activity {
             if (event != GlassesControls.Event.NONE) {
                 main.post(() -> {
                     if (target != gatt || disposed || !appForeground) return;
-                    if (featureScreen == 4) onCameraEvent(event);
+                    if (featureScreen == 4 || (voicePhotoPending &&
+                            (event == GlassesControls.Event.CAPTURE_ACK || event == GlassesControls.Event.CAPTURE_DONE)))
+                        onCameraEvent(event);
                     else if (canUseDialogue()) onVoiceEvent(event);
                 });
             }
@@ -3771,7 +3753,7 @@ public class MainActivity extends Activity {
             return;
         }
         wifiImportRequestedAt = tappedAt;
-        boolean fast = capture && fastPhotoToggle != null && fastPhotoToggle.isChecked();
+        boolean fast = capture && (voicePhotoPending || (fastPhotoToggle != null && fastPhotoToggle.isChecked()));
         boolean reuse = fast && linkHeld && wifiImportRequestedAt < heldUntil &&
                 wifiImporter.canReuse() && hasMediaPermission();
         if (reuse) {
@@ -3780,6 +3762,7 @@ public class MainActivity extends Activity {
             mediaRequested = true;
         } else releaseHeldLink();
         shot = new FastCapture(fast, reuse, wifiImportRequestedAt);
+        if (voicePhotoPending) shot.requireWritten();
         externalShutter = fromGlasses;
         final int session = ++photoGeneration;
         transfer.start(session, pairedPhotoNetwork(), !capture);
@@ -3841,7 +3824,7 @@ public class MainActivity extends Activity {
     }
 
     private void onCameraEvent(GlassesControls.Event event) {
-        if (featureScreen != 4 || !isConnected || !appForeground || disposed) return;
+        if ((featureScreen != 4 && !voicePhotoPending) || !isConnected || !appForeground || disposed) return;
         if (event == GlassesControls.Event.SHUTTER_KEY) {
             if (!controlsVisible) return;
             // The camera already fired. Do not send a second shutter or start AI analysis.
@@ -3930,11 +3913,14 @@ public class MainActivity extends Activity {
         if (wait > 0L) {
             main.postDelayed(() -> connectMediaWhenReady(session), wait);
         } else if (transfer.claim(session, now)) {
-            wifiImporter.begin(transfer.networkName(), (afterShutter || retryCapture) ? lastImportedPhoto : null, shot);
+            String previous = voicePhotoPending ? PocketPhotos.previous(this,transfer.networkName())
+                    : (afterShutter || retryCapture) ? lastImportedPhoto : null;
+            wifiImporter.begin(transfer.networkName(),previous,shot,featureScreen == 7);
         }
     }
 
     private void showPhoto(byte[] jpeg, Bitmap preview, boolean small) {
+        glassesSelection = true;
         selectedJpeg = jpeg;
         previewOnly = small;
         photoPreview.setImageBitmap(preview);
@@ -3947,20 +3933,12 @@ public class MainActivity extends Activity {
     private void onBlePhoto(BleJpegAssembler.Result image, int session) {
         if (disposed || session != photoGeneration || !appForeground) return;
         boolean full = OriginalPhoto.fullSize(image.width, image.height);
-        // Voice requests can only use a verified frame captured during this one request.
-        // Never send the most recent file from the glasses' storage automatically.
-        if (voicePhotoPending) {
-            if (android.os.SystemClock.elapsedRealtime() > captureEndElapsed) return;
-            voicePhotoPending = false;
-            selectedJpeg = image.jpeg;
-            describeSelectedPhoto();
-            return;
-        }
-        if (!photoBusy || !afterShutter) {
-            if (full && !photoBusy) saveReceivedPhoto(image.jpeg);
-            return;
-        }
+        if (!photoBusy || !afterShutter) return;
         if (shot != null) shot.written();
+        if (voicePhotoPending) {
+            if (waitingForShot) openMediaAfterPreview(session);
+            return;
+        }
         showPhoto(image.jpeg, image.bitmap, !full);
         photoAnswerView.setText((full ? "안경 사진 " : "미리보기 ") + image.width + "×" + image.height
                 + " · Wi-Fi 원본을 확인하고 있어.");
@@ -3970,7 +3948,9 @@ public class MainActivity extends Activity {
     private void handleWifiOriginal(byte[] jpeg, String remoteName) {
         if (disposed || !photoBusy) return;
         final int session = photoGeneration;
-        final boolean requireNew = afterShutter || retryCapture;
+        final boolean archive = featureScreen == 7;
+        final boolean spoken = voicePhotoPending;
+        final boolean confirmedShot = spoken && shot != null && shot.confirmedCapture() && wifiImporter.uniqueSuccessor();
         photoStatus.setText("원본 사진 확인 중…");
         new Thread(() -> {
             try {
@@ -3983,10 +3963,10 @@ public class MainActivity extends Activity {
                 opts.inJustDecodeBounds = false;
                 opts.inSampleSize = 1;
                 while (Math.max(width, height) / opts.inSampleSize > 1280) opts.inSampleSize *= 2;
-                Bitmap preview = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
-                if (preview == null) throw new IllegalStateException("사진을 열지 못했어.");
+                Bitmap preview = spoken ? null : BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
+                if (!spoken && preview == null) throw new IllegalStateException("사진을 열지 못했어.");
                 if (session != photoGeneration) return;
-                photoLibrary.save(jpeg, requireNew);
+                if (archive) photoLibrary.save(jpeg,false);
                 final long savedAt = android.os.SystemClock.elapsedRealtime();
                 main.post(() -> {
                     if (disposed || session != photoGeneration) return;
@@ -3994,7 +3974,7 @@ public class MainActivity extends Activity {
                     String timing = shot.timing(savedAt);
                     retryCapture = false;
                     lastImportedPhoto = remoteName;
-                    if (gatt != null && hasBluetoothPermission()) {
+                    if (featureScreen != 7 && gatt != null && hasBluetoothPermission()) {
                         try {
                             PocketPhotos.confirmed(this,gatt.getDevice().getAddress(),
                                     transfer.networkName() != null ? transfer.networkName() :
@@ -4002,7 +3982,23 @@ public class MainActivity extends Activity {
                         } catch (SecurityException ignored) { }
                     }
                     finishWifiTransferSafely(true);
-                    photoWifiButton.setText(GET_ORIGINAL);
+                    photoWifiButton.setText(featureScreen==7 ? "안경에서 사진 골라 받기" : GET_ORIGINAL);
+                    if (spoken) {
+                        String prompt = voicePhotoQuestion;
+                        voicePhotoQuestion = null;
+                        voicePhotoPending = false;
+                        releaseHeldLink();
+                        if (!confirmedShot) {
+                            conversationView.setText("방금 찍은 사진인지 확인하지 못했어. 사진 설명에서 확인해 줘.");
+                            resetTalkButton();
+                            return;
+                        }
+                        glassesSelection = true;
+                        previewOnly = false;
+                        selectedJpeg = jpeg;
+                        describeSelectedPhoto(prompt);
+                        return;
+                    }
                     photoStatus.setTextColor(Mint.GREEN);
                     if (featureScreen == 4) {
                         showPhoto(jpeg, preview, false);
@@ -4016,7 +4012,7 @@ public class MainActivity extends Activity {
                                 "\n원하는 사진인지 확인하고 설명을 눌러 줘."));
                     } else refreshPhotoLibrary();
                     photoStatus.setText(String.format(java.util.Locale.KOREA,
-                            "원본 저장 완료 · %d×%d · %.3f초", width, height, elapsed / 1000d));
+                            (archive ? "원본 저장 완료" : "원본 수신 완료") + " · %d×%d · %.3f초", width, height, elapsed / 1000d));
                 });
             } catch (Exception error) {
                 main.post(() -> {
@@ -4029,12 +4025,17 @@ public class MainActivity extends Activity {
 
     private void failPhoto(String reason) {
         if (disposed || !photoBusy) return;
+        if (voicePhotoPending) {
+            voicePhotoPending = false;
+            voicePhotoQuestion = null;
+            conversationView.setText(reason);
+        }
         boolean search = reason != null && (reason.contains("[W1-P]") || reason.contains("[W1-S]"));
         if (search) transfer.searchFailed(photoGeneration);
         finishWifiTransferSafely(false);
         photoStatus.setTextColor(Color.rgb(255, 193, 115));
         photoStatus.setText(reason);
-        photoWifiButton.setText("원본 다시 받기");
+        photoWifiButton.setText(featureScreen == 7 ? "안경에서 사진 골라 받기" : "원본 다시 받기");
         if (featureScreen == 4) {
             String current = selectedJpeg == null ? "" :
                     (previewOnly ? "미리보기는 도착했어. " : "현재 사진은 그대로 있어. ");
@@ -4046,6 +4047,7 @@ public class MainActivity extends Activity {
     }
 
     private void finishWifiTransferSafely(boolean received) {
+        if (glassesChooser != null) { glassesChooser.dismiss(); glassesChooser = null; }
         boolean keep = received && featureScreen == 4 && appForeground && isConnected &&
                 shot != null && shot.fast && mediaRequested && wifiImporter.canReuse();
         if (shot != null) shot.stop();
@@ -4122,6 +4124,7 @@ public class MainActivity extends Activity {
         mediaKeys.close();
         pendingMtu = null;
         voicePhotoPending = false;
+        voicePhotoQuestion = null;
         if (photoBusy) failPhoto("안경 연결이 끊겼어. 다시 연결한 뒤 원본을 가져와 줘.");
         transfer.disconnect();
         lastImportedPhoto = null;
@@ -4149,7 +4152,6 @@ public class MainActivity extends Activity {
         // Retain the *last measured* battery reading with its timestamp.
         // The home screen labels stale readings as historic, never live.
         photoAssembler.reset();
-        captureEndElapsed = 0;
         micActive = false;
         micSessionGeneration++;
         userStoppedMic = true;
@@ -4313,7 +4315,6 @@ public class MainActivity extends Activity {
         transfer.disconnect();
         if (wifiImporter != null) wifiImporter.cancel();
         selectedJpeg = null;
-        captureEndElapsed = 0;
         dialogueGeneration++;
         if (transcriber != null) transcriber.stop();
         releaseIncomingRecognizer();

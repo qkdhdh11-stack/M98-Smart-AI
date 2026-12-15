@@ -39,6 +39,11 @@ final class PocketShot {
         }
         return found && greater == 1;
     }
+    Result requestDescription() {
+        if (closed || decided) return Result.KEEP;
+        decided = wanted = true;
+        return result();
+    }
     Result decide(String text) {
         if (closed || decided) return Result.KEEP;
         decided = true;

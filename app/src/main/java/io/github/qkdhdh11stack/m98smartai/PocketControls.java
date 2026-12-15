@@ -51,11 +51,8 @@ final class PocketControls {
     }
     static boolean visualWords(String text) {
         String q = compact(text);
-        return q.equals("이거모야") || q.equals("이게모야") || q.contains("이게뭐야") || q.contains("이거뭐야") || q.contains("이게뭔지")
-                || q.contains("이거설명해줘") || q.contains("지금보고있는게뭐야")
-                || q.contains("내가보고있는게뭐야") || q.contains("지금뭐보고있어")
-                || q.contains("눈앞에뭐가있어") || q.contains("앞에뭐가보여")
-                || q.contains("보이는거설명해줘");
+        return q.matches("(?:이거|이게)(?:모야|머야|뭐야|뭐예요|뭐에요|뭔지알려줘|뭔지설명해줘|설명해줘)"
+                + "|(?:지금|내가)보고있는게뭐야|지금뭐보고있어|눈앞에뭐가있어|앞에뭐가보여|보이는거설명해줘");
     }
 
 }

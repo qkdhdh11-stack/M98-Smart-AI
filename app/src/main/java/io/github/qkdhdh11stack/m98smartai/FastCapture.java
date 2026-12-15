@@ -9,6 +9,9 @@ final class FastCapture {
     private volatile boolean acknowledged, completed;
     private volatile long networkAt = -1L;
     private volatile boolean valid = true;
+    private boolean waitForWrite;
+    void requireWritten() { waitForWrite = true; }
+    boolean confirmedCapture() { return valid && acknowledged && completed; }
 
     FastCapture(boolean fast, boolean reuse, long now) {
         this.fast = fast;
@@ -27,7 +30,10 @@ final class FastCapture {
     boolean valid() { return valid; }
     boolean eligibleForParallel() { return fast && acknowledged; }
     long waitForFile(long now, boolean havePrevious) {
-        if (!valid || !fast || shutterAt < 0 || completed) return 0;
+        if (!valid || shutterAt < 0 || completed) return 0;
+        // The caller bounds this wait with a capture deadline.
+        if (waitForWrite) return 80;
+        if (!fast) return 0;
         // On the first capture there is no known camera filename to compare against.
         // Wait for the completion signal. On repeat shots reject the previous name.
         long threshold = havePrevious && acknowledged ? 1250L : 3300L;
