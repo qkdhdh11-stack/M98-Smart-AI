@@ -107,7 +107,14 @@ public class MainActivity extends Activity {
     private Button broadcastModeButton;
     private TextView conversationHistoryView;
     private ScrollView conversationHistoryScroll;
-    private TextView interpretationSourceView;
+    private EditText interpretationSourceView;
+    private final TypedTranslation typed = new TypedTranslation();
+    private final Runnable translateDraft = this::translateDraft;
+    private boolean settingSource;
+    private TextView clearSource;
+    private final java.util.concurrent.ThreadPoolExecutor draftWork = new java.util.concurrent.ThreadPoolExecutor(
+            2,2,15L,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.ArrayBlockingQueue<>(1),
+            new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
     private TextView interpretationTargetView;
     private Button interpretationMainButton;
     private Button interpretationMuteButton;
@@ -249,6 +256,8 @@ public class MainActivity extends Activity {
     private void changeDirection(InterpretationDirection next) {
         if (disposed || (next.from == direction.from && next.to == direction.to)) return;
         boolean resume = conversationInterpretMode;
+        String retained = direction.from == next.from ? typed.source() : "";
+        cancelDraft();
         stopConversationMode();
         direction = next;
         saveDirection();
@@ -259,8 +268,9 @@ public class MainActivity extends Activity {
         shareTranslationButton.setEnabled(false);
         interpretationSources.setLength(0);
         interpretationTargets.setLength(0);
-        interpretationSourceView.setText(direction.sourceName() + "로 말해 주세요.");
-        interpretationTargetView.setText(direction.targetName() + " 통역");
+        interpretationSourceView.setHint(direction.sourceName()+" 문장을 입력하세요");
+        setSource(retained);
+        editDraft(retained);
         if (resume) startConversationMode(false);
     }
 
@@ -390,6 +400,12 @@ public class MainActivity extends Activity {
         speechOutput = new SpeechOutput(this, message -> {
             if (disposed) return;
             log(message);
+            if(featureScreen==1 && typed.action()==TypedTranslation.Action.STOP &&
+                    ("AI 음성 재생 완료".equals(message) || message.contains("오류") ||
+                     message.contains("실패") || message.contains("음성팩") || message.contains("준비되지"))) {
+                typed.stop();
+                setInterpretationButton(false);
+            }
             if(featureScreen==4){
                 if("AI 음성 재생 시작".equals(message))photoAudio(true);
                 else if("AI 음성 재생 완료".equals(message)||"TTS 재생 중 오류".equals(message))photoAudio(false);
@@ -2008,7 +2024,11 @@ public class MainActivity extends Activity {
         LinearLayout empty=Mint.box(this,true);
         empty.setGravity(Gravity.CENTER);
         empty.addView(Mint.icon(this,"camera",Mint.GREEN,36),dp(48),dp(48));
-        empty.addView(Mint.text(this,"안경으로 찍거나 사진을 선택해 주세요.",14,Mint.HINT,false));
+        TextView photoHint=Mint.text(this,"안경으로 찍거나 사진을 선택해 주세요.",14,Mint.HINT,false);
+        photoHint.setGravity(Gravity.CENTER);
+        photoHint.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        photoHint.setPadding(dp(12),0,dp(12),0);
+        empty.addView(photoHint,-1,-2);
         preview.addView(empty,-1,-1);
         Mint.detach(photoPreview);
         photoPreview.setAdjustViewBounds(false);
@@ -2068,8 +2088,11 @@ public class MainActivity extends Activity {
     }
 
     private void showSplitInterpretationScreen() {
+        draftWork.allowCoreThreadTimeOut(true);
         LinearLayout page=splitPage("대화 통역");
-        LinearLayout inside=Mint.body(page,344);
+        page.setFocusableInTouchMode(true);
+        page.requestFocus();
+        LinearLayout inside=Mint.body(page,270);
         LinearLayout strip=bar(inside);
         Mint.detach(incomingLanguageSelector);
         styleLanguageSelector(incomingLanguageSelector);
@@ -2084,24 +2107,61 @@ public class MainActivity extends Activity {
         Mint.single(interpreterStatus,11,14);
         interpreterStatus.setOnClickListener(v->openPacks());
         inside.addView(interpreterStatus,Mint.gap(this,-1,dp(33),0,5));
-        LinearLayout original=pane(inside,true,.47f);
-        mintSource=caption(original,"mic",direction.sourceName(),Mint.GREEN);
-        interpretationSourceView=reading(original,null,interpretationSources.length()==0?
-                "통역 시작을 누르고 말씀해 주세요.":interpretationSources.toString(),19);
-        LinearLayout translated=pane(inside,false,.53f);
-        mintTarget=caption(translated,"lang",direction.targetName(),Mint.HINT);
-        interpretationTargetView=reading(translated,null,interpretationTargets.length()==0?
-                "번역한 문장이 여기에 표시돼요.":interpretationTargets.toString(),21);
-        bindDirection();
-        interpretationSourceView.setOnClickListener(v->typeSentence());
-        interpretationSourceView.setContentDescription("직접 입력하려면 누르세요.");
-        interpretationMainButton=Mint.action(this,"통역 시작","mic",true);
-        interpretationMainButton.setOnClickListener(v->{
-            if(conversationInterpretMode)stopConversationMode();
-            else startConversationMode(false);
+        LinearLayout original=pane(inside,true,.49f);
+        original.setPadding(dp(15),dp(7),dp(10),dp(7));
+        LinearLayout header=Mint.box(this,false);
+        mintSource=Mint.label(this,"mic",direction.sourceName(),Mint.GREEN);
+        header.addView(mintSource,Mint.lp(0,-2,1));
+        clearSource=Mint.text(this,"×",23,Mint.HINT,true);
+        clearSource.setGravity(Gravity.CENTER);
+        clearSource.setContentDescription("입력한 문장 지우기");
+        clearSource.setOnClickListener(v->interpretationSourceView.setText(""));
+        clearSource.setVisibility(View.INVISIBLE);
+        header.addView(clearSource,dp(44),dp(34));
+        original.addView(header,-1,dp(34));
+        EditText editor=new EditText(this);
+        interpretationSourceView=editor;
+        editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE |
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        editor.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI |
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        editor.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(1600)});
+        editor.setHint(direction.sourceName()+" 문장을 입력하세요");
+        editor.setHintTextColor(Mint.HINT);
+        editor.setTextColor(Mint.TEXT);
+        editor.setTextSize(19);
+        editor.setGravity(Gravity.TOP|Gravity.START);
+        editor.setBackgroundColor(Color.TRANSPARENT);
+        editor.setPadding(0,0,dp(4),0);
+        editor.setIncludeFontPadding(false);
+        editor.setVerticalScrollBarEnabled(true);
+        editor.setOnFocusChangeListener((v,focused)->{
+            if(focused && conversationInterpretMode)stopConversationMode();
         });
-        page.addView(interpretationMainButton,Mint.gap(this,-1,dp(56),0,12));
-        note(page,"원문을 누르면 직접 입력 · 가운데 화살표로 방향 전환");
+        original.addView(editor,Mint.lp(-1,0,1));
+        original.setOnClickListener(v->{
+            editor.requestFocus();
+            editor.setSelection(editor.length());
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .showSoftInput(editor,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        });
+        LinearLayout translated=pane(inside,false,.51f);
+        translated.setPadding(dp(15),dp(9),dp(15),dp(8));
+        mintTarget=caption(translated,"lang",direction.targetName(),Mint.HINT);
+        interpretationTargetView=reading(translated,null,"번역한 문장이 여기에 표시돼요.",21);
+        bindDirection();
+        editor.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(android.text.Editable value){
+                if(!settingSource) editDraft(value.toString());
+            }
+        });
+        interpretationMainButton=Mint.action(this,"통역 시작","mic",true);
+        interpretationMainButton.setOnClickListener(v->interpretationAction());
+        page.addView(interpretationMainButton,Mint.gap(this,-1,dp(52),0,8));
+        note(page,"직접 입력하면 자동 번역 · 빈칸이면 음성 통역");
+        setInterpretationButton(false);
     }
 
     private void openPacks(){
@@ -2177,6 +2237,10 @@ public class MainActivity extends Activity {
         lastConnection=online;
         renderInterpreterStatus();
         if(!changed)return;
+        if(!online && typed.action()==TypedTranslation.Action.WAIT){
+            cancelDraft();
+            main.postDelayed(translateDraft,TypedTranslation.DELAY_MS);
+        }
         main.removeCallbacks(missingSpeech);
         switch(TravelPolicy.connectionChange(online,localSentence,translationInProgress,
                 conversationInterpretMode && incomingRecognizer!=null,heardOnlineSpeech)){
@@ -2201,16 +2265,27 @@ public class MainActivity extends Activity {
         releaseIncomingRecognizer();
         if(!conversationInterpretMode||!controlsVisible)return;
         if(repeat && interpretationSourceView!=null)
-            interpretationSourceView.setText("방금 한 문장을 다시 말해 주세요.");
+            sourceHint("방금 한 문장을 다시 말해 주세요.");
         scheduleConversationIdle();
         listenAgain(350L);
     }
 
     private void setInterpretationButton(boolean active) {
         if(interpretationMainButton==null)return;
-        interpretationMainButton.setText(active?"통역 중지":"통역 시작");
-        Mint.style(interpretationMainButton,active?"stop":"mic",active?Mint.STOP_BG:Mint.GREEN,
-                active?Mint.STOP:Mint.INK,17,22);
+        TypedTranslation.Action action=typed.action();
+        boolean stopping=active || action==TypedTranslation.Action.STOP;
+        boolean waiting=!active && action==TypedTranslation.Action.WAIT;
+        boolean retry=!active && action==TypedTranslation.Action.RETRY;
+        String label=stopping?"통역 중지":waiting?"번역 중…":retry?"다시 번역":"통역 시작";
+        interpretationMainButton.setEnabled(!waiting);
+        interpretationMainButton.setText(label);
+        interpretationMainButton.setContentDescription(!active && action==TypedTranslation.Action.PLAY ?
+                direction.targetName()+" 번역문 읽기":label);
+        Mint.style(interpretationMainButton,stopping?"stop":retry?"refresh":action==TypedTranslation.Action.MIC?"mic":"sound",
+                stopping?Mint.STOP_BG:Mint.GREEN,stopping?Mint.STOP:Mint.INK,17,22);
+        if(mintTip!=null)mintTip.setText(active?"듣는 중 · 원문을 누르면 직접 입력":
+                action==TypedTranslation.Action.MIC?"직접 입력하면 자동 번역 · 빈칸이면 음성 통역":
+                "통역 시작을 누르면 번역문을 읽어 줘요");
     }
 
     private void showSettingsOrGallery(boolean gallery) {
@@ -2353,6 +2428,7 @@ public class MainActivity extends Activity {
 
     private void startConversationMode(boolean broadcast) {
         if (conversationInterpretMode || disposed) return;
+        if (featureScreen==1 && typed.action()!=TypedTranslation.Action.MIC) return;
         if (Build.VERSION.SDK_INT >= 23 &&
                 checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pendingInterpretPermission=true;
@@ -2387,10 +2463,7 @@ public class MainActivity extends Activity {
         conversationInterpretMode = false;
         broadcastInterpretMode = false;
         if (conversationModeButton != null) conversationModeButton.setText("🗣 대화 통역 시작 (외국어 → 안경으로 한국어)");
-        if (interpretationMainButton != null) {
-            setInterpretationButton(false);
-            interpretationMainButton.setContentDescription("통역 시작");
-        }
+        if (interpretationMainButton != null) setInterpretationButton(false);
         if (broadcastModeButton != null) broadcastModeButton.setText("📺 실시간 통역 시작 (주변 소리)");
         if(travelMic!=null){travelMic.cancel();travelMic=null;}
         if(mintSource!=null)mintSource.setText(direction.sourceName());
@@ -2417,7 +2490,7 @@ public class MainActivity extends Activity {
             interpretationTargets.setLength(0);
             interpretationSources.append(foreign.trim());
             interpretationTargets.append(korean.trim());
-            interpretationSourceView.setText(foreign.trim());
+            setSource(foreign.trim());
             interpretationTargetView.setText(korean.trim());
         }
         if (conversationHistoryView != null) {
@@ -3048,7 +3121,7 @@ public class MainActivity extends Activity {
                     if (conversationInterpretMode && conversationIdleDeadline == Long.MAX_VALUE)
                         scheduleConversationIdle();
                     if (interpretationSourceView != null && interpretationSources.length() == 0)
-                        interpretationSourceView.setText("음성을 인식하지 못했어. 다시 말해 줘.");
+                        sourceHint("음성을 인식하지 못했어. 다시 말해 줘.");
                     log("상대방 음성인식 오류 " + error);
                     if (conversationInterpretMode) listenAgain(2200L);
                 }
@@ -3065,7 +3138,7 @@ public class MainActivity extends Activity {
                     String spoken = matches.get(0).trim();
                     if (conversationInterpretMode) pauseConversationIdle();
                     translationInput.setText(spoken);
-                    if (interpretationSourceView != null) interpretationSourceView.setText(spoken);
+                    if (interpretationSourceView != null) setSource(spoken);
                     log("상대방 말 인식됨 · " + direction.targetName() + " 통역 시작");
                     translateText();
                 }
@@ -3085,19 +3158,101 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void typeSentence(){
-        stopConversationMode();
-        EditText field=new EditText(this);
-        field.setHint(direction.sourceName()+" 문장을 입력해 주세요.");
-        new android.app.AlertDialog.Builder(this).setTitle(direction.sourceName()+" → "+direction.targetName())
-            .setView(field).setNegativeButton("취소",null).setPositiveButton("번역",(d,i)->{
-                String text=field.getText().toString().trim();
-                if(text.isEmpty())return;
-                translationInput.setText(text);interpretationSourceView.setText(text);
-                localSentence=Travel.local(this)||!gemini.hasKey();
-                translateText();
-            }).show();
+    // Recognition and status messages must never trigger the keyboard translation path.
+    private void sourceHint(String hint) {
+        setSource("");
+        interpretationSourceView.setHint(hint);
     }
+    private void setSource(String value) {
+        if(interpretationSourceView==null)return;
+        settingSource=true;
+        try {
+            interpretationSourceView.setText(value);
+            clearSource.setVisibility(value.isEmpty()?View.INVISIBLE:View.VISIBLE);
+        } finally { settingSource=false; }
+    }
+
+    private void cancelDraft(){
+        main.removeCallbacks(translateDraft);
+        draftWork.getQueue().clear();
+        if(typed.action()==TypedTranslation.Action.STOP && speechOutput!=null)speechOutput.stop();
+        typed.invalidate();
+    }
+
+    private void editDraft(String value) {
+        if(disposed)return;
+        if(conversationInterpretMode || translationInProgress)stopConversationMode();
+        pendingInterpretPermission=false;
+        cancelDraft();
+        typed.edit(value);
+        interpretationSourceView.setHint(direction.sourceName()+" 문장을 입력하세요");
+        clearSource.setVisibility(value.isEmpty()?View.INVISIBLE:View.VISIBLE);
+        mintSource.setText(direction.sourceName());
+        mintTarget.setText(direction.targetName());
+        boolean empty=typed.source().isEmpty();
+        interpretationTargetView.setText(empty?"번역한 문장이 여기에 표시돼요.":"번역 중…");
+        setInterpretationButton(false);
+        if(!empty && controlsVisible)main.postDelayed(translateDraft,TypedTranslation.DELAY_MS);
+    }
+
+    private void translateDraft(){
+        if(disposed || !controlsVisible || conversationInterpretMode ||
+                typed.action()!=TypedTranslation.Action.WAIT)return;
+        final long ticket=typed.ticket();
+        final String input=typed.source();
+        final String from=WatchLanguages.code(direction.from), to=WatchLanguages.code(direction.to);
+        final boolean local=Travel.local(this)||!gemini.hasKey();
+        draftWork.execute(()->{
+            if(!typed.current(ticket))return;
+            try {
+                String phrase=TypedTranslation.travelPhrase(input,from,to);
+                Travel.Text result=phrase!=null ? new Travel.Text(phrase,false,true)
+                        : Travel.translate(this,gemini,input,from,to,local,()->typed.current(ticket));
+                main.post(()->{
+                    if(disposed || !controlsVisible || !typed.complete(ticket,result.value,local||result.offline||result.card))return;
+                    interpretationTargetView.setText(typed.result().isEmpty()?"번역 결과가 없어요.":typed.result());
+                    mintTarget.setText(direction.targetName()+(result.card?" · 여행 문장":result.offline?" · 기기 번역":""));
+                    setInterpretationButton(false);
+                });
+            } catch(Exception error){
+                main.post(()->{
+                    if(disposed || !controlsVisible || !typed.complete(ticket,null,false))return;
+                    interpretationTargetView.setText(Travel.error(error));
+                    setInterpretationButton(false);
+                });
+            }
+        });
+    }
+
+    private void interpretationAction(){
+        if(conversationInterpretMode){stopConversationMode();return;}
+        switch(typed.action()){
+            case MIC:
+                interpretationSourceView.clearFocus();
+                getSystemService(android.view.inputmethod.InputMethodManager.class)
+                        .hideSoftInputFromWindow(interpretationSourceView.getWindowToken(),0);
+                startConversationMode(false);
+                break;
+            case RETRY: editDraft(typed.source());break;
+            case PLAY:
+                if(speechOutput==null || !speechOutput.isReady()){
+                    Toast.makeText(this,"음성 준비 중이에요. 잠시 후 다시 눌러 주세요.",Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if(!typed.play())return;
+                speechOutput.speakInLanguage(typed.result(),java.util.Locale.forLanguageTag(direction.targetTag()),
+                        typed.local()||Travel.local(this));
+                if(!speechOutput.hasUtterance())typed.stop();
+                break;
+            case STOP:
+                if(speechOutput!=null)speechOutput.stop();
+                typed.stop();
+                break;
+            default: break;
+        }
+        setInterpretationButton(conversationInterpretMode);
+    }
+
     private void startLocalSentence(){
         final int session=interpretationSession;
         final String code=WatchLanguages.code(direction.from);
@@ -3120,7 +3275,7 @@ public class MainActivity extends Activity {
                 travelMic=null;
                 if(mintSource!=null)mintSource.setText(direction.sourceName());
                 if(error!=null){
-                    stopConversationMode();if(interpretationSourceView!=null)interpretationSourceView.setText(error);return;
+                    stopConversationMode();if(interpretationSourceView!=null)sourceHint(error);return;
                 }
                 if(value.isEmpty()){
                     if(conversationIdleDeadline==Long.MAX_VALUE)scheduleConversationIdle();
@@ -3128,7 +3283,7 @@ public class MainActivity extends Activity {
                 }
                 pauseConversationIdle();
                 translationInput.setText(value);
-                if(interpretationSourceView!=null)interpretationSourceView.setText(value);
+                if(interpretationSourceView!=null)setSource(value);
                 translateText();
             });}
         });
@@ -3293,7 +3448,7 @@ public class MainActivity extends Activity {
             if(grants.length>0 && grants[0]==PackageManager.PERMISSION_GRANTED)main.post(()->{
                 if(!disposed&&appForeground)startConversationMode(false);
             });
-            else if(interpretationSourceView!=null)interpretationSourceView.setText("마이크 권한이 필요해요. 이 칸을 눌러 직접 입력할 수 있어요.");
+            else if(interpretationSourceView!=null)sourceHint("마이크 권한이 필요해요. 이 칸을 눌러 직접 입력할 수 있어요.");
             return;
         }
         if (requestCode == PHOTO_PERMISSION) {
@@ -4232,7 +4387,14 @@ public class MainActivity extends Activity {
             changeDirection(InterpretationDirection.restore(p.getString(PocketMode.WATCH_LANG,null),
                     p.getInt("interpret_source",-1),p.getInt("interpret_target",-1)));
         }
-        if(featureScreen==1)observeConnection();
+        if(featureScreen==1){
+            observeConnection();
+            setInterpretationButton(conversationInterpretMode);
+            if(typed.action()==TypedTranslation.Action.WAIT){
+                main.removeCallbacks(translateDraft);
+                main.postDelayed(translateDraft,TypedTranslation.DELAY_MS);
+            }
+        }
         if(featureScreen==3 && outboundLanguageSelector!=null){
             String key=PocketMode.prefs(this).getString(PocketMode.WATCH_LANG,"ja");
             int position=java.util.Arrays.asList(WatchLanguages.CODES).indexOf(key);
@@ -4247,6 +4409,7 @@ public class MainActivity extends Activity {
         releaseHeldLink();
         if (sharedDialogue) { super.onPause(); return; }
         if(featureScreen==1){
+            cancelDraft();
             stopObservingConnection();
             if(conversationInterpretMode)stopConversationMode();
         }else if(travelMic!=null)stopConversationMode();
@@ -4294,6 +4457,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         disposed = true;
+        cancelDraft();
+        draftWork.shutdownNow();
         if (sharedDialogue) {
             PocketMode.detach(pocketScreen);
             super.onDestroy();
