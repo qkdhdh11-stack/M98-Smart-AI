@@ -14,6 +14,8 @@ final class LocationControls {
     static final String VISIBLE="user_visible_location_start";
     private static final String OPT="location_questions_allowed";
     static final int PERMISSION=4215;
+    static final String PREVIEW="location_google_preview";
+    Runnable changed;
     private final Activity page;
     final Button button;
     static boolean fine(Context c) {
@@ -39,9 +41,19 @@ final class LocationControls {
     void show() {
         boolean on=enabled(page);
         AlertDialog.Builder sheet=new AlertDialog.Builder(page)
-            .setTitle("날씨와 도보 안내")
-            .setMessage("안경으로 물을 때 휴대폰 위치를 한 번 확인해요. 주머니 모드에서는 화면이 잠겨도 사용할 수 있어요.\n\n날씨는 약 1 km 단위로 반올림한 위치를 Open-Meteo에, 장소 검색은 검색어를 휴대폰 위치 검색 서비스에 보내요. 도보 경로는 출발지와 목적지 좌표를 OpenStreetMap 경로 서버에 보내며 서버 기록이 남을 수 있어요.\n\n안경 도보 안내를 직접 시작하면 종료할 때까지 위치 변화를 확인해요. 앱은 이동 기록을 저장하지 않아요. 길찾기에는 정확한 위치가 필요해요.")
+            .setTitle("위치와 길찾기")
+            .setMessage("안경으로 물을 때 휴대폰 위치를 한 번 확인해요. 주머니 모드에서는 화면이 잠겨도 사용할 수 있어요.\n\n날씨는 약 1 km 단위로 반올림한 위치를 Open-Meteo에, 장소 검색은 검색어를 휴대폰 위치 검색 서비스에 보내요. 도보 경로는 출발지와 목적지 좌표를 OpenStreetMap 경로 서버에 보내며 서버 기록이 남을 수 있어요.\n\n안경 도보 안내를 직접 시작하면 종료할 때까지 위치 변화를 확인해요. 지도 표시를 켜면 길찾기 화면에서 확인한 좌표를 Google 지도에 보내요. 앱은 이동 기록을 저장하지 않아요. 길찾기에는 정확한 위치가 필요해요.")
             .setNegativeButton("닫기",null);
+        if(on){
+            android.widget.CheckBox preview=new android.widget.CheckBox(page);
+            preview.setText("길찾기를 열 때 내 위치를 Google 지도에 표시");
+            preview.setChecked(PocketMode.prefs(page).getBoolean(PREVIEW,false));
+            preview.setOnCheckedChangeListener((v,checked)->{
+                PocketMode.prefs(page).edit().putBoolean(PREVIEW,checked).apply();
+                if(changed!=null)changed.run();
+            });
+            sheet.setView(preview);
+        }
         if(on)sheet.setPositiveButton("위치 끄기",(d,i)->set(false));
         else sheet.setPositiveButton("위치 허용",(d,i)->{
             if(fine(page))set(true);
@@ -57,7 +69,11 @@ final class LocationControls {
     }
     private void set(boolean on) {
         PocketMode.prefs(page).edit().putBoolean(OPT,on).apply();
-        if(!on)page.stopService(new Intent(page,WalkService.class));
+        if(!on){
+            PocketMode.prefs(page).edit().remove(PREVIEW).apply();
+            page.stopService(new Intent(page,WalkService.class));
+        }
+        if(changed!=null)changed.run();
         if(PocketMode.enabled(page))PocketMode.ensure(page);
         refresh();
     }

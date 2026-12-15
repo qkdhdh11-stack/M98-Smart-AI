@@ -20,7 +20,10 @@ public final class DirectionsActivity extends Activity {
     private final Handler main=new Handler(Looper.getMainLooper());
     private EditText input;
     private TextView hint;
-    private Button walk,launch,mode;
+    private Button walk,launch,mode,locate;
+    private volatile int fixToken;
+    private boolean visible, showingPin, initial=true;
+    private String previewUrl=MapLinks.HOME;
     private LocationControls location;
     private WebView map;
     private Address chosen;
@@ -53,7 +56,15 @@ public final class DirectionsActivity extends Activity {
         input.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence c,int s,int a,int b){}
             public void onTextChanged(CharSequence c,int s,int a,int b){}
-            public void afterTextChanged(Editable text){chosen=null;revision++;if(!tracking)hint.setText("목적지를 입력하고 검색해 주세요.");}
+            public void afterTextChanged(Editable text){
+                chosen=null;
+                revision++;
+                if(locate==null || launch==null)return;
+                cancelFix();
+                if(map!=null && map.getUrl()==null)showMap(MapLinks.HOME,false);
+                launch.setText(query().isEmpty()?"Google 지도 열기":"Google 지도 안내");
+                if(!tracking)hint.setText("목적지를 입력하고 검색해 주세요.");
+            }
         });
         row.addView(input,Mint.lp(0,-1,1));row.addView(new View(this),px(8),1);
         Button search=Mint.action(this,"검색",null,true);search.setOnClickListener(v->search());
@@ -73,10 +84,13 @@ public final class DirectionsActivity extends Activity {
                 @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest req) {
                     if(!req.isForMainFrame())return false;
                     Uri uri=req.getUrl();
-                    String h=uri.getHost();
-                    if("https".equals(uri.getScheme())&&("www.google.com".equals(h)||
-                        "maps.google.com".equals(h)||"www.google.co.kr".equals(h)||"consent.google.com".equals(h)))return false;
-                    if(req.hasGesture()&&"https".equals(uri.getScheme())&&"maps.app.goo.gl".equals(h))external(uri);
+                    switch(MapLinks.action(v.getUrl(),uri.toString(),req.hasGesture())){
+                        case WEB: return false;
+                        case SHORT_LINK: external(uri);break;
+                        case OPEN_MAP: external(Uri.parse(previewUrl));break;
+                        default:
+                            if(!tracking)hint.setText("아래 Google 지도 버튼으로 앱을 열 수 있어요.");
+                    }
                     return true;
                 }
                 @Override public void onReceivedError(WebView v,WebResourceRequest req,WebResourceError error){
@@ -92,7 +106,13 @@ public final class DirectionsActivity extends Activity {
         hint=Mint.text(this,"위에서 목적지를 검색해 주세요.",14,Mint.HINT,false);
         hint.setMaxLines(3);hint.setEllipsize(TextUtils.TruncateAt.END);
         hint.setGravity(Gravity.CENTER_VERTICAL);
-        page.addView(hint,-1,px(66));
+        LinearLayout info=Mint.box(this,false);
+        info.addView(hint,Mint.lp(0,-1,1));
+        locate=Mint.action(this,"내 위치",null,false);
+        Mint.style(locate,null,Mint.SOFT,Mint.GREEN,14,8);
+        locate.setOnClickListener(v->requestPin());
+        info.addView(locate,px(84),px(44));
+        page.addView(info,-1,px(66));
         LinearLayout actions=Mint.box(this,false);
         mode=Mint.action(this,"도보 ▾",null,false);
         mode.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Google 지도 이동 수단")
@@ -100,7 +120,7 @@ public final class DirectionsActivity extends Activity {
                 travel=new String[]{"walking","driving","transit"}[i];mode.setText(new String[]{"도보 ▾","자동차 ▾","대중교통 ▾"}[i]);
             }).show());
         actions.addView(mode,px(105),-1);actions.addView(new View(this),px(8),1);
-        launch=Mint.action(this,"Google 지도 안내","arrow",true);
+        launch=Mint.action(this,"Google 지도 열기","arrow",true);
         launch.setOnClickListener(v->openGoogle());
         actions.addView(launch,Mint.lp(0,-1,1));page.addView(actions,-1,px(52));
         walk=Mint.action(this,"안경 도보 안내","sound",false);walk.setOnClickListener(v->startWalk());
@@ -111,14 +131,82 @@ public final class DirectionsActivity extends Activity {
         credits.setLinkTextColor(Mint.MUTED);credits.setGravity(Gravity.CENTER);credits.setMovementMethod(LinkMovementMethod.getInstance());
         page.addView(credits,-1,px(34));
         setContentView(page);
-        if(map!=null)map.loadUrl("https://www.google.com/maps/@?api=1&map_action=map");
+        location.changed=this::locationChanged;
     }
     private String query(){return input.getText().toString().trim();}
     private String destination(){
         return chosen==null?query():String.format(Locale.US,"%.6f,%.6f",chosen.getLatitude(),chosen.getLongitude());
     }
+    private void showMap(String url,boolean pin){
+        previewUrl=url;
+        showingPin=pin;
+        if(map!=null)map.loadUrl(url);
+    }
     private void preview(){
-        if(map!=null)map.loadUrl("https://www.google.com/maps/search/?api=1&query="+Uri.encode(destination()));
+        cancelFix();
+        showMap(MapLinks.SEARCH+Uri.encode(destination()),false);
+    }
+    private boolean pinEnabled(){
+        return LocationControls.enabled(this) && PocketMode.prefs(this).getBoolean(LocationControls.PREVIEW,false);
+    }
+    private void cancelFix(){
+        ++fixToken;
+        locate.setEnabled(true);
+        locate.setText("내 위치");
+    }
+    private void locationChanged(){
+        cancelFix();
+        if(!pinEnabled()){
+            if(showingPin || (map!=null && map.getUrl()==null))showMap(MapLinks.HOME,false);
+            if(!tracking)hint.setText("‘내 위치’를 누르면 위치를 확인할 수 있어요.");
+        }else if(visible && !tracking)locateOnce();
+    }
+    private void requestPin(){
+        if(!LocationControls.enabled(this)){location.show();return;}
+        if(pinEnabled()){locateOnce();return;}
+        new AlertDialog.Builder(this).setTitle("지도에 내 위치 표시")
+                .setMessage("길찾기를 열거나 ‘내 위치’를 누르면 휴대폰 위치를 한 번 확인해 좌표를 Google 지도에 보내요. 상단 위치 설정에서 끌 수 있어요.")
+                .setPositiveButton("표시하기",(d,i)->{
+                    if(!LocationControls.enabled(this))return;
+                    PocketMode.prefs(this).edit().putBoolean(LocationControls.PREVIEW,true).apply();
+                    locateOnce();
+                }).setNegativeButton("나중에",(d,i)->{
+                    PocketMode.prefs(this).edit().putBoolean(LocationControls.PREVIEW,false).apply();
+                    if(map!=null && map.getUrl()==null)showMap(MapLinks.HOME,false);
+                }).setOnCancelListener(d->{
+                    if(map!=null && map.getUrl()==null)showMap(MapLinks.HOME,false);
+                }).show();
+    }
+    private void locateOnce(){
+        if(!visible || !pinEnabled())return;
+        int token=++fixToken;
+        int current=++revision;
+        locate.setEnabled(false);
+        locate.setText("확인 중");
+        if(!tracking)hint.setText("휴대폰에서 현재 위치를 확인하고 있어요.");
+        Context app=getApplicationContext();
+        boolean fine=LocationControls.fine(this);
+        new Thread(()->{
+            Location found=null;
+            try{
+                found=LocationAnswers.fix(app,fine,()->token==fixToken);
+            }catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+            catch(RuntimeException unavailable){}
+            final Location point=found;
+            main.post(()->{
+                if(!visible || token!=fixToken || isDestroyed() || isFinishing())return;
+                cancelFix();
+                if(current!=revision || !pinEnabled() || (fine && !LocationControls.fine(this)))return;
+                if(!LocationAnswers.fresh(point,fine)){
+                    if(map!=null && map.getUrl()==null)showMap(MapLinks.HOME,false);
+                    if(!tracking)hint.setText("위치를 못 찾았어요. 휴대폰 위치 설정을 확인하고 ‘내 위치’를 눌러 주세요.");
+                    return;
+                }
+                showMap(MapLinks.pin(point.getLatitude(),point.getLongitude()),true);
+                if(!tracking)hint.setText((fine?"현재 위치":"대략적 위치")+" 확인 · 정확도 약 "+
+                        Math.max(1,Math.round(point.getAccuracy()))+"m"+(chosen==null?"":" · 목적지 선택 유지"));
+            });
+        },"one-map-fix").start();
     }
     private void search(){
         String q=query();
@@ -151,14 +239,14 @@ public final class DirectionsActivity extends Activity {
     }
     private void external(Uri uri){
         try{startActivity(new Intent(Intent.ACTION_VIEW,uri).setPackage("com.google.android.apps.maps"));}
-        catch(ActivityNotFoundException missing){
+        catch(ActivityNotFoundException | SecurityException missing){
             try{startActivity(new Intent(Intent.ACTION_VIEW,uri));}
-            catch(ActivityNotFoundException noBrowser){toast("Google 지도 앱을 설치해 주세요.");}
+            catch(ActivityNotFoundException | SecurityException noBrowser){toast("Google 지도 앱을 설치해 주세요.");}
         }
     }
     private void openGoogle(){
         if(tracking){toast("안경 도보 안내를 먼저 종료해 주세요.");return;}
-        if(query().isEmpty()){external(Uri.parse("https://www.google.com/maps/@?api=1&map_action=map"));return;}
+        if(query().isEmpty()){external(Uri.parse(showingPin && pinEnabled()?previewUrl:MapLinks.HOME));return;}
         String url="https://www.google.com/maps/dir/?api=1&destination="+Uri.encode(destination())+
                 "&travelmode="+travel+("transit".equals(travel)?"":"&dir_action=navigate");
         external(Uri.parse(url));
@@ -195,11 +283,27 @@ public final class DirectionsActivity extends Activity {
         public void run(){refresh();main.postDelayed(this,1500L);}
     };
     @Override protected void onResume(){
-        super.onResume();location.refresh();if(map!=null)map.onResume();
+        super.onResume();visible=true;location.refresh();if(map!=null)map.onResume();
+        refresh();
+        if(initial){
+            initial=false;
+            if(!tracking && LocationControls.enabled(this) &&
+                    !PocketMode.prefs(this).contains(LocationControls.PREVIEW))requestPin();
+            else if(!tracking && pinEnabled())locateOnce();
+            else showMap(MapLinks.HOME,false);
+        }else if(showingPin && !pinEnabled())locationChanged();
+        else if(map!=null && map.getUrl()==null && locate.isEnabled())showMap(MapLinks.HOME,false);
         if(PocketMode.enabled(this)&&LocationControls.enabled(this))PocketMode.ensure(this);
         main.post(monitor);
     }
-    @Override protected void onPause(){main.removeCallbacks(monitor);if(map!=null)map.onPause();super.onPause();}
+    @Override protected void onPause(){
+        visible=false;
+        if(!locate.isEnabled() && !tracking)hint.setText("‘내 위치’를 눌러 다시 확인해 주세요.");
+        cancelFix();
+        main.removeCallbacks(monitor);
+        if(map!=null)map.onPause();
+        super.onPause();
+    }
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){
         super.onRequestPermissionsResult(r,p,g);
         if(r==LocationControls.PERMISSION)location.permissionResult();
