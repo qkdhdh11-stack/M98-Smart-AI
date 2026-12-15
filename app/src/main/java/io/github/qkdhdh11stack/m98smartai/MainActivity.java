@@ -20,8 +20,6 @@ import android.net.Uri;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.widget.ImageView;
-import java.io.InputStream;
-import java.io.ByteArrayOutputStream;
 import android.provider.Settings;
 import android.provider.MediaStore;
 import android.content.ContentValues;
@@ -180,6 +178,7 @@ public class MainActivity extends Activity {
     private TextView photoLibraryHeading;
     private Button photoGalleryRefresh;
     private Button photoPickerButton;
+    private boolean loadingPickedPhoto;
     private Button photoClearButton;
     private TextView diagnosticsView;
     private LinearLayout photosPanel;
@@ -1670,7 +1669,7 @@ public class MainActivity extends Activity {
         viewer.setAdjustViewBounds(true);
         viewer.setScaleType(ImageView.ScaleType.FIT_CENTER);
         new AlertDialog.Builder(this)
-                .setTitle("안경 사진 확대")
+                .setTitle("사진 확대")
                 .setView(viewer)
                 .setPositiveButton("닫기", null).show();
     }
@@ -2280,51 +2279,41 @@ public class MainActivity extends Activity {
         }
         if (requestCode != PHOTO_PICK_REQUEST || resultCode != RESULT_OK ||
                 data == null || data.getData() == null) return;
+        if (disposed || photoBusy || visionInProgress || loadingPickedPhoto) return;
         Uri uri = data.getData();
-        try {
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            try (InputStream image = getContentResolver().openInputStream(uri)) {
-                if (image == null) throw new IllegalArgumentException("사진을 열 수 없음");
-                BitmapFactory.decodeStream(image, null, bounds);
+        loadingPickedPhoto = true;
+        setPhotoBusy(false);
+        photoStatus.setTextColor(Mint.HINT);
+        photoStatus.setText("선명한 사진 준비 중…");
+        new Thread(() -> {
+            try {
+                PickedPhoto result = PickedPhoto.read(getContentResolver(),uri);
+                main.post(() -> {
+                    if (disposed || isFinishing()) { result.preview.recycle(); return; }
+                    loadingPickedPhoto = false;
+                    selectedJpeg = result.jpeg;
+                    glassesSelection = false;
+                    previewOnly = retryCapture = false;
+                    photoAnswerView.setVisibility(View.VISIBLE);
+                    photoAnswerView.setText("아래 버튼을 누르면 사진을 설명해 줄게.");
+                    photoPreview.setImageBitmap(result.preview);
+                    photoPreview.setVisibility(View.VISIBLE);
+                    photoWifiButton.setText(GET_ORIGINAL);
+                    photoAnalyzeButton.setText("이 사진 설명해 줘");
+                    photoAnalyzeButton.setVisibility(View.VISIBLE);
+                    photoStatus.setText("설명용 사진 · " + result.width + "×" + result.height);
+                    setPhotoBusy(false);
+                });
+            } catch (Exception | OutOfMemoryError unavailable) {
+                main.post(() -> {
+                    if (disposed || isFinishing()) return;
+                    loadingPickedPhoto = false;
+                    photoStatus.setText(selectedJpeg == null ? "사진을 열지 못했어. 다른 사진을 골라 줘." :
+                            "새 사진을 열지 못했어. 이전 사진이 그대로 있어.");
+                    setPhotoBusy(false);
+                });
             }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
-                throw new IllegalArgumentException("사진 형식 확인 실패");
-            int sample = 1;
-            while (bounds.outWidth / sample > 1280 || bounds.outHeight / sample > 1280)
-                sample *= 2;
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = sample;
-            Bitmap bitmap;
-            try (InputStream image = getContentResolver().openInputStream(uri)) {
-                bitmap = BitmapFactory.decodeStream(image, null, opts);
-            }
-            if (bitmap == null) throw new IllegalArgumentException("사진 디코딩 실패");
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 78, bytes);
-            byte[] converted = bytes.toByteArray();
-            if (converted.length > 1500000)
-                throw new IllegalArgumentException("이미지가 1.5MB를 넘어서 분석할 수 없음");
-            glassesSelection = false;
-            selectedJpeg = converted;
-            photoAnswerView.setVisibility(View.VISIBLE);
-            photoPreview.setImageBitmap(bitmap);
-            if (featureScreen == 4) {
-                photoPreview.setVisibility(View.VISIBLE);
-                photoAnswerView.setText("아래 버튼을 누르면 사진을 설명해 줄게.");
-            }
-            previewOnly = false;
-            retryCapture = false;
-            photoWifiButton.setText(GET_ORIGINAL);
-            photoAnalyzeButton.setText("이 사진 설명해 줘");
-            photoStatus.setTextColor(Mint.HINT);
-            photoStatus.setText("사진을 선택했어.");
-            photoAnalyzeButton.setEnabled(!visionInProgress);
-            if (featureScreen == 4) photoAnalyzeButton.setVisibility(View.VISIBLE);
-        } catch (Exception ex) {
-            log("사진 불러오기 실패: " + ex.getClass().getSimpleName() +
-                    " / " + ex.getMessage());
-        }
+        }, "picked-photo").start();
     }
 
 
@@ -2614,7 +2603,7 @@ public class MainActivity extends Activity {
         releaseHeldLink();
         byte[] captured = selectedJpeg;
         final boolean fromGlasses = glassesSelection;
-        if (captured == null || visionInProgress || previewOnly || photoBusy) {
+        if (captured == null || loadingPickedPhoto || visionInProgress || previewOnly || photoBusy) {
             log("먼저 사진을 선택하거나 안경 사진 복원을 완료해 줘.");
             return;
         }
@@ -2634,10 +2623,9 @@ public class MainActivity extends Activity {
         if (spoken != null) selectedJpeg = null;
         new Thread(() -> {
             try {
-                byte[] analysisJpeg = fromGlasses ? captured : PhotoEnhancer.prepareForAnalysis(captured);
                 if (featureScreen == 0 && visionTurn != dialogueGeneration) return;
-                String answer = fromGlasses ? visionClient.describeOriginal(analysisJpeg,prompt)
-                        : visionClient.describe(analysisJpeg, prompt);
+                String answer = fromGlasses ? visionClient.describeOriginal(captured,prompt)
+                        : visionClient.describe(captured, prompt);
                 main.post(() -> {
                     if (disposed || (featureScreen == 0 && visionTurn != dialogueGeneration)) return;
                     photoStatus.setText("설명 완료");
@@ -3734,6 +3722,7 @@ public class MainActivity extends Activity {
 
     private void setPhotoBusy(boolean busy) {
         photoBusy = busy;
+        busy = busy || loadingPickedPhoto;
         if (busy) photoStatus.setTextColor(Mint.HINT);
         photoPickerButton.setEnabled(!busy && !visionInProgress);
         photoWifiButton.setEnabled(!busy && !visionInProgress);
@@ -3745,7 +3734,7 @@ public class MainActivity extends Activity {
     private void beginPhoto(boolean capture) { beginPhoto(capture, false); }
 
     private void beginPhoto(boolean capture, boolean fromGlasses) {
-        if (photoBusy || visionInProgress || disposed || !appForeground) return;
+        if (loadingPickedPhoto || photoBusy || visionInProgress || disposed || !appForeground) return;
         if (photoSpeaking && speechOutput!=null) { speechOutput.stop(); photoAudio(false); }
         long tappedAt = android.os.SystemClock.elapsedRealtime();
         if (!isConnected || writeCharacteristic == null || !hasBluetoothPermission()) {
@@ -4102,7 +4091,7 @@ public class MainActivity extends Activity {
         if (startButton != null) startButton.setEnabled(enabled);
         if (stopButton != null) stopButton.setEnabled(enabled);
         if (photoButton != null)
-            photoButton.setEnabled(enabled && writeCharacteristic != null && !photoBusy && !visionInProgress);
+            photoButton.setEnabled(enabled && writeCharacteristic != null && !loadingPickedPhoto && !photoBusy && !visionInProgress);
         if (playButton != null) playButton.setEnabled(enabled && !micActive && !playbackInProgress
                 && opusFrames.queueSize() > 0);
         if (recognizeButton != null) recognizeButton.setEnabled(

@@ -37,8 +37,8 @@ final class GeminiVisionClient {
     }
 
     private String send(byte[] jpeg, String question, boolean original) throws Exception {
-        if (jpeg == null || jpeg.length < 20 || jpeg.length > (original ? 12_000_000 : 1_500_000))
-            throw new IllegalArgumentException("사진 크기는 1.5MB 이하 JPEG여야 합니다.");
+        if (jpeg == null || jpeg.length < 20 || jpeg.length > 12_000_000)
+            throw new IllegalArgumentException("사진은 12MB 이하 JPEG여야 합니다.");
         if ((jpeg[0] & 255) != 255 || (jpeg[1] & 255) != 216)
             throw new IllegalArgumentException("JPEG 형식이 아닙니다.");
         String key = keyStore.read();
