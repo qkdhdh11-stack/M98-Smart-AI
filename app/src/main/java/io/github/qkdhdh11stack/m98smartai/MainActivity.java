@@ -4175,6 +4175,12 @@ public class MainActivity extends Activity {
             PocketMode.ensure(this);
             return;
         }
+        // The watch form sends text over the Wear data layer. Reclaiming the glasses
+        // link here would cancel the pocket session, including any in-flight speech.
+        if (featureScreen == 3 && PocketMode.enabled(this)) {
+            PocketMode.ensure(this);
+            return;
+        }
         stopService(new Intent(this, GlassesBackgroundService.class));
         // Reclaim the BLE connection for foreground dialogue and camera commands.
         if (gatt == null && hasBluetoothPermission()) {

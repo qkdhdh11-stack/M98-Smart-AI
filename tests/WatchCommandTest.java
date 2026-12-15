@@ -16,6 +16,9 @@ public final class WatchCommandTest {
             ok(c.take(no,4000)==null);
         ok(c.take("이거 워치로 보내",150000).isEmpty());
         c.remember("이전 문장",160000);c.clear();ok(c.take("워치로 보내줘",160010).isEmpty());
+        c.remember("직전에 보낸 문장",161000);
+        ok(c.take("ㅋㅋㅋㅋ 워치로 보내줘",162000).isEmpty());
+        ok("수건 두 장 더 주세요.".equals(c.take("수건 두 장 더 주세요. 워치로 보내줘.",163000)));
         ok(WatchLanguages.CODES.length==30);
         for(int j=0;j<30;j++){
             String key=WatchLanguages.CODES[j];

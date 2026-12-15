@@ -17,6 +17,9 @@ final class DialogueTranscript {
     private static final Pattern EMPTY = Pattern.compile(
             "(?i)^(?:noise|background[ _-]?noise|no[ _-]?speech|silence|inaudible|인식실패|말소리없음|음성없음|무음|침묵|(?:타닥|딸깍){2,})[.!…]*$");
     private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]");
+    // Ignore isolated transcribed laughter, never strip characters from a real sentence.
+    private static final Pattern LAUGH_ONLY = Pattern.compile(
+            "[\\p{P}~]*[ㅋㅎᄏᄒ][\\p{P}~]*[ㅋㅎᄏᄒ][ㅋㅎᄏᄒ\\p{P}~]*");
 
     static String clean(String raw) {
         if (raw == null || raw.length() > 16000) return "";
@@ -27,7 +30,8 @@ final class DialogueTranscript {
         text = text.replaceFirst("^[,，.。…!！\\s]+", "").trim();
         if (!WORD.matcher(text).find()) return "";
         String compact = text.replaceAll("[\\s\"'‘’“”*※]", "");
-        if (EMPTY.matcher(compact).matches() || CAPTION.matcher(compact).matches()) return "";
+        if (LAUGH_ONLY.matcher(compact).matches() || EMPTY.matcher(compact).matches() ||
+                CAPTION.matcher(compact).matches()) return "";
         return text;
     }
 
