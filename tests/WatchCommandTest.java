@@ -19,6 +19,23 @@ public final class WatchCommandTest {
         c.remember("직전에 보낸 문장",161000);
         ok(c.take("ㅋㅋㅋㅋ 워치로 보내줘",162000).isEmpty());
         ok("수건 두 장 더 주세요.".equals(c.take("수건 두 장 더 주세요. 워치로 보내줘.",163000)));
+        String towel = "수건 두 장 더 주세요.";
+        for(String end : new String[]{"워치로 보내줘", "이거 워치로 보내줘", "워치로, 보내 줘.",
+                "이거. 워치로 보내줘.", "이거… 워치로 보내줘", "이 거, 워 치 로 보 내 줘!",
+                "이거。Watch로 보내줘", "이거워치로보내줘", "워치로보내줘"}) {
+            c.clear();
+            ok(c.take(end,163001).isEmpty());
+            c.remember(towel,163010);
+            ok(towel.equals(c.take(end,163011)));
+            c.remember("이전 말",163012);
+            ok(towel.equals(c.take(towel+" "+end,163013)));
+            ok(c.take(end,283014).isEmpty());
+        }
+        for (String no : new String[]{"이거 워치로 보내지 마.", "어찌로, 보내줘", "이거 워치로",
+                "워치로 보내줘 라고 했어", "이거 워치로 보내줘. 아니 취소", "stopwatch로 보내줘"}) {
+            c.remember(towel,163020);
+            ok(c.take(no,163021)==null);
+        }
         for (String fragment : new String[]{"아","아아…","어.","음!","으"}) ok(WatchCommand.filler(fragment));
         for (String real : new String[]{"아이스커피","아, 맞아","네","응","수건 두 장 더 주세요."})
             ok(!WatchCommand.filler(real));
