@@ -68,6 +68,7 @@ final class WatchArrival {
                     .setContentTitle("번역이 도착했어요")
                     .setContentText("눌러서 최신 번역 보기")
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setTimeoutAfter(WatchTileCard.DISPLAY_MS)
                     .setLocalOnly(true).setAutoCancel(true).setContentIntent(tap).build();
             manager.notify(NOTIFICATION,alert);
         } catch (RuntimeException unavailable) {

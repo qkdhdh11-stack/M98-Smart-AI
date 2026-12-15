@@ -23,19 +23,61 @@ public final class WatchSpeechService extends WearableListenerService {
     public static final String KEY_VIBRATE = "vibrate_on_receive";
     private static final String TAG = "AIWatchSpeech";
 
-    // One snapshot for the tile and reader. Give an existing pre-update translation
-    // a private ID once, so its speech button also works immediately after an upgrade.
-    static synchronized Map<String,?> latest(Context context) {
-        SharedPreferences data = context.getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (data.contains(KEY_TEXT) && !data.contains(KEY_ID))
-            data.edit().putString(KEY_ID, UUID.randomUUID().toString()).apply();
-        return data.getAll();
+    private static final String RECEIVED = "translation_received", ELAPSED = "translation_elapsed";
+    private static final android.os.Handler TIMER = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static Runnable cleanup;
+
+    static long remaining(Map<String,?> snapshot) {
+        Object wall=snapshot.get(RECEIVED), elapsed=snapshot.get(ELAPSED);
+        if (!(wall instanceof Long) || !(elapsed instanceof Long)) return 0;
+        return WatchTileCard.remaining((Long)wall,(Long)elapsed,System.currentTimeMillis(),
+                android.os.SystemClock.elapsedRealtime());
     }
 
+    // Expiry is absolute. A swipe, app restart or speech tap cannot renew it.
+    static synchronized Map<String,?> latest(Context context) {
+        SharedPreferences data=context.getSharedPreferences(PREFS,MODE_PRIVATE);
+        Map<String,?> snapshot=data.getAll();
+        if (snapshot.containsKey(KEY_TEXT)) {
+            long left=remaining(snapshot);
+            if (left==0 || !snapshot.containsKey(KEY_ID)) {
+                erase(data);
+                return data.getAll();
+            }
+            if (cleanup==null) schedule(context,(String)snapshot.get(KEY_ID),left);
+        }
+        return snapshot;
+    }
+
+    private static void erase(SharedPreferences data) {
+        if (cleanup!=null) TIMER.removeCallbacks(cleanup);
+        cleanup=null;
+        data.edit().remove(KEY_TEXT).remove(KEY_LANG).remove(KEY_ID)
+                .remove(RECEIVED).remove(ELAPSED).apply();
+    }
+
+    private static void schedule(Context context,String id,long delay) {
+        Context app=context.getApplicationContext();
+        if (cleanup!=null) TIMER.removeCallbacks(cleanup);
+        cleanup=()->expire(app,id);
+        TIMER.postDelayed(cleanup,delay);
+    }
+    private static synchronized void expire(Context context,String id) {
+        SharedPreferences data=context.getSharedPreferences(PREFS,MODE_PRIVATE);
+        if (!id.equals(data.getString(KEY_ID,null))) return;
+        long left=remaining(data.getAll());
+        if (left>0) { schedule(context,id,left); return; }
+        erase(data);
+        WatchArrival.clear(context);
+        AiTranslationTileService.refresh(context);
+    }
     private static synchronized void save(Context context, String text, String lang) {
+        String id=UUID.randomUUID().toString();
         context.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putString(KEY_TEXT, text).putString(KEY_LANG, lang)
-                .putString(KEY_ID, UUID.randomUUID().toString()).apply();
+                .putString(KEY_TEXT, text).putString(KEY_LANG, lang).putString(KEY_ID,id)
+                .putLong(RECEIVED,System.currentTimeMillis())
+                .putLong(ELAPSED,android.os.SystemClock.elapsedRealtime()).apply();
+        schedule(context,id,WatchTileCard.DISPLAY_MS);
     }
 
     /** New languages use a receipt. The battery request and five original languages are unchanged. */

@@ -22,6 +22,7 @@ public final class WatchActivity extends Activity {
     private FrameLayout face;
     private WatchRoute route;
     private boolean showTranslation;
+    private final Runnable resetTranslation=()->{ if (this.visible) showLatest(); };
     private final Runnable expiry=()->routeChanged();
     private void routeChanged(){
         ui.removeCallbacks(expiry);
@@ -165,6 +166,10 @@ public final class WatchActivity extends Activity {
     private void toggleSpeech() {
         if (utterance != null || pending) { halt(); return; }
         if (text.isEmpty() || !visible || WatchLayout.locale(code) == null) return;
+        if (!java.util.Objects.equals(translationId,WatchSpeechService.latest(this).get(WatchSpeechService.KEY_ID))) {
+            showLatest();
+            return;
+        }
         pending = true;
         controls();
         if (ready) speak();
@@ -193,32 +198,38 @@ public final class WatchActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        showLatest();
         if (route.getVisibility() != View.VISIBLE) WatchArrival.clear(this);
     }
     private void refreshHeader() {
         boolean vibrate=data.getBoolean(WatchSpeechService.KEY_VIBRATE,false);
-        String name=WatchLayout.label(code);
+        String name=text.isEmpty()?"번역 대기 중":WatchLayout.label(code);
         language.setText(name+(vibrate?"  •":""));
         language.setContentDescription(name+", 화면 켜짐 상태의 번역 진동 "+(vibrate?"켜짐":"꺼짐")+", 눌러서 변경");
     }
     private void controls() {
         boolean busy=pending||utterance!=null;
         boolean have=!text.isEmpty() && WatchLayout.locale(code)!=null;
-        play.setEnabled(have);
-        play.setText(pending?"준비 중":busy?"읽는 중":"말하기");
+        play.setEnabled(have || busy);
+        play.setText(pending?"준비 중":busy?"멈추기":"말하기");
         play.setContentDescription(busy?"현지어 읽기 멈추기":"화면의 현지어 문장 말하기");
         play.setTextColor(!have?0xffafc2cb:busy?ACCENT:INK);
         play.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x50ffffff),
                 bg(!have?0xff1a2b34:busy?0xff21443f:ACCENT),bg(LIGHT)));
     }
     private void showLatest() {
+        ui.removeCallbacks(resetTranslation);
         Map<String,?> latest=WatchSpeechService.latest(this);
+        if (visible && latest.containsKey(WatchSpeechService.KEY_TEXT))
+            ui.postDelayed(resetTranslation,WatchSpeechService.remaining(latest));
         String id=(String)latest.get(WatchSpeechService.KEY_ID);
         String next=latest.get(WatchSpeechService.KEY_TEXT) instanceof String ?
                 (String)latest.get(WatchSpeechService.KEY_TEXT):"";
         String lang=latest.get(WatchSpeechService.KEY_LANG) instanceof String ?
                 (String)latest.get(WatchSpeechService.KEY_LANG):"";
-        if(!next.equals(text)||!lang.equals(code)||!java.util.Objects.equals(translationId,id))halt();
+        // Clear the display without cutting off speech the user already started.
+        if((!next.equals(text)||!lang.equals(code)||!java.util.Objects.equals(translationId,id))
+                && !(next.isEmpty() && utterance!=null)) halt();
         text=next;code=lang;translationId=id;
         refreshHeader();
         Locale locale=WatchLayout.locale(code);
@@ -270,7 +281,7 @@ public final class WatchActivity extends Activity {
     private void speak() {
         if(!visible||!pending||!ready||tts==null)return;
         // The reader may have been waiting for the voice engine while a new message arrived.
-        if (!java.util.Objects.equals(translationId,data.getString(WatchSpeechService.KEY_ID,null))) {
+        if (!java.util.Objects.equals(translationId,WatchSpeechService.latest(this).get(WatchSpeechService.KEY_ID))) {
             halt();
             showLatest();
             return;

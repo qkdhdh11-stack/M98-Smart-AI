@@ -37,8 +37,7 @@ final class TileVoice {
         });
     }
     private boolean current() {
-        return id.equals(app.getSharedPreferences(WatchSpeechService.PREFS,Context.MODE_PRIVATE)
-                .getString(WatchSpeechService.KEY_ID,null));
+        return id.equals(WatchSpeechService.latest(app).get(WatchSpeechService.KEY_ID));
     }
     static void start(Context context, String id) {
         if (id == null || id.isEmpty() || playing(id)) return;

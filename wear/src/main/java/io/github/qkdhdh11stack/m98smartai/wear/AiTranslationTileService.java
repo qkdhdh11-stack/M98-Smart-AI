@@ -19,7 +19,7 @@ import java.util.Map;
 
 /** A glanceable copy of the last translation. No network, microphone or TTS on swipe. */
 public final class AiTranslationTileService extends TileService {
-    private static final String RES_VERSION = "3";
+    private static final String RES_VERSION = "4";
     private static final String SEQUENCE = "tile_tap_sequence";
     private static final int MINT = 0xff64e8c5, LIGHT = 0xfff4fafc, INK = 0xff0b302b;
 
@@ -118,11 +118,23 @@ public final class AiTranslationTileService extends TileService {
                 default: break;
             }
         }
+        // The renderer has a waiting layout even if this process sleeps or exits.
+        long now=System.currentTimeMillis();
+        long left=WatchSpeechService.remaining(latest);
+        TimelineBuilders.Timeline.Builder timeline=new TimelineBuilders.Timeline.Builder();
+        WatchTileCard waiting=new WatchTileCard(null,null,null,card.route,card.diameter,card.diameter);
+        timeline.addTimelineEntry(new TimelineBuilders.TimelineEntry.Builder()
+                .setLayout(new LayoutElementBuilders.Layout.Builder().setRoot(layout(waiting,false,sequence)).build())
+                .build());
+        if (id!=null && left>0) {
+            timeline.addTimelineEntry(new TimelineBuilders.TimelineEntry.Builder()
+                    .setValidity(new TimelineBuilders.TimeInterval.Builder()
+                            .setStartMillis(now).setEndMillis(now+left).build())
+                    .setLayout(new LayoutElementBuilders.Layout.Builder()
+                            .setRoot(layout(card,TileVoice.playing(id),sequence)).build()).build());
+        }
         TileBuilders.Tile.Builder tile = new TileBuilders.Tile.Builder().setResourcesVersion(RES_VERSION)
-                .setTileTimeline(new TimelineBuilders.Timeline.Builder()
-                        .addTimelineEntry(new TimelineBuilders.TimelineEntry.Builder()
-                                .setLayout(new LayoutElementBuilders.Layout.Builder().setRoot(layout(card,TileVoice.playing(id),sequence)).build())
-                                .build()).build());
+                .setTileTimeline(timeline.build());
         // A lost end-of-route packet should not leave a permanent navigation control.
         if (card.route) tile.setFreshnessIntervalMillis(WatchRoute.LIFETIME_MS);
         return Futures.immediateFuture(tile.build());
