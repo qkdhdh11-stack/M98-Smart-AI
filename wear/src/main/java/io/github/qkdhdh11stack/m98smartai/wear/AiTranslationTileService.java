@@ -19,7 +19,8 @@ import java.util.Map;
 
 /** A glanceable copy of the last translation. No network, microphone or TTS on swipe. */
 public final class AiTranslationTileService extends TileService {
-    private static final String RES_VERSION = "2";
+    private static final String RES_VERSION = "3";
+    private static final String SEQUENCE = "tile_tap_sequence";
     private static final int MINT = 0xff64e8c5, LIGHT = 0xfff4fafc, INK = 0xff0b302b;
 
     static void refresh(Context context) {
@@ -31,14 +32,10 @@ public final class AiTranslationTileService extends TileService {
         }
     }
 
-    private ModifiersBuilders.Modifiers.Builder tap(String key, String action, String hint) {
-        ActionBuilders.AndroidActivity target = new ActionBuilders.AndroidActivity.Builder()
-                .setPackageName(getPackageName()).setClassName(WatchActivity.class.getName())
-                .addKeyToExtraMapping(WatchTileCard.EXTRA, ActionBuilders.stringExtra(action)).build();
+    private ModifiersBuilders.Modifiers.Builder tap(String key, String hint) {
         return new ModifiersBuilders.Modifiers.Builder()
                 .setClickable(new ModifiersBuilders.Clickable.Builder().setId(key)
-                        .setOnClick(new ActionBuilders.LaunchAction.Builder().setAndroidActivity(target).build())
-                        .build())
+                        .setOnClick(new ActionBuilders.LoadAction.Builder().build()).build())
                 .setSemantics(new ModifiersBuilders.Semantics.Builder().setContentDescription(hint).build());
     }
 
@@ -56,35 +53,34 @@ public final class AiTranslationTileService extends TileService {
                 .setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER).setVerticalAlignment(VERTICAL_ALIGN_CENTER);
     }
 
-    private Box button(WatchTileCard card, boolean speech) {
-        String name = speech ? "말하기" : "경로";
+    private Box button(WatchTileCard card, boolean speech, boolean busy, long sequence) {
+        String name = speech ? (busy ? "멈추기" : "말하기") : "경로";
         ModifiersBuilders.Background bg = new ModifiersBuilders.Background.Builder()
                 .setColor(argb(speech ? MINT : 0xff1b3936))
                 .setCorner(new ModifiersBuilders.Corner.Builder().setRadius(dp(card.buttonHeight / 2)).build())
                 .build();
         return box(card.buttonWidth, card.buttonHeight)
-                .setModifiers(tap(speech ? "speak" : "route", speech ? card.play : WatchTileCard.ROUTE,
-                        speech ? "이 번역 말하기" : "도보 경로 보기").setBackground(bg).build())
+                .setModifiers(tap(card.buttonId(speech,busy,sequence),
+                        speech ? "이 번역 " + name : "현재 길안내 확인").setBackground(bg).build())
                 .addContent(label(name, speech ? INK : MINT, 1, 16, 14, 12, 11)).build();
     }
 
-    private LayoutElement layout(WatchTileCard card) {
+    private LayoutElement layout(WatchTileCard card, boolean busy, long sequence) {
         float d = card.diameter;
         Column.Builder column = new Column.Builder().setWidth(dp(d)).setHeight(dp(d))
                 .setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER)
                 .addContent(new Spacer.Builder().setHeight(dp(.115f*d)).build())
                 .addContent(box(.58f*d, .11f*d).addContent(label(card.title,MINT,1,14,12,10)).build())
                 .addContent(box(.79f*d, .375f*d)
-                        .setModifiers(tap("translation", WatchTileCard.READ, card.body + ", 전체 보기").build())
                         .addContent(label(card.body,LIGHT,3,24,22,20,18,16,15,14)).build())
                 .addContent(new Spacer.Builder().setHeight(dp(.01f*d)).build());
         if (card.play != null || card.route) {
             Row.Builder row = new Row.Builder().setWidth(wrap()).setHeight(dp(card.buttonHeight))
                     .setVerticalAlignment(VERTICAL_ALIGN_CENTER);
-            if (card.play != null) row.addContent(button(card,true));
+            if (card.play != null) row.addContent(button(card,true,busy,sequence));
             if (card.route) {
                 if (card.play != null) row.addContent(new Spacer.Builder().setWidth(dp(.03f*d)).build());
-                row.addContent(button(card,false));
+                row.addContent(button(card,false,busy,sequence));
             }
             column.addContent(row.build());
         }
@@ -101,10 +97,31 @@ public final class AiTranslationTileService extends TileService {
                 (String)latest.get(WatchSpeechService.KEY_LANG), (String)latest.get(WatchSpeechService.KEY_ID),
                 WatchRoute.current() != null, request.getDeviceConfiguration().getScreenWidthDp(),
                 request.getDeviceConfiguration().getScreenHeightDp());
+        String id = (String)latest.get(WatchSpeechService.KEY_ID);
+        android.content.SharedPreferences data = getSharedPreferences(WatchSpeechService.PREFS,MODE_PRIVATE);
+        long sequence = data.getLong(SEQUENCE,0L);
+        String key = request.getCurrentState().getLastClickableId();
+        WatchTileCard.Tap pressed = card.tap(key,TileVoice.playing(id),sequence);
+        if (pressed != WatchTileCard.Tap.NONE) {
+            data.edit().putLong(SEQUENCE,++sequence).apply();
+            switch (pressed) {
+                case STOP: TileVoice.stop(); break;
+                case PLAY:
+                    WatchArrival.clear(this);
+                    TileVoice.start(this,id);
+                    break;
+                case DIRECTION:
+                    WatchRoute.Frame route = WatchRoute.current();
+                    if (route != null) android.widget.Toast.makeText(getApplicationContext(),
+                            route.hint,android.widget.Toast.LENGTH_LONG).show();
+                    break;
+                default: break;
+            }
+        }
         TileBuilders.Tile.Builder tile = new TileBuilders.Tile.Builder().setResourcesVersion(RES_VERSION)
                 .setTileTimeline(new TimelineBuilders.Timeline.Builder()
                         .addTimelineEntry(new TimelineBuilders.TimelineEntry.Builder()
-                                .setLayout(new LayoutElementBuilders.Layout.Builder().setRoot(layout(card)).build())
+                                .setLayout(new LayoutElementBuilders.Layout.Builder().setRoot(layout(card,TileVoice.playing(id),sequence)).build())
                                 .build()).build());
         // A lost end-of-route packet should not leave a permanent navigation control.
         if (card.route) tile.setFreshnessIntervalMillis(WatchRoute.LIFETIME_MS);

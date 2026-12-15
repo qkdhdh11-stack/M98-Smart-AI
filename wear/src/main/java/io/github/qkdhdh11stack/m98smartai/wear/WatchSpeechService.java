@@ -4,8 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import io.github.qkdhdh11stack.m98smartai.WatchLanguages;
 import android.content.Intent;
-import android.os.Vibrator;
-import android.os.VibrationEffect;
 import android.util.Log;
 import com.google.android.gms.wearable.MessageEvent;
 import com.google.android.gms.wearable.WearableListenerService;
@@ -94,19 +92,12 @@ public final class WatchSpeechService extends WearableListenerService {
                 throw new IllegalArgumentException("빈 번역 또는 길이 제한");
             if (WatchLayout.locale(lang)==null) throw new IllegalArgumentException("지원되지 않는 언어");
             save(this, text, lang);
+            TileVoice.translated();
             Intent update = new Intent(ACTION_TRANSLATION_UPDATED);
             update.setPackage(getPackageName());
             sendBroadcast(update);
             AiTranslationTileService.refresh(this);
-            if (getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_VIBRATE, false)) {
-                Vibrator motor = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-                if (motor != null && motor.hasVibrator()) {
-                    if (android.os.Build.VERSION.SDK_INT >= 26)
-                        motor.vibrate(VibrationEffect.createOneShot(100,
-                                VibrationEffect.DEFAULT_AMPLITUDE));
-                    else motor.vibrate(100);
-                }
-            }
+            WatchArrival.received(this);
             return true;
         } catch (Exception e) {
             Log.w(TAG, "Invalid translation message");

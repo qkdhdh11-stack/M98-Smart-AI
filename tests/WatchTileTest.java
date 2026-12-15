@@ -18,8 +18,20 @@ public final class WatchTileTest {
         check(first.body.equals(value) && first.title.equals("일본어"), "Japanese shown directly");
         check(WatchTileCard.canPlay(first.play,"v1") && !first.play.contains(value), "read current");
         check(!WatchTileCard.canPlay(first.play,"v2"), "a newer message arrived");
-        for (String other : new String[]{null, "", "play:", "v1", WatchTileCard.READ, WatchTileCard.ROUTE})
+        for (String other : new String[]{null, "", "play:", "v1", "read", "route"})
             check(!WatchTileCard.canPlay(other,"v1"), "only explicit speech");
+        String start = first.buttonId(true,false,0);
+        String stop = first.buttonId(true,true,1);
+        check(first.tap(start,false,0) == WatchTileCard.Tap.PLAY, "inline speech");
+        check(first.tap(start,true,1) == WatchTileCard.Tap.NONE, "replayed request");
+        check(first.tap(start,false,1) == WatchTileCard.Tap.NONE, "completion refresh");
+        check(first.tap(stop,true,1) == WatchTileCard.Tap.STOP, "same button stops speech");
+        check(first.tap(stop,false,2) == WatchTileCard.Tap.NONE, "late stop");
+        check(first.tap("",false,0) == WatchTileCard.Tap.NONE, "no speech on swipe");
+        check(empty.tap(start,false,0) == WatchTileCard.Tap.NONE, "empty card");
+        WatchTileCard second = new WatchTileCard("Bonjour","fr","v2",true,192,192);
+        check(second.tap(start,false,0) == WatchTileCard.Tap.NONE, "stale translation");
+        check(second.tap(second.buttonId(false,false,1),false,1) == WatchTileCard.Tap.DIRECTION,"route hint");
         String longValue = "あ".repeat(1600);
         check(new WatchTileCard(longValue,"ja","v2",true,192,192).body.equals(longValue), "keep full text");
         for (int d=180;d<=640;d++) for(boolean walking:new boolean[]{false,true}) {

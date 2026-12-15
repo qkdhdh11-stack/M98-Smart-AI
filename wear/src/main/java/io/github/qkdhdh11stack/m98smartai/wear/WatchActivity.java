@@ -40,7 +40,8 @@ public final class WatchActivity extends Activity {
     private ScrollView scroller;
     private Button play;
     private String code="",text="",utterance;
-    private String tileAction, translationId;
+    private String translationId;
+    private boolean openLatest;
     private boolean pending,ready,visible;
     private int epoch;
     private TextToSpeech tts;
@@ -89,7 +90,7 @@ public final class WatchActivity extends Activity {
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        if (state == null) tileAction = takeTileAction(getIntent());
+        openLatest = fromNotification(getIntent());
         getWindow().setDecorFitsSystemWindows(false);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         data=getSharedPreferences(WatchSpeechService.PREFS,MODE_PRIVATE);
@@ -107,7 +108,7 @@ public final class WatchActivity extends Activity {
             boolean next=!data.getBoolean(WatchSpeechService.KEY_VIBRATE,false);
             data.edit().putBoolean(WatchSpeechService.KEY_VIBRATE,next).apply();
             refreshHeader();
-            toast(next?"번역 도착 진동 켬":"번역 도착 진동 끔");
+            toast(next?"화면 켜짐 상태의 번역 진동 켬":"화면 켜짐 상태의 번역 진동 끔");
         });
         face.addView(language);
         scroller=new ScrollView(this);
@@ -159,6 +160,7 @@ public final class WatchActivity extends Activity {
             if(r-l!=pr-pl||b-t!=pb-pt)fit();
         });
         setContentView(face);
+        WatchArrival.askOnce(this);
     }
     private void toggleSpeech() {
         if (utterance != null || pending) { halt(); return; }
@@ -169,45 +171,35 @@ public final class WatchActivity extends Activity {
         else if (tts == null) initSpeech();
     }
 
-    private static String takeTileAction(Intent intent) {
-        if (intent == null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0)
-            return null;
-        String action = intent.getStringExtra(WatchTileCard.EXTRA);
-        intent.removeExtra(WatchTileCard.EXTRA);
-        return action;
+    private static boolean fromNotification(Intent intent) {
+        return intent != null && WatchArrival.OPEN.equals(intent.getAction());
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        tileAction = takeTileAction(intent);
+        setIntent(intent);
+        openLatest = fromNotification(intent);
         if (visible) displayLatest();
     }
 
     private void displayLatest() {
-        String action = tileAction;
-        tileAction = null;
+        if (openLatest) {
+            showTranslation = true;
+            openLatest = false;
+        }
         showLatest();
-        if (action != null) {
-            boolean routeTap = WatchTileCard.ROUTE.equals(action);
-            showTranslation = !routeTap;
-            if (routeTap && WatchRoute.current() == null) {
-                toast("진행 중인 도보 안내가 없어요.");
-                AiTranslationTileService.refresh(this);
-            }
-        }
         routeChanged();
-        if (WatchTileCard.canPlay(action, translationId)) {
-            if (!pending && utterance == null) toggleSpeech();
-        } else if (action != null && action.startsWith("play:")) {
-            toast("번역이 바뀌었어요. 확인 후 말하기를 눌러 주세요.");
-            AiTranslationTileService.refresh(this);
-        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (route.getVisibility() != View.VISIBLE) WatchArrival.clear(this);
     }
     private void refreshHeader() {
         boolean vibrate=data.getBoolean(WatchSpeechService.KEY_VIBRATE,false);
         String name=WatchLayout.label(code);
         language.setText(name+(vibrate?"  •":""));
-        language.setContentDescription(name+", 번역 도착 진동 "+(vibrate?"켜짐":"꺼짐")+", 눌러서 변경");
+        language.setContentDescription(name+", 화면 켜짐 상태의 번역 진동 "+(vibrate?"켜짐":"꺼짐")+", 눌러서 변경");
     }
     private void controls() {
         boolean busy=pending||utterance!=null;
@@ -316,6 +308,7 @@ public final class WatchActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         visible=true;
+        TileVoice.stop();
         IntentFilter filter=new IntentFilter(WatchSpeechService.ACTION_TRANSLATION_UPDATED);
         filter.addAction(WatchRoute.UPDATED);
         if(Build.VERSION.SDK_INT>=33)registerReceiver(update,filter,Context.RECEIVER_NOT_EXPORTED);

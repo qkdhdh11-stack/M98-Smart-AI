@@ -2,8 +2,6 @@ package io.github.qkdhdh11stack.m98smartai.wear;
 
 /** The tile and the reader must agree on which translation the user tapped. */
 final class WatchTileCard {
-    static final String EXTRA = "io.github.qkdhdh11stack.m98smartai.wear.TILE";
-    static final String READ = "read", ROUTE = "route";
     private static final String PLAY = "play:";
     final String title, body, play;
     final boolean route;
@@ -21,6 +19,21 @@ final class WatchTileCard {
         boolean pair = route && play != null;
         buttonWidth = diameter * (pair ? .31f : .54f);
         buttonHeight = Math.max(Math.min(48f, diameter * .267f), diameter * .23f);
+    }
+
+    // Wear can repeat the last click during a refresh. Bind each action to one
+    // translation and sequence number, including across tile service recreation.
+    String buttonId(boolean speech, boolean busy, long sequence) {
+        if (speech && play == null || !speech && !route) return "";
+        return (speech ? (busy ? "stop/" : "start/") : "route/") +
+                (play == null ? "empty" : play) + "/" + sequence;
+    }
+    enum Tap { NONE, PLAY, STOP, DIRECTION }
+    Tap tap(String key, boolean busy, long sequence) {
+        if (key == null || key.isEmpty()) return Tap.NONE;
+        if (key.equals(buttonId(true,busy,sequence))) return busy ? Tap.STOP : Tap.PLAY;
+        if (key.equals(buttonId(false,busy,sequence))) return Tap.DIRECTION;
+        return Tap.NONE;
     }
 
     static boolean canPlay(String action, String currentId) {

@@ -366,6 +366,24 @@ final class PocketSession {
             if (wake.invoked) begin(true,false);
             return;
         }
+        // An incidental sound in the 2.5 s reply window is not a new sentence.
+        // End that window without replacing the previous question or reopening the mic.
+        if (WatchCommand.filler(q)) {
+            if (!followUp) {
+                watch.clear();
+                question = "문장을 제대로 듣지 못했어.";
+                answer = "워치로 보내지 않았어. 안경 버튼을 누르고 문장과 전송 명령을 이어서 말해 줘.";
+            }
+            idle(READY);
+            return;
+        }
+        if (WatchCommand.unclear(q)) {
+            watch.clear();
+            question = q;
+            answer = "보낼 곳을 알아듣지 못해 전송하지 않았어. 문장부터 다시 말하고 끝에 ‘워치로 보내줘’라고 해 줘.";
+            idle(READY);
+            return;
+        }
         String requested=watch.take(q,now());
         boolean sendWatch=requested!=null;
         if (sendWatch && requested.isEmpty()) { speak("먼저 보낼 말을 해 줘."); return; }
@@ -440,6 +458,7 @@ final class PocketSession {
                     if(local==null && (!Travel.online(context,false) || !activeClient.hasKey())){
                         ui.post(()->{
                             if(!valid(token))return;
+                            answer="전송 명령을 듣지 못했어. 위 문장이 맞으면 ‘워치로 보내줘’라고 말해 줘.";
                             idle("보낼 말 확인 · ‘워치로 보내줘’");
                             if(enabled(context)&&bluetoothAudio())begin(true,false);
                         });

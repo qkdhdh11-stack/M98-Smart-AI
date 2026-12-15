@@ -19,6 +19,15 @@ public final class WatchCommandTest {
         c.remember("직전에 보낸 문장",161000);
         ok(c.take("ㅋㅋㅋㅋ 워치로 보내줘",162000).isEmpty());
         ok("수건 두 장 더 주세요.".equals(c.take("수건 두 장 더 주세요. 워치로 보내줘.",163000)));
+        for (String fragment : new String[]{"아","아아…","어.","음!","으"}) ok(WatchCommand.filler(fragment));
+        for (String real : new String[]{"아이스커피","아, 맞아","네","응","수건 두 장 더 주세요."})
+            ok(!WatchCommand.filler(real));
+        c.remember("이전 문장",164000);
+        ok(WatchCommand.unclear("안녕하세요 어찌로 보내줘."));
+        ok(c.take("안녕하세요 어찌로 보내줘.",165000)==null);
+        ok(c.take("시계로 보내줘",165050).isEmpty());
+        ok(c.take("아 워치로 보내줘",165100).isEmpty());
+        ok("아이스커피 주세요.".equals(c.take("아이스커피 주세요. 시계로 보내 줘.",165200)));
         ok(WatchLanguages.CODES.length==30);
         for(int j=0;j<30;j++){
             String key=WatchLanguages.CODES[j];
