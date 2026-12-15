@@ -161,6 +161,11 @@ final class Mint {
                 if (!signals.isEmpty()) sheet.addView(text(a,signals,13,HINT,false),gap(a,-1,-2,0,7));
             }
         }
+        String timing=PocketMode.replyTiming();
+        if (!timing.isEmpty()) {
+            sheet.addView(label(a,"wave","최근 음성 답변 시간",GREEN),gap(a,-1,-2,0,17));
+            sheet.addView(text(a,timing,14,TEXT,false),gap(a,-1,-2,0,5));
+        }
         Button exit=action(a,"닫기","check",true);
         sheet.addView(exit,gap(a,-1,dp(a,50),0,18));
         ScrollView scroll=new ScrollView(a);

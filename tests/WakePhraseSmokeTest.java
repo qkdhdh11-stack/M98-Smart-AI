@@ -52,6 +52,12 @@ public final class WakePhraseSmokeTest {
         yes(OfflineQuickAnswer.answer("안경 배터리", 84).contains("84퍼센트"), "battery response");
         yes(OfflineQuickAnswer.answer("안경 배터리", -1).contains("받지 못했어"), "unknown battery");
         yes(OfflineQuickAnswer.answer("오늘 날씨", -1) == null, "never invent current weather");
+        for (String q : new String[]{"오늘 며칠이야?", "오늘이 며칠이지", "오늘은 몇 월 며칠이야?",
+                "오늘 몇 일이야", "오늘 날짜가 뭐야?", "오늘 날짜를 알려줘", "오늘 무슨 요일이야?"}) {
+            yes(OfflineQuickAnswer.answer(q,-1).startsWith("오늘은 "), q);
+        }
+        for (String q : new String[]{"오늘 며칠이야 영어로 번역해 줘", "오늘 날씨는?", "오늘 날짜를 워치로 보내줘"})
+            yes(OfflineQuickAnswer.answer(q,-1)==null,q);
         StringBuilder all = new StringBuilder();
         for (int i=1; i<=30; i++) all.append(i).append(i==30 ? "." : ". ");
         for (String request : new String[]{"1부터 30까지 천천히 세어 줘.", "일 부터 삼십 까지 천천히 세 줘!",

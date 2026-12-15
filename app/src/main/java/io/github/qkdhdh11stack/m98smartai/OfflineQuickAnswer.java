@@ -21,6 +21,9 @@ final class OfflineQuickAnswer {
             "(?:줘요?|주세요|줄래요?)?");
     private static final Pattern CLOCK = Pattern.compile(
             "(?:(?:지금|현재)?몇시(?:야|지|예요|에요|인지알려줘|인가요|니|죠)?|(?:지금|현재)?시간(?:을)?알려줘|현재시간)");
+    private static final Pattern DATE = Pattern.compile(
+            "오늘(?:은|이)?(?:(?:몇월)?(?:며칠|몇일|무슨요일)(?:이야|이지|인가요|이에요|이니|인지알려줘)?"+
+            "|날짜(?:(?:를)?알려줘|(?:가|는)?뭐야|가어떻게돼)?)");
 
     private static String compact(String text) {
         return text==null ? "" : text.replaceAll("[?!！？。.,…\\s]","");
@@ -91,8 +94,7 @@ final class OfflineQuickAnswer {
             return "지금은 " +
                 new SimpleDateFormat("a h시 m분", Locale.KOREA).format(new Date()) + "이야.";
         }
-        if (text.equals("오늘며칠이야") || text.equals("오늘날짜") ||
-                text.equals("오늘날짜알려줘") || text.equals("오늘무슨요일이야")) {
+        if (DATE.matcher(text).matches()) {
             return "오늘은 " +
                 new SimpleDateFormat("yyyy년 M월 d일 EEEE", Locale.KOREA).format(new Date()) + "이야.";
         }

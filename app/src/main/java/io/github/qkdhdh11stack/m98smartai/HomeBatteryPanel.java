@@ -118,14 +118,21 @@ final class HomeBatteryPanel {
         if (!allowed()) state = "권한 확인";
         else if (mac.isEmpty()) state = "연결 안 됨";
         else if (!keep) state = "자동 연결 꺼짐";
-        else if (linked) state = "연결됨";
-        else if ("연결됨".equals(state)) state = "연결 확인 중";
+        else if (linked) state = GlassesBackgroundService.hasOutput(mac) ? "연결됨" : GlassesReconnect.AUDIO_WAIT;
+        else if ("연결됨".equals(state) || GlassesReconnect.AUDIO_WAIT.equals(state)) state = "연결 확인 중";
         boolean same = !mac.isEmpty() && mac.equalsIgnoreCase(prefs.getString(DevicePower.OWNER, mac));
         int level = same ? prefs.getInt(DevicePower.PERCENT, -1) : -1;
         long time = prefs.getLong(DevicePower.TIME, 0L);
-        if (linked && !PowerReadings.usable(level, time, now)) state = "연결됨 · 잔량 대기";
+        boolean waiting = linked && !GlassesBackgroundService.hasOutput(mac);
+        if (linked && !waiting && !PowerReadings.usable(level, time, now)) state = "연결됨 · 잔량 대기";
         connection.setText("●  "+state);
-        connection.setTextColor(linked ? Mint.GREEN : Mint.HINT);
+        connection.setTextColor(waiting ? WARNING : linked ? Mint.GREEN : Mint.HINT);
+        connection.setOnClickListener(waiting ? v -> {
+            try { home.startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)); }
+            catch (android.content.ActivityNotFoundException ignored) { }
+        } : null);
+        connection.setClickable(waiting);
+        connection.setContentDescription(waiting ? state+" · 블루투스 설정 열기" : state);
         glasses.set(state, linked, level, time, linked && now - time < 300_000L, now);
 
         String storedId = prefs.getString(DevicePower.WATCH_ID, "");

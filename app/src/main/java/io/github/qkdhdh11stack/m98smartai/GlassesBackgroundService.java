@@ -18,6 +18,9 @@ import android.bluetooth.BluetoothProfile;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -53,7 +56,18 @@ public final class GlassesBackgroundService extends Service implements PocketSes
     private int attempt;
     private String address;
     private int connectionGeneration;
-    private static final long MAX_RETRY_MS = 5 * 60_000L;
+    private boolean linkUp, discovering, radioListener, outputListener;
+    private BluetoothGattDescriptor pendingDescriptor;
+    private AudioManager audio;
+    private String deviceName;
+    private boolean mediaAvailable;
+    private static volatile String audioMac;
+    static boolean hasOutput(String mac) {
+        return isLinked(mac) && mac.equalsIgnoreCase(audioMac);
+    }
+    @Override public boolean glassesAudio() {
+        return mediaAvailable && hasOutput(address) && selectedOutput();
+    }
     private GlassesPhotoLibrary photos;
     private static final String ACTION_STOP = "m98.pocket.STOP";
     private static final String ACTION_OFF = "m98.pocket.OFF";
@@ -88,8 +102,92 @@ public final class GlassesBackgroundService extends Service implements PocketSes
     private final android.content.BroadcastReceiver audioLost = new android.content.BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (pocket != null) pocket.stop();
+            handler.postDelayed(GlassesBackgroundService.this::refreshAudio,350L);
         }
     };
+
+    private final AudioDeviceCallback outputs = new AudioDeviceCallback() {
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] devices) { refreshAudio(); }
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] devices) { refreshAudio(); }
+    };
+
+    private boolean selectedOutput() {
+        if (audio == null || !hasPermission()) return false;
+        try {
+            for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int type = device.getType();
+                if (type != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP &&
+                        type != AudioDeviceInfo.TYPE_BLE_HEADSET) continue;
+                String mac = Build.VERSION.SDK_INT >= 28 ? device.getAddress() : "";
+                if (GlassesReconnect.sameOutput(address,mac,deviceName,
+                        String.valueOf(device.getProductName()))) return true;
+            }
+        } catch (RuntimeException unavailable) { }
+        return false;
+    }
+
+    private void refreshAudio() {
+        if (!selected()) return;
+        boolean linked = selectedOutput();
+        if (mediaAvailable == linked) return;
+        mediaAvailable = linked;
+        if (subscribed) {
+            publishLink();
+            if (pocket != null) {
+                if (!linked && pocket.phase!=PocketMode.IDLE) pocket.stop();
+                pocket.ready();
+            }
+        } else if (linked && !linkUp) {
+            // If Android restored media before BLE, give the existing registration
+            // time to finish, then replace it once if it never reports a connection.
+            if (gatt == null) schedule(0);
+            else {
+                int token=connectionGeneration;
+                handler.postDelayed(() -> {
+                    if (token==connectionGeneration && selected() && mediaAvailable && !linkUp) {
+                        dropClient();
+                        schedule(0);
+                    }
+                },GlassesReconnect.RETURN_GRACE_MS);
+            }
+        }
+    }
+
+    private void publishLink() {
+        connectedMac=address;
+        audioMac=mediaAvailable ? address : null;
+        updateStatus(mediaAvailable ? "연결됨" : GlassesReconnect.AUDIO_WAIT);
+    }
+
+    private boolean selected() {
+        if (!active || address==null) return false;
+        android.content.SharedPreferences prefs=PocketMode.prefs(this);
+        return prefs.getBoolean(KEY_KEEP,true) && address.equalsIgnoreCase(prefs.getString(KEY_MAC,""));
+    }
+
+    private BluetoothAdapter adapter() {
+        BluetoothManager manager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+        return manager == null ? null : manager.getAdapter();
+    }
+
+    private final android.content.BroadcastReceiver radio = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!BluetoothAdapter.ACTION_STATE_CHANGED.equals(intent.getAction()) || !selected()) return;
+            try {
+                // Check the adapter directly. Never accept addresses or state from the sender.
+                BluetoothAdapter bt=adapter();
+                if (bt==null || !bt.isEnabled()) radioOff();
+                else if (gatt==null && hasPermission()) { attempt=0; schedule(0); }
+            } catch (SecurityException denied) { radioOff(); }
+        }
+    };
+
+    private void radioOff() {
+        dropClient();
+        mediaAvailable=false;
+        waiting(hasPermission() ? GlassesReconnect.RADIO_OFF : "블루투스 권한 확인");
+        if (!radioListener && hasPermission()) schedule(60000L);
+    }
 
     private boolean armed() {
         return active && address != null && address.equalsIgnoreCase(PocketMode.prefs(this)
@@ -116,6 +214,10 @@ public final class GlassesBackgroundService extends Service implements PocketSes
         PocketMode.changed(null, PocketMode.enabled(this) ? "안경 연결 대기 중" : PocketMode.OFF);
     }
     private void resetLink() {
+        ++connectionGeneration;
+        linkUp = discovering = false;
+        pendingDescriptor = null;
+        connectedMac = audioMac = null;
         releasePocket();
         writer = null;
         pendingMtu = null;
@@ -178,7 +280,7 @@ public final class GlassesBackgroundService extends Service implements PocketSes
     private boolean queueWrite(byte[] packet) {
         BluetoothGatt target = gatt;
         BluetoothGattCharacteristic c = writer;
-        if (target == null || c == null || !hasPermission()) return false;
+        if (!linkUp || !subscribed || target == null || c == null || !hasPermission()) return false;
         try {
             if (Build.VERSION.SDK_INT >= 33) return target.writeCharacteristic(c,packet,
                     BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == android.bluetooth.BluetoothStatusCodes.SUCCESS;
@@ -205,6 +307,16 @@ public final class GlassesBackgroundService extends Service implements PocketSes
                 android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(audioLost,filter,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(audioLost,filter);
+        audio=getSystemService(AudioManager.class);
+        try {
+            if (audio!=null) { audio.registerAudioDeviceCallback(outputs,handler); outputListener=true; }
+        } catch (RuntimeException unavailable) { }
+        try {
+            android.content.IntentFilter radioFilter=new android.content.IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+            if (Build.VERSION.SDK_INT>=33) registerReceiver(radio,radioFilter,Context.RECEIVER_EXPORTED);
+            else registerReceiver(radio,radioFilter);
+            radioListener=true;
+        } catch (RuntimeException unavailable) { }
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(new NotificationChannel(CHANNEL,
@@ -228,27 +340,28 @@ public final class GlassesBackgroundService extends Service implements PocketSes
             return START_NOT_STICKY;
         }
         boolean visible=intent!=null && intent.getBooleanExtra(LocationControls.VISIBLE,false);
-        if (active && requested.equals(address)) {
+        // Ignore a delayed start intent for a pair that has since been changed.
+        if (!requested.equalsIgnoreCase(PocketMode.prefs(this).getString(KEY_MAC,""))) {
+            if (!selected()) stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (active && requested.equalsIgnoreCase(address)) {
             if(visible || (locationReady && (!armed() || !LocationControls.enabled(this)))) {
                 try { promote(visible); } catch(RuntimeException denied){locationReady=false;}
             }
-            if (subscribed && armed() && !audioReady) {
-                close(gatt);
-                gatt = null;
+            if (subscribed && armed() && (!audioReady || writer==null)) {
                 reconnect();
                 return START_STICKY;
             }
-            applyMode();
+            if (gatt==null && hasPermission()) schedule(0);
+            refreshAudio();
+            if (subscribed) applyMode();
             return START_STICKY;
         }
-        resetLink();
-        if (gatt != null) {
-            pendingSubscriptions.clear();
-            close(gatt);
-            gatt = null;
-        }
-        connectedMac = null;
+        dropClient();
         address = requested;
+        mediaAvailable=false;
+        deviceName=null;
         attempt = 0;
         active = true;
         updateStatus("연결 중");
@@ -259,8 +372,7 @@ public final class GlassesBackgroundService extends Service implements PocketSes
             stopSelf();
             return START_NOT_STICKY;
         }
-        int token = ++connectionGeneration;
-        handler.postDelayed(() -> connect(token), 800L);
+        schedule(800L);
         return START_STICKY;
     }
 
@@ -270,52 +382,74 @@ public final class GlassesBackgroundService extends Service implements PocketSes
                         == PackageManager.PERMISSION_GRANTED;
     }
 
+    private void schedule(long delay) {
+        if (!selected() || gatt!=null) return;
+        final int token=++connectionGeneration;
+        handler.postDelayed(() -> connect(token),delay);
+    }
+
     private void connect(int token) {
-        if (!active || token != connectionGeneration) return;
-        if (!hasPermission()) { reconnect(); return; }
-        BluetoothManager manager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
-        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
-        if (adapter == null || !adapter.isEnabled()) {
-            reconnect();
-            return;
-        }
+        if (token != connectionGeneration || gatt!=null || !selected()) return;
+        if (!hasPermission()) { radioOff(); return; }
         try {
-            BluetoothDevice device = adapter.getRemoteDevice(address);
-            // autoConnect lets Android wait for the paired glasses to be in BLE range.
-            BluetoothGatt next = device.connectGatt(this, true, callback,
-                    BluetoothDevice.TRANSPORT_LE);
-            if (next == null) reconnect();
-            else gatt = next;
-        } catch (Exception error) {
-            Log.w("GlassesBackground", "BLE connection attempt failed", error);
+            BluetoothAdapter bt = adapter();
+            if (bt==null || !bt.isEnabled()) { radioOff(); return; }
+            if (GlassesReconnect.RADIO_OFF.equals(notificationState)) waiting(GlassesReconnect.WAITING);
+            BluetoothDevice device = bt.getRemoteDevice(address);
+            deviceName=device.getName();
+            mediaAvailable=selectedOutput();
+            // One passive request remains registered while the pair is out of range.
+            gatt=device.connectGatt(this,true,callback,BluetoothDevice.TRANSPORT_LE);
+            if (gatt==null) reconnect();
+        } catch (RuntimeException error) {
+            Log.w("GlassesBackground","BLE connection attempt failed",error);
             reconnect();
         }
     }
 
-    private void reconnect() {
-        if (!active) return;
+    private void waiting(String message) {
+        updateStatus(message);
+        state(message,false);
+        if (armed()) PocketMode.changed(null,message);
+    }
+
+    private void dropClient() {
+        BluetoothGatt previous=gatt;
+        gatt=null;
         resetLink();
-        connectedMac = null;
-        state("안경 재연결 대기",false);
-        updateStatus("재연결 대기");
-        attempt = Math.min(attempt + 1, 16);
-        int token = ++connectionGeneration;
-        // Back off gradually, but keep listening for the glasses after a reboot.
-        // A user can switch this off from Settings; do not poll the microphone.
-        long delay = Math.min(MAX_RETRY_MS, 2000L * (1L << Math.min(attempt - 1, 8)));
-        handler.postDelayed(() -> connect(token), delay);
+        close(previous);
+    }
+
+    private void reconnect() {
+        dropClient();
+        if (!selected()) return;
+        waiting(GlassesReconnect.WAITING);
+        attempt=Math.min(8,attempt+1);
+        schedule(GlassesReconnect.retryMs(attempt));
+    }
+
+    private void lost(BluetoothGatt current, int status, int state) {
+        if (current!=gatt) return;
+        if (!selected() || !hasPermission()) { dropClient(); return; }
+        // Keep the autoConnect client on an ordinary range loss. A failed
+        // registration or failed setup needs a fresh client instead.
+        if (state==BluetoothProfile.STATE_DISCONNECTED && subscribed &&
+                status!=BluetoothGatt.GATT_FAILURE && status!=133) {
+            resetLink();
+            waiting(GlassesReconnect.WAITING);
+            return;
+        }
+        reconnect();
     }
 
     private BluetoothGatt pendingMtu;
 
     private void discoverOnce(BluetoothGatt current) {
-        if (!active || current != gatt || pendingMtu != current) return;
+        if (!linkUp || current != gatt || pendingMtu != current || !selected()) return;
         pendingMtu = null;
         try {
-            if (hasPermission() && current.discoverServices()) return;
-        } catch (SecurityException ignored) { }
-        close(current);
-        gatt = null;
+            if (hasPermission() && current.discoverServices()) { discovering=true; return; }
+        } catch (RuntimeException ignored) { }
         reconnect();
     }
 
@@ -325,27 +459,31 @@ public final class GlassesBackgroundService extends Service implements PocketSes
             // Some handsets deliver the connection callback immediately, before
             // connectGatt returns; serialize state handling on the main handler.
             handler.post(() -> {
-                if (!active || current != gatt) { close(current); return; }
+                if (!active || current != gatt) return;
+                if (!selected()) { dropClient(); return; }
                 if (status == BluetoothGatt.GATT_SUCCESS &&
                         state == BluetoothProfile.STATE_CONNECTED) {
+                    if (linkUp) return;
+                    linkUp=true;
+                    ++connectionGeneration;
                     updateStatus("안경 신호 확인 중");
                     assembler.reset();
                     pendingMtu = current;
                     final int token = connectionGeneration;
                     handler.postDelayed(() -> {
                         if (active && current == gatt && token == connectionGeneration && !subscribed) {
-                            close(current); gatt = null; reconnect();
+                            reconnect();
                         }
                     },12000L);
                     try {
                         if (hasPermission() && current.requestMtu(517)) {
-                            handler.postDelayed(() -> discoverOnce(current), 1800L);
+                            handler.postDelayed(() -> {
+                                if (token==connectionGeneration) discoverOnce(current);
+                            }, 1800L);
                         } else discoverOnce(current);
                     } catch (RuntimeException ignored) { discoverOnce(current); }
-                } else {
-                    close(current);
-                    if (gatt == current) gatt = null;
-                    reconnect();
+                } else if (state==BluetoothProfile.STATE_DISCONNECTED || status!=BluetoothGatt.GATT_SUCCESS) {
+                    lost(current,status,state);
                 }
             });
         }
@@ -357,9 +495,11 @@ public final class GlassesBackgroundService extends Service implements PocketSes
             handler.post(() -> subscribe(current,status));
         }
         private void subscribe(BluetoothGatt current,int status) {
-            if (!active || current != gatt || status != BluetoothGatt.GATT_SUCCESS) return;
+            if (!linkUp || current!=gatt || !discovering || !selected()) return;
+            discovering=false;
+            if (status!=BluetoothGatt.GATT_SUCCESS || !hasPermission()) { reconnect(); return; }
             BluetoothGattService service = current.getService(CONTROL);
-            if (service == null || !hasPermission()) return;
+            if (service==null) { reconnect(); return; }
             pendingSubscriptions.clear();
             writer = service.getCharacteristic(WRITE);
             // AA14 carries commands and audio in addition to battery, AA15 carries photos.
@@ -396,7 +536,8 @@ public final class GlassesBackgroundService extends Service implements PocketSes
         @Override public void onDescriptorWrite(BluetoothGatt current,
                 BluetoothGattDescriptor descriptor, int status) {
             handler.post(() -> {
-                if (active && current == gatt) {
+                if (linkUp && selected() && current == gatt && descriptor!=null && descriptor==pendingDescriptor) {
+                    pendingDescriptor=null;
                     if (AUDIO.equals(descriptor.getCharacteristic().getUuid()))
                         audioReady = status == BluetoothGatt.GATT_SUCCESS;
                     enableNextSubscription(current);
@@ -417,14 +558,14 @@ public final class GlassesBackgroundService extends Service implements PocketSes
 
     @SuppressWarnings("deprecation")
     private void enableNextSubscription(BluetoothGatt current) {
-        if (!active || current != gatt || !hasPermission()) return;
+        if (!linkUp || current != gatt || subscribed || !hasPermission() || !selected()) return;
         BluetoothGattDescriptor next = pendingSubscriptions.poll();
         if (next == null) {
-            if (!audioReady && armed()) { close(current); gatt = null; reconnect(); return; }
-            connectedMac = address;
+            if (!audioReady || writer==null) { reconnect(); return; }
             attempt = 0;
             subscribed = true;
-            updateStatus("연결됨");
+            mediaAvailable=selectedOutput();
+            publishLink();
             DevicePower.readAfterSubscriptions(current);
             applyMode();
             return;
@@ -440,7 +581,8 @@ public final class GlassesBackgroundService extends Service implements PocketSes
                 started = current.writeDescriptor(next);
             }
         } catch (Exception ignored) { }
-        if (!started) handler.post(() -> enableNextSubscription(current));
+        if (started) pendingDescriptor=next;
+        else enableNextSubscription(current);
     }
 
     private void receive(BluetoothGatt current, UUID source, byte[] bytes) {
@@ -450,7 +592,7 @@ public final class GlassesBackgroundService extends Service implements PocketSes
         if (AUDIO.equals(source) && bytes.length > 4 && bytes[4] == 0x46 && pocket == null) return;
         byte[] value = bytes.clone();
         handler.post(() -> {
-            if (!active || current != gatt) return;
+            if (!active || !linkUp || current != gatt) return;
             if (DevicePower.LEVEL.equals(source)) {
                 DevicePower.record(this,current,PowerReadings.standard(value));
                 return;
@@ -486,20 +628,19 @@ public final class GlassesBackgroundService extends Service implements PocketSes
         if (current == null) return;
         try { if (hasPermission()) current.disconnect(); }
         catch (Exception ignored) { }
-        current.close();
+        try { current.close(); } catch (RuntimeException ignored) { }
     }
 
     @Override public void onDestroy() {
         locationReady=false;
         active = false;
-        resetLink();
+        dropClient();
         try { unregisterReceiver(audioLost); } catch (RuntimeException ignored) {}
-        connectedMac = null;
+        if (radioListener) try { unregisterReceiver(radio); } catch (RuntimeException ignored) {}
+        if (outputListener) try { audio.unregisterAudioDeviceCallback(outputs); } catch (RuntimeException ignored) {}
         updateStatus("대기");
         ++connectionGeneration;
         handler.removeCallbacksAndMessages(null);
-        close(gatt);
-        gatt = null;
         saving.shutdown();
         super.onDestroy();
     }

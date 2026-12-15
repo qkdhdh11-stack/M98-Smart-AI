@@ -79,8 +79,7 @@ public class MainActivity extends Activity {
     private boolean userRequestedDisconnect = true;
     private int reconnectAttempts = 0;
     private int reconnectGeneration = 0;
-    private static final int MAX_RECONNECT_ATTEMPTS = 4;
-    private final long[] reconnectDelaysMs = {1500L, 3000L, 6000L, 12000L};
+    private boolean waitingForRange;
     private int connectionAttemptGeneration = 0;
     private BluetoothGattCharacteristic writeCharacteristic;
     private boolean isConnected;
@@ -132,8 +131,9 @@ public class MainActivity extends Activity {
         else aiAnswerView.setText("답변 중에 이곳을 누르면 새 질문을 받아.");
         if (phase == PocketMode.IDLE && !PocketMode.READY.equals(message))
             aiQuestionView.setText(message);
-        talkButton.setEnabled(PocketMode.available());
-        renderTalk(phase,PocketMode.available());
+        boolean ready = PocketMode.available();
+        talkButton.setEnabled(ready);
+        renderTalk(phase,ready);
     }
     private final GlassesMediaKeys mediaKeys = new GlassesMediaKeys();
     private boolean aiFollowUpEnabled;
@@ -885,6 +885,7 @@ public class MainActivity extends Activity {
             if (!checked) {
                 reconnectGeneration++;
                 reconnectAttempts = 0;
+                if (waitingForRange && !isConnected) disconnectInternal(false);
                 log("자동 재연결 중지");
             }
         });
@@ -1866,7 +1867,8 @@ public class MainActivity extends Activity {
     }
     private void renderTalk(int phase,boolean connected) {
         if(mintPhase==null || featureScreen!=0) return;
-        mintLink.setText(connected?"●  안경 연결됨":"●  안경 연결 대기");
+        mintLink.setText(connected?"●  안경 연결됨":
+                sharedDialogue && PocketMode.waitingForAudio()?"●  오디오 대기":"●  안경 연결 대기");
         mintLink.setTextColor(connected?Mint.GREEN:Mint.MUTED);
         boolean playing=phase==PocketMode.SPEAKING;
         boolean listening=phase==PocketMode.HEARING;
@@ -3410,34 +3412,33 @@ public class MainActivity extends Activity {
     private void scheduleReconnect() {
         if (disposed || !appForeground || userRequestedDisconnect || lastSelectedDevice == null ||
                 reconnectToggle == null || !reconnectToggle.isChecked()) return;
-        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-            status("재연결 4회 실패 · 수동 연결 필요");
-            log("자동 재연결 종료: 배터리 절약을 위해 반복 중단");
-            return;
-        }
         final int generation = ++reconnectGeneration;
-        final int attempt = ++reconnectAttempts;
-        final long delay = reconnectDelaysMs[attempt - 1];
-        status("안경 연결 해제 · 재연결 " + attempt + "/4 예정");
-        log("재연결 " + attempt + "/4 · 지연 " + delay + "ms");
+        reconnectAttempts = Math.min(8,reconnectAttempts+1);
+        final boolean passive = reconnectAttempts > GlassesReconnect.QUICK_TRIES;
+        final long delay = passive && reconnectAttempts==GlassesReconnect.QUICK_TRIES+1 ?
+                0 : GlassesReconnect.retryMs(reconnectAttempts);
+        status(GlassesReconnect.WAITING);
         main.postDelayed(() -> {
             if (disposed || !appForeground || generation != reconnectGeneration ||
                     userRequestedDisconnect || !reconnectToggle.isChecked() ||
                     gatt != null || !hasBluetoothPermission()) return;
-            BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
-            BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
-            if (adapter == null || !adapter.isEnabled()) {
-                status("Bluetooth 꺼짐 · 자동 재연결 중지");
-                return;
-            }
             try {
-                status("재연결 시도 " + attempt + "/4");
-                gatt = lastSelectedDevice.connectGatt(this, false, callback,
-                        BluetoothDevice.TRANSPORT_LE);
+                BluetoothManager manager = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
+                BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+                if (adapter == null || !adapter.isEnabled()) {
+                    scheduleReconnect();
+                    status(GlassesReconnect.RADIO_OFF);
+                    return;
+                }
+                waitingForRange = passive;
+                status(passive ? "안경이 가까워지면 다시 연결해요" : "안경 재연결 중");
+                gatt = lastSelectedDevice.connectGatt(this, passive, callback, BluetoothDevice.TRANSPORT_LE);
                 if (gatt == null) scheduleReconnect();
-                else scheduleConnectionTimeout(gatt);
+                else if (!passive) scheduleConnectionTimeout(gatt);
             } catch (SecurityException e) {
-                log("Bluetooth 재연결 권한 오류");
+                status("블루투스 권한 확인");
+            } catch (RuntimeException unavailable) {
+                scheduleReconnect();
             }
         }, delay);
     }
@@ -3449,6 +3450,7 @@ public class MainActivity extends Activity {
                 if (status == BluetoothGatt.GATT_SUCCESS &&
                         newState == BluetoothProfile.STATE_CONNECTED) {
                     isConnected = true;
+                    waitingForRange = false;
                     connectionAttemptGeneration++;
                     reconnectGeneration++;
                     reconnectAttempts = 0;
@@ -4120,6 +4122,7 @@ public class MainActivity extends Activity {
             reconnectAttempts = 0;
         }
         BluetoothGatt old = gatt;
+        waitingForRange = false;
         connectionAttemptGeneration++;
         gatt = null;
         isConnected = false;
@@ -4194,13 +4197,17 @@ public class MainActivity extends Activity {
                     BluetoothManager manager = (BluetoothManager)
                             getSystemService(BLUETOOTH_SERVICE);
                     BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
-                    if (adapter == null || !adapter.isEnabled()) return;
+                    if (adapter == null || !address.equalsIgnoreCase(
+                            getSharedPreferences(GlassesBackgroundService.PREFS,MODE_PRIVATE)
+                            .getString(GlassesBackgroundService.KEY_MAC,""))) return;
                     try {
                         lastSelectedDevice = adapter.getRemoteDevice(address);
                         userRequestedDisconnect = false;
+                        if (!adapter.isEnabled()) { scheduleReconnect(); return; }
                         gatt = lastSelectedDevice.connectGatt(this, false, callback,
                                 BluetoothDevice.TRANSPORT_LE);
                         if (gatt != null) scheduleConnectionTimeout(gatt);
+                        else scheduleReconnect();
                     } catch (IllegalArgumentException | SecurityException error) {
                         log("안경 자동 연결 실패 · 설정에서 다시 연결해 줘.");
                     }

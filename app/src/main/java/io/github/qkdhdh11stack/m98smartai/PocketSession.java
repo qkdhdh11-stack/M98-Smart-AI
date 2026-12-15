@@ -2,7 +2,6 @@ package io.github.qkdhdh11stack.m98smartai;
 
 import static io.github.qkdhdh11stack.m98smartai.PocketMode.*;
 import android.content.Context;
-import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
 import android.os.Handler;
@@ -18,6 +17,7 @@ final class PocketSession {
     private static final int MIN_POLL_FRAMES = 10;
     interface Host {
         boolean write(int command, int value);
+        boolean glassesAudio();
         void state(String status, boolean busy);
         void resetCamera();
         void shutterObserved();
@@ -45,6 +45,7 @@ final class PocketSession {
     private long began, lastStart, lastPhoto;
     private final WatchCommand watch = new WatchCommand();
     private int retrySpeech;
+    final ReplyTiming timing = new ReplyTiming();
     // One explicit foreign turn. Only a Korean control turn may execute a command.
     private String nextForeign, hearingForeign;
     private boolean offlineResponse;
@@ -81,7 +82,10 @@ final class PocketSession {
         PocketMode.changed(this, label);
     }
 
-    void ready() { if (phase == IDLE) state(READY); }
+    boolean mediaReady() { return host.glassesAudio(); }
+    void ready() {
+        if (phase==IDLE) state(mediaReady() ? READY : GlassesReconnect.AUDIO_WAIT);
+    }
     void photoStatus(String label) { if (phase == IDLE) state(label); }
     void event(GlassesControls.Event event) {
         if (closed) return;
@@ -155,12 +159,7 @@ final class PocketSession {
         try {
             if (audio == null || audio.getMode() == AudioManager.MODE_IN_CALL ||
                     audio.getMode() == AudioManager.MODE_IN_COMMUNICATION) return false;
-            for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-                int type = device.getType();
-                if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                        type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_HEARING_AID)
-                    return true;
-            }
+            return mediaReady();
         } catch (RuntimeException ignored) {}
         return false;
     }
@@ -216,7 +215,8 @@ final class PocketSession {
         if (followUp) { idle(READY); return; }
         watch.clear();
         question = reason;
-        answer = "안경 뒷버튼을 한 번 누르고 시작음이 끝나면 다시 말해 줘.";
+        answer = !mediaReady() ? "휴대폰 블루투스에서 안경의 미디어 오디오 연결을 확인해 줘." :
+                "안경 뒷버튼을 한 번 누르고 시작음이 끝나면 다시 말해 줘.";
         idle(reason);
     }
 
@@ -500,7 +500,11 @@ final class PocketSession {
                     }
                     if(!valid(token))return;
                     String response = local == null ? activeClient.ask(q) : local;
-                    ui.post(() -> { if (valid(token)) speak(response); });
+                    ui.post(() -> {
+                        if (!valid(token)) return;
+                        timing.prepare(captureEnd,trailingMs,translating,now(),query==null && local!=null);
+                        speak(response);
+                    });
                 }
             } catch (Exception error) {
                 if(sendWatch)ui.post(()->{if(valid(token))speak(Travel.error(error));});
@@ -574,7 +578,9 @@ final class PocketSession {
 
     private void onSpeech(String status) {
         if (closed || phase != SPEAKING) return;
-        if ("AI 음성 재생 완료".equals(status)) {
+        if ("AI 음성 재생 시작".equals(status)) {
+            timing.started(now());
+        } else if ("AI 음성 재생 완료".equals(status)) {
             String expected=nextForeign;
             idle(READY);
             if(enabled(context)&&bluetoothAudio()){
@@ -600,6 +606,7 @@ final class PocketSession {
     }
 
     private void clear(boolean sendStop) {
+        timing.cancel();
         hearingForeign=null;
         nextForeign=null;
         offlineResponse=false;

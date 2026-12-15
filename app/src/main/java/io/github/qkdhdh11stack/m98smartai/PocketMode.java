@@ -70,7 +70,9 @@ final class PocketMode {
                 s == null ? "" : s.question, s == null ? "" : s.answer);
     }
     static boolean visible() { return view.get() != null; }
-    static boolean available() { return current != null; }
+    static boolean available() { return current != null && current.mediaReady(); }
+    static boolean waitingForAudio() { return current != null && !current.mediaReady(); }
+    static String replyTiming() { return current==null ? "" : current.timing.summary(); }
     static String replySignals() { return current==null ? "" : current.signals.summary(); }
     static void talk() {
         if (current != null) current.phoneButton();
