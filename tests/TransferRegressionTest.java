@@ -67,6 +67,38 @@ public final class TransferRegressionTest {
         f.mediaOpened(5, 500000);
         check(f.claim(5, 504000) && f.networkName() == null);
 
+        // Reproduce a 185 foreground W1-P, a late announcement and a manual
+        // retry. No second request until another user action.
+        PhotoTransferSession retry = new PhotoTransferSession();
+        retry.start(20, "", true);
+        retry.mediaOpened(20,0);
+        check(retry.claim(20,4000) && retry.networkName() == null);
+        retry.announced(20,example);
+        check(retry.networkName() == null && !retry.claim(20,9000));
+        retry.searchFailed(20);
+        retry.finish(20,29000,false);
+        retry.start(21, "", true);
+        retry.mediaOpened(21,31000);
+        check(retry.claim(21,33400) && example.equals(retry.networkName()));
+        retry.searchFailed(21);
+        retry.finish(21,59000,false);
+        retry.start(22,example,true);
+        retry.mediaOpened(22,61000);
+        check(retry.claim(22,65000) && retry.networkName() == null);
+        retry.disconnect();
+        retry.start(23,example,true);
+        retry.mediaOpened(23,71000);
+        check(retry.claim(23,73400) && example.equals(retry.networkName()));
+        retry.finish(23,75000,true);
+        retry.start(24,example,true);
+        retry.mediaOpened(24,77000);
+        retry.announced(24,"DH-TwX-NEW");
+        check(retry.claim(24,78000) && "DH-TwX-NEW".equals(retry.networkName()));
+        retry.disconnect();
+        retry.start(25, "", true);
+        retry.mediaOpened(25,81000);
+        check(retry.claim(25,85000) && retry.networkName() == null);
+
         Random random = new Random(17);
         for (int i = 6; i < 1006; i++) {
             f.disconnect();

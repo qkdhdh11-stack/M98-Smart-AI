@@ -17,7 +17,7 @@ import android.widget.TextView;
 public final class HomeActivity extends Activity {
     private HomeBatteryPanel batteryPanel;
     private android.widget.Switch pocketToggle;
-    private TextView pocketState;
+    private TextView pocketState, photoNote;
     private boolean binding;
     private LocationControls location;
     private final PocketMode.Screen listener = (status, phase, question, answer) -> {
@@ -28,6 +28,22 @@ public final class HomeActivity extends Activity {
         binding = false;
         pocketState.setText(enabled ? status : "화면을 잠가도 안경으로 대화하고 촬영해.");
         pocketState.setTextColor(enabled ? Mint.GREEN : Mint.MUTED);
+        if (photoNote == null) return;
+        String note = "";
+        boolean review = false;
+        if (enabled && phase == PocketMode.IDLE && PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true)) {
+            note = PocketMode.photoNote();
+            review = PocketMode.photoNeedsReview();
+            if (note.isEmpty() && PocketMode.READY.equals(status) && PocketPhotos.trusted(this).isEmpty()) {
+                note = "잠금 중 사진 설명을 쓰려면 Wi-Fi 원본을 한 번 받아 줘.";
+                review = true;
+            }
+        }
+        photoNote.setVisibility(note.isEmpty() ? View.GONE : View.VISIBLE);
+        photoNote.setText(note + (review ? "\n사진 설명 열기  ›" : ""));
+        photoNote.setTextColor(review ? 0xffffc173 : Mint.MUTED);
+        photoNote.setOnClickListener(review ? v -> openFeature(4) : null);
+        photoNote.setClickable(review);
     };
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
@@ -89,6 +105,11 @@ public final class HomeActivity extends Activity {
             }
         });
 
+        photoNote = Mint.text(this,"",13,Mint.MUTED,false);
+        photoNote.setPadding(dp(14),dp(8),dp(14),dp(8));
+        photoNote.setMinHeight(dp(48));
+        photoNote.setVisibility(View.GONE);
+        body.addView(photoNote,Mint.gap(this,-1,-2,0,2));
         addRow(body,0,4);
         addRow(body,1,3);
         LinearLayout navigation=Mint.box(this,false);

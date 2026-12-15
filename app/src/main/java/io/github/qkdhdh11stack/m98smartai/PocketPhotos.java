@@ -24,22 +24,37 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
     private final ExecutorService disk;
     private boolean opened, requested, complete, saving, scheduled, acknowledged;
     private boolean allowSetup;
-    private String approved;
+    private String approved, owner;
     private int token;
     private long lastShot;
     private FastCapture shot;
 
+    private static boolean exactName(String name) {
+        return name != null && (name.startsWith(OriginalPhoto.M98_PREFIX) || name.startsWith("DH-WIFI"))
+                && name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 32;
+    }
     static void confirmed(Context ctx, String owner, String name, String path) {
         if (owner == null || owner.isEmpty() || OriginalPhoto.path(path) == null) return;
         SharedPreferences prefs = PocketMode.prefs(ctx);
-        if ((name == null || name.isEmpty()) && owner.equalsIgnoreCase(prefs.getString(OWNER,""))) name = prefs.getString(AP,"");
-        if (name == null || !(name.startsWith(OriginalPhoto.M98_PREFIX) || name.startsWith("DH-WIFI"))) return;
+        if (!owner.equalsIgnoreCase(prefs.getString(GlassesBackgroundService.KEY_MAC,""))) return;
+        if (!exactName(name)) {
+            // A successful family search without a readable SSID cannot bind a
+            // new file to an older, potentially different access point.
+            if (owner.equalsIgnoreCase(prefs.getString(OWNER,"")))
+                prefs.edit().remove(AP).remove(OWNER).remove(LAST).apply();
+            return;
+        }
         prefs.edit().putString(AP,name).putString(OWNER,owner).putString(LAST,path).apply();
     }
     static String trusted(Context ctx) {
+        return trusted(ctx,PocketMode.prefs(ctx).getString(GlassesBackgroundService.KEY_MAC,""));
+    }
+    static String trusted(Context ctx,String device) {
         SharedPreferences p = PocketMode.prefs(ctx);
         String paired = p.getString(GlassesBackgroundService.KEY_MAC,"");
-        return !paired.isEmpty() && paired.equalsIgnoreCase(p.getString(OWNER,"")) ? p.getString(AP,"") : "";
+        String name = p.getString(AP,"");
+        return !paired.isEmpty() && paired.equalsIgnoreCase(device) && paired.equalsIgnoreCase(p.getString(OWNER,""))
+                && exactName(name) && OriginalPhoto.path(p.getString(LAST,null)) != null ? name : "";
     }
 
     PocketPhotos(GlassesBackgroundService host, GlassesPhotoLibrary lib, ExecutorService executor) {
@@ -58,14 +73,15 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         if (lastShot != 0 && now - lastShot < 400L) return;
         lastShot = now;
         cancel();
-        approved = trusted(context);
+        owner = PocketMode.prefs(context).getString(GlassesBackgroundService.KEY_MAC,"");
+        approved = trusted(context,owner);
         allowSetup = unlocked();
         int id = ++token;
         shot = new FastCapture(false,false,now);
         shot.shutter(now);
         cpu.acquire(11000L);
         timer.postDelayed(() -> {
-            if (id == token && !complete) failed("안경에서 원본을 확인해 줘.");
+            if (id == token && !complete && !saving) defer("촬영 완료 신호 없음");
         },9500L);
     }
 
@@ -87,37 +103,62 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         if (cpu.isHeld()) cpu.release();
         cpu.acquire(18000L);
         timer.postDelayed(() -> {
-            if (id == token) failed("원본 연결 대기 종료");
+            if (id == token && !saving) defer("원본 수신 시간 초과");
         },16500L);
-        timer.postDelayed(() -> {
-            if (id != token || saving) return;
-            if (!host.idleForPhoto()) { cancel(); return; }
-            if (!PocketMode.prefs(context).getBoolean(PocketMode.PHOTO_AUTO,true) ||
-                    Build.VERSION.SDK_INT < 29 || (approved.isEmpty() && !(allowSetup && unlocked())) ||
-                    context.checkSelfPermission(Build.VERSION.SDK_INT >= 33
-                      ? Manifest.permission.NEARBY_WIFI_DEVICES : Manifest.permission.ACCESS_FINE_LOCATION)
-                      != PackageManager.PERMISSION_GRANTED) { failed("원본 수동 수신 필요"); return; }
-            opened = host.write(0x39,0x30);
-            if (!opened) { failed("원본 연결 대기 종료"); return; }
-            host.photoState("3200×2400 원본 확인 중");
-            timer.postDelayed(() -> connect(id),1900L);
-        },320L);
+        timer.postDelayed(() -> open(id,false),320L);
+    }
+
+    private boolean eligible(int id) {
+        if (id != token || saving || shot == null) return false;
+        SharedPreferences p = PocketMode.prefs(context);
+        if (!host.idleForPhoto() || !p.getBoolean(PocketMode.PHOTO_AUTO,true) || owner.isEmpty()
+                || !owner.equalsIgnoreCase(p.getString(GlassesBackgroundService.KEY_MAC,""))) {
+            cancel();
+            return false;
+        }
+        if (Build.VERSION.SDK_INT < 29) { defer("Wi-Fi 수신은 Android 10부터 지원"); return false; }
+        if (context.checkSelfPermission(Build.VERSION.SDK_INT >= 33
+                ? Manifest.permission.NEARBY_WIFI_DEVICES : Manifest.permission.ACCESS_FINE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED) {
+            defer(Build.VERSION.SDK_INT >= 33 ? "주변 기기 권한 필요" : "위치 권한 필요");
+            return false;
+        }
+        android.net.wifi.WifiManager wifi = context.getSystemService(android.net.wifi.WifiManager.class);
+        if (wifi == null || !wifi.isWifiEnabled()) { defer("휴대폰 Wi-Fi 꺼짐"); return false; }
+        if ((approved.isEmpty() || !approved.equals(trusted(context,owner))) && !(allowSetup && unlocked())) {
+            defer("안경 Wi-Fi 등록 필요");
+            return false;
+        }
+        return true;
+    }
+    private void open(int id,boolean retry) {
+        if (opened || !eligible(id)) return;
+        opened = host.write(0x39,0x30);
+        if (!opened) {
+            // Retry only an unqueued BLE write. Never send another shutter or
+            // repeat a network request after an Android refusal or timeout.
+            if (!retry) timer.postDelayed(() -> open(id,true),650L);
+            else defer("안경에 Wi-Fi 시작 요청 실패");
+            return;
+        }
+        host.photoState("3200×2400 원본 확인 중");
+        timer.postDelayed(() -> connect(id),1900L);
     }
 
     void announced(String name) {
-        if (!opened || name == null || shot == null) return;
-        if (approved.isEmpty() && allowSetup && unlocked() &&
-                (name.startsWith(OriginalPhoto.M98_PREFIX) || name.startsWith("DH-WIFI"))) approved = name;
-        if (!approved.equals(name)) { failed("안경 Wi-Fi를 다시 확인해 줘."); return; }
+        if (!opened || !exactName(name) || shot == null) return;
+        if (approved.isEmpty() && requested) return;
+        if (approved.isEmpty() && allowSetup && unlocked()) approved = name;
+        if (!approved.equals(name)) { defer("안경 Wi-Fi 이름 불일치"); return; }
         final int id = token;
         timer.postDelayed(() -> connect(id),450L);
     }
     private void connect(int id) {
         if (id != token || !opened || requested || shot == null) return;
-        if (!host.idleForPhoto()) { cancel(); return; }
-        if (trusted(context).isEmpty() && !(allowSetup && unlocked())) { failed("연결 승인 필요"); return; }
+        if (!eligible(id)) return;
         requested = true;
-        String previous = trusted(context).isEmpty() ? null : PocketMode.prefs(context).getString(LAST,null);
+        String previous = !approved.isEmpty() && approved.equals(trusted(context,owner))
+                ? PocketMode.prefs(context).getString(LAST,null) : null;
         importer.begin(approved,previous,shot);
     }
     void bleOriginal(byte[] jpeg) {
@@ -143,20 +184,35 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
                 library.save(jpeg,true);
                 timer.post(() -> {
                     if (id != token) return;
-                    if (path != null) confirmed(context,PocketMode.prefs(context)
-                            .getString(GlassesBackgroundService.KEY_MAC,""),approved,path);
+                    if (!owner.equalsIgnoreCase(PocketMode.prefs(context)
+                            .getString(GlassesBackgroundService.KEY_MAC,""))) { cancel(); return; }
+                    if (path != null) confirmed(context,owner,approved,path);
                     cancel();
-                    host.photoState("원본 저장 완료 · 3200×2400");
+                    host.photoState(matched ? "원본 저장 완료 · 3200×2400" : "원본 저장 완료 · 촬영 일치 미확인");
                     host.photoResult(jpeg,matched);
                 });
             } catch (Exception error) {
-                timer.post(() -> { if (id == token) failed("새 원본을 확인해 줘."); });
+                timer.post(() -> { if (id == token) defer(error instanceof IllegalStateException &&
+                        error.getMessage() != null && error.getMessage().startsWith("이미 받은") ?
+                        "이미 받은 원본" : "원본 저장 실패"); });
             }
         });
     }
     @Override public void failed(String message) {
+        String m = message == null ? "" : message;
+        if (m.contains("[W1-S]")) defer("등록한 안경 Wi-Fi 연결 실패");
+        else if (m.contains("[W1-P]")) defer("안경 Wi-Fi 검색 중 연결 실패");
+        else if (m.contains("[W2]")) defer("수신 중 Wi-Fi 끊김");
+        else if (m.contains("[W3]")) defer("새 원본을 찾지 못함");
+        else if (m.contains("[W4]")) defer("원본 수신 시간 초과");
+        else if (m.contains("권한")) defer("Wi-Fi 권한 확인 필요");
+        else if (m.contains("3200×2400")) defer("원본 해상도 불일치");
+        else defer("원본 수신 실패");
+    }
+    private void defer(String reason) {
+        if (shot == null) return;
         cancel();
-        host.photoState("원본 복사 보류 · 사진 설명에서 다시 받기");
+        host.photoState(reason);
         host.photoResult(null,false);
     }
     private void releaseLink() {

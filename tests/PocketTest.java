@@ -36,7 +36,8 @@ public final class PocketTest {
         ok(repeat.key(CANCEL,9500,true,true,false) == STOP);
         byte[] original = {1,2,3};
         for (String s : new String[]{"이게 뭐야?","이거 모야","이거 머야","설명해 줘","방금 찍은 사진 설명해 줘",
-                "이거 뭔지 알려줘", "이 사진 좀 설명해 줘", "<noise> 이거 뭐야?", "이 사진 읽어 줘"}) {
+                "이거 뭔지 알려줘", "이 사진 좀 설명해 줘", "<noise> 이거 뭐야?", "이 사진 읽어 줘",
+                "이게 무엇인지 설명해 줘", "사진이 뭔지 알려줘", "이 사진이 뭐야?", "이것이 무엇이야?"}) {
             PocketShot first = new PocketShot();
             ok(first.decide(s)==WAIT && first.take()==null);
             ok(first.saved(original,true)==DESCRIBE && first.take()==original && first.take()==null);
@@ -45,7 +46,8 @@ public final class PocketTest {
             ok(second.decide(s)==DESCRIBE && second.take()==original && second.take()==null);
         }
         for (String s : new String[]{null,"","<noise>","[잡음]","그만","설명하지 마","사진만 찍어",
-                "이거 뭐야라고 말하지 마", "아무 말", "설명해 줘 말고 저장", "오늘 날씨 어때?"}) {
+                "이거 뭐야라고 말하지 마", "아무 말", "설명해 줘 말고 저장", "오늘 날씨 어때?",
+                "무엇인지 설명하지 마", "이 사진이 뭐야 말고 그냥 저장해 줘", "그냥 저장해 줘"}) {
             PocketShot p = new PocketShot();
             ok(p.saved(original,true)==WAIT && p.decide(s)==KEEP && p.take()==null);
             PocketShot q = new PocketShot();

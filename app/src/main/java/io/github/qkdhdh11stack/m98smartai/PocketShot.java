@@ -12,7 +12,11 @@ final class PocketShot {
     static boolean asks(String raw) {
         String text = PocketControls.compact(DialogueTranscript.clean(raw));
         if (text.isEmpty()) return false;
-        return text.matches("(?:(?:방금|지금|방금찍은|지금찍은)?(?:이|이거|이것|이게|이사진|이사진을|이거좀|이것좀|이걸|사진|사진을|사진좀|사진속|사진속에|눈앞에|앞에)?(?:좀|한번)?(?:뭐야|모야|머야|뭐예요|뭐에요|뭔데|뭘까|뭔지알려줘|무엇인지알려줘|뭐가보여|뭐가있어|뭔지설명해줘|설명해|설명해줘|설명좀해줘|설명해주세요|설명해줄래|설명해봐|읽어줘))");
+        return text.matches("(?:방금|지금|방금찍은|지금찍은)?"
+                + "(?:이|이거|이것|이것이|이게|이거좀|이것좀|이걸|(?:이)?사진(?:을|이|좀|속에?)?|눈앞에|앞에)?"
+                + "(?:좀|한번)?(?:뭐야|모야|머야|뭐예요|뭐에요|뭔데|뭘까|무엇이야|뭐가보여|뭐가있어|"
+                + "(?:뭔지|무엇인지)(?:좀)?(?:알려줘|설명해줘|설명해주세요)|"
+                + "설명해|설명해줘|설명좀해줘|설명해주세요|설명해줄래|설명해봐|읽어줘)");
     }
     static boolean singleNewFile(java.util.List<String> files, String previous, String newest) {
         if (previous == null || newest == null || previous.equalsIgnoreCase(newest)) return false;

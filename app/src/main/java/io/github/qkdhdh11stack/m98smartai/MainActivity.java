@@ -3782,7 +3782,7 @@ public class MainActivity extends Activity {
         shot = new FastCapture(fast, reuse, wifiImportRequestedAt);
         externalShutter = fromGlasses;
         final int session = ++photoGeneration;
-        transfer.start(session);
+        transfer.start(session, pairedPhotoNetwork(), !capture);
         afterShutter = capture;
         if (capture) retryCapture = false;
         setPhotoBusy(true);
@@ -3793,6 +3793,13 @@ public class MainActivity extends Activity {
             photoStatus.setText("이전 연결 정리 중… 곧 시작해.");
             main.postDelayed(() -> startPhotoOperation(session, capture), wait);
         } else startPhotoOperation(session, capture);
+    }
+
+    private String pairedPhotoNetwork() {
+        if (gatt == null || !hasBluetoothPermission()) return "";
+        try {
+            return PocketPhotos.trusted(this, gatt.getDevice().getAddress());
+        } catch (SecurityException denied) { return ""; }
     }
 
     private void startPhotoOperation(int session, boolean capture) {
@@ -3999,7 +4006,12 @@ public class MainActivity extends Activity {
                     photoStatus.setTextColor(Mint.GREEN);
                     if (featureScreen == 4) {
                         showPhoto(jpeg, preview, false);
-                        photoAnswerView.setText(timing + (linkHeld ?
+                        String setup = "";
+                        if (PocketMode.enabled(this) && PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true))
+                            setup = pairedPhotoNetwork().isEmpty() ?
+                                    "\n안경 Wi-Fi 이름을 확인하지 못해 잠금 중 자동 수신은 보류돼." :
+                                    "\n주머니 모드에 안경 Wi-Fi 이름을 저장했어.";
+                        photoAnswerView.setText(timing + setup + (linkHeld ?
                                 "\n12초 안에 다시 찍으면 연결을 재사용해." :
                                 "\n원하는 사진인지 확인하고 설명을 눌러 줘."));
                     } else refreshPhotoLibrary();
@@ -4017,6 +4029,8 @@ public class MainActivity extends Activity {
 
     private void failPhoto(String reason) {
         if (disposed || !photoBusy) return;
+        boolean search = reason != null && (reason.contains("[W1-P]") || reason.contains("[W1-S]"));
+        if (search) transfer.searchFailed(photoGeneration);
         finishWifiTransferSafely(false);
         photoStatus.setTextColor(Color.rgb(255, 193, 115));
         photoStatus.setText(reason);
@@ -4024,7 +4038,9 @@ public class MainActivity extends Activity {
         if (featureScreen == 4) {
             String current = selectedJpeg == null ? "" :
                     (previewOnly ? "미리보기는 도착했어. " : "현재 사진은 그대로 있어. ");
-            photoAnswerView.setText(current + "원본은 저장되지 않았어. ‘원본 다시 받기’를 누르면 최근 사진을 가져와.");
+            photoAnswerView.setText(current + (search ?
+                    "안경 Wi-Fi에 연결되지 않았어. 연결 창을 닫고 앱에서 ‘원본 다시 받기’를 눌러 줘. 다시 찍을 필요는 없어." :
+                    "원본은 저장되지 않았어. ‘원본 다시 받기’를 누르면 최근 사진을 가져와."));
         }
         log("안경 원본: " + reason);
     }

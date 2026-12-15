@@ -74,6 +74,8 @@ final class PocketMode {
     static boolean waitingForAudio() { return current != null && !current.mediaReady(); }
     static String replyTiming() { return current==null ? "" : current.timing.summary(); }
     static String replySignals() { return current==null ? "" : current.signals.summary(); }
+    static String photoNote() { return current == null ? "" : current.photoNote(); }
+    static boolean photoNeedsReview() { return current != null && current.photoNeedsReview(); }
     static void talk() {
         if (current != null) current.phoneButton();
         else render();

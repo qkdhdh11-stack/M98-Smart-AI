@@ -14,14 +14,23 @@ final class PhotoTransferSession {
     private int token;
     private boolean accelerated;
     private boolean active, shutter, previewComplete, opening, requested;
-    private String announced, requestedName, confirmedName;
+    private String announced, requestedName, confirmedName, savedName;
+    private String lateName, nextManualName, failedName;
 
     void start(int id) {
+        start(id, null, false);
+    }
+
+    // The caller supplies a saved name only for the currently connected glasses.
+    void start(int id, String saved, boolean manual) {
         token = id;
         accelerated = false;
         active = true;
         shutter = previewComplete = opening = requested = false;
-        announced = requestedName = null;
+        announced = requestedName = lateName = null;
+        savedName = manual && nextManualName != null ? nextManualName : saved;
+        if (savedName != null && (savedName.isEmpty() || savedName.equals(failedName))) savedName = null;
+        nextManualName = null;
         lastChunkAt = -1L;
     }
 
@@ -60,12 +69,23 @@ final class PhotoTransferSession {
     }
 
     void announced(int id, String name) {
-        if (current(id) && opening && !requested && name != null && !name.isEmpty())
-            announced = name;
+        if (!current(id) || !opening || name == null || name.isEmpty()) return;
+        if (!requested) announced = name;
+        else if (requestedName == null && (name.startsWith(OriginalPhoto.M98_PREFIX)
+                || name.startsWith("DH-WIFI"))) lateName = name;
+    }
+
+    // Do not re-open Android's dialog. A late BLE name is only a hint for a
+    // user-initiated retry on this live BLE connection, never an approval.
+    void searchFailed(int id) {
+        if (!current(id) || !requested) return;
+        if (requestedName == null) nextManualName = lateName;
+        else failedName = requestedName;
     }
 
     private String confirmed(long now) {
-        return now >= confirmedAt && now - confirmedAt < NAME_TTL ? confirmedName : null;
+        return confirmedName != null && now >= confirmedAt && now - confirmedAt < NAME_TTL
+                ? confirmedName : savedName;
     }
 
     long waitForNetwork(int id, long now) {
@@ -88,6 +108,7 @@ final class PhotoTransferSession {
         if (!current(id)) return;
         if (opening) nextStart = now + BETWEEN_SESSIONS;
         if (received && requestedName != null) {
+            failedName = null;
             confirmedName = requestedName;
             confirmedAt = now;
         } else if (requested && !received) {
@@ -100,5 +121,6 @@ final class PhotoTransferSession {
     void disconnect() {
         active = false;
         announced = requestedName = confirmedName = null;
+        savedName = failedName = lateName = nextManualName = null;
     }
 }

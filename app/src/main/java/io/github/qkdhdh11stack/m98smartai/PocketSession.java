@@ -50,6 +50,20 @@ final class PocketSession {
     private String nextForeign, hearingForeign;
     private boolean offlineResponse;
     private PocketShot photoTurn;
+    // Only non-sensitive outcome labels, never a transcript, image or network name.
+    private String photoTransfer = "", photoVoice = "";
+    private boolean photoDeferred;
+    private long photoFinishedAt = -1L;
+    String photoNote() {
+        if (closed || photoFinishedAt < 0 || now() - photoFinishedAt > 120000L) return "";
+        return photoTransfer + (photoVoice.isEmpty() ? "" : "\n" + photoVoice);
+    }
+    boolean photoNeedsReview() { return photoDeferred && !photoNote().isEmpty(); }
+    private void resetPhotoNote() {
+        photoTransfer = photoVoice = "";
+        photoDeferred = false;
+        photoFinishedAt = -1L;
+    }
     boolean waitingForOriginal() { return photoTurn != null; }
     boolean takingPhotoCommand() { return photoTurn != null && phase == HEARING; }
     int phase = IDLE;
@@ -86,7 +100,10 @@ final class PocketSession {
     void ready() {
         if (phase==IDLE) state(mediaReady() ? READY : GlassesReconnect.AUDIO_WAIT);
     }
-    void photoStatus(String label) { if (phase == IDLE) state(label); }
+    void photoStatus(String label) {
+        photoTransfer = label;
+        if (phase == IDLE) state(label);
+    }
     void event(GlassesControls.Event event) {
         if (closed) return;
         long time = now();
@@ -100,12 +117,14 @@ final class PocketSession {
                 clear(true);
                 watch.clear();
                 lastPhoto = time;
+                resetPhotoNote();
                 if (!prefs(context).getBoolean(PHOTO_AUTO,true)) {
                     host.resetCamera();
                     state("앞버튼 · 안경 촬영");
                     break;
                 }
                 photoTurn = new PocketShot();
+                photoVoice = "설명 요청 미확인";
                 host.shutterObserved();
                 begin(true,false);
                 break;
@@ -212,6 +231,7 @@ final class PocketSession {
 
     private void inputFailed(String reason) {
         // Silence after a reply or shutter is expected. Preserve that result.
+        if (photoTurn != null) photoVoice = reason;
         if (followUp) { idle(READY); return; }
         watch.clear();
         question = reason;
@@ -254,7 +274,7 @@ final class PocketSession {
         }
         finalCheck = true;
         List<byte[]> tail = input.recentFrames(45);
-        if (tail.isEmpty()) { idle(READY); return; }
+        if (tail.isEmpty()) { inputFailed("안경 음성 신호 없음"); return; }
         work.execute(() -> {
             VoiceEndpointDetector.Window last = measure(tail,800);
             ui.post(() -> {
@@ -391,6 +411,7 @@ final class PocketSession {
         if (photoTurn != null) {
             PocketShot.Result result = photoTurn.decide(q);
             if (result == PocketShot.Result.KEEP) { idle(READY); return; }
+            photoVoice = "설명 요청 인식";
             question = q;
             answer = "";
             phase = PHOTO;
@@ -438,6 +459,7 @@ final class PocketSession {
             idle(READY);
             if (host.write(0x22,0x31)) {
                 lastPhoto = now();
+                resetPhotoNote();
                 host.shutterObserved();
                 state("안경에 촬영 요청 보냄");
             } else state("촬영 요청 실패");
@@ -514,7 +536,13 @@ final class PocketSession {
     }
 
     void photoResult(byte[] original, boolean matched) {
-        if (closed || photoTurn == null) return;
+        if (closed) return;
+        photoDeferred = original == null;
+        photoFinishedAt = now();
+        if (photoTurn == null) {
+            if (phase == IDLE) state(READY);
+            return;
+        }
         resolve(photoTurn.saved(original,matched));
     }
 
@@ -527,7 +555,8 @@ final class PocketSession {
         } else if (result == PocketShot.Result.MISSING) {
             photoTurn.cancel();
             photoTurn = null;
-            speak("방금 찍은 원본을 확인하지 못했어.");
+            speak(photoDeferred ? "원본을 받지 못했어. 사진 설명에서 다시 받아 줘." :
+                    "원본은 저장했어. 방금 찍은 사진인지 확인해 줘.");
         }
     }
 
