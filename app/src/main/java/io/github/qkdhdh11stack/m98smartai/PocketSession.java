@@ -249,6 +249,11 @@ final class PocketSession {
     }
 
     private void onSpeechStarted() {
+        final int turn = generation;
+        final boolean foreign = hearingForeign != null;
+        work.execute(() -> {
+            if (valid(turn)) Travel.prepareVoice(context,foreign);
+        });
         if (followUp) {
             hold(27000L);
             state("안경으로 듣는 중");
@@ -282,6 +287,7 @@ final class PocketSession {
 
     private void finishInput(boolean hardwareEnded) {
         if (phase != HEARING || closed) return;
+        final long captureEnd = now();
         if (!hardwareEnded && commanded) host.write(0x56,0);
         commanded = false;
         final List<byte[]> clip = input.snapshot();
@@ -299,7 +305,9 @@ final class PocketSession {
             try {
                 if (!valid(token)) return;
                 OpusPcmDecoder.Result a = OpusPcmDecoder.decode(clip);
-                if (!VoiceEndpointDetector.containsSpeech(a.pcm,a.sampleRate,a.channelCount,0)) {
+                VoiceEndpointDetector.Window measured =
+                        VoiceEndpointDetector.analyze(a.pcm,a.sampleRate,a.channelCount,0);
+                if (measured == null || !measured.speech) {
                     ui.post(() -> { if (valid(token)) idle(READY); });
                     return;
                 }
@@ -318,7 +326,7 @@ final class PocketSession {
                     return;
                 }
                 String text=Travel.hear(context,activeClient,a);
-                ui.post(() -> { if (valid(token)) handle(text); });
+                ui.post(() -> { if (valid(token)) handle(text,captureEnd,measured.quietMs); });
             } catch (Exception error) {
                 ui.post(()->{
                     if(!valid(token))return;
@@ -338,7 +346,7 @@ final class PocketSession {
         ui.post(() -> { if (valid(token)) idle(reason); });
     }
 
-    private void handle(String text) {
+    private void handle(String text, long captureEnd, int trailingMs) {
         WakePhrase.Result wake = WakePhrase.parse(DialogueTranscript.clean(text));
         String q = wake.command.trim();
         if (photoTurn != null) {
@@ -398,6 +406,7 @@ final class PocketSession {
         final String source = sendWatch ? requested : q;
         final LocalQuery query = sendWatch ? null : LocalQuery.parse(q);
         final String lang = prefs(context).getString(WATCH_LANG,"ja");
+        final long translating = now();
         final int token = ++generation;
         limit(token,sendWatch ? 40000L : query!=null ? 35000L : 30000L);
         GeminiClient activeClient = client;
@@ -411,10 +420,16 @@ final class PocketSession {
                     String translated=translation.value;
                     ui.post(() -> {
                         if (!valid(token)) return;
+                        long sending = now();
                         new WatchSpeechSender(context).speak(translated,lang,(sent,ignored) ->
                                 ui.post(() -> {
                                     if (!valid(token)) return;
-                                    if (sent) { answer = translated; idle(translation.offline?"Google 번역 · 워치 전송":"워치에 번역 문장 전송"); }
+                                    if (sent) {
+                                        WatchTiming.record(captureEnd,trailingMs,translating,sending,now(),
+                                                lang,translation.offline,translation.card);
+                                        answer = translated;
+                                        idle(translation.offline?"Google 번역 · 워치 전송":"워치에 번역 문장 전송");
+                                    }
                                     else speak(ignored);
                                 }));
                     });

@@ -28,6 +28,12 @@ final class Travel {
     static boolean local(Context c){
         return forced(c)||!online(c,false)||android.os.SystemClock.elapsedRealtime()<fallbackUntil;
     }
+    // Called once on confirmed speech, on a worker. A miss can be retried by recognize().
+    static void prepareVoice(Context c, boolean foreign) {
+        try {
+            if (foreign || local(c)) OfflineVoice.prepare(c.getApplicationContext());
+        } catch (IOException | RuntimeException ignored) { }
+    }
     static String name(String code){return "ko".equals(code)?"한국어":WatchLanguages.label(code);}
     static Set<String> installed() throws Exception {
         Set<String> result=new HashSet<>();
@@ -40,6 +46,74 @@ final class Travel {
         return Translation.getClient(new TranslatorOptions.Builder()
             .setSourceLanguage(TravelPolicy.language(from)).setTargetLanguage(TravelPolicy.language(to)).build());
     }
+    // Retain one idle language pair for consecutive sentences. Never share a client
+    // with an in-flight task or keep the translated sentences in this cache.
+    private static final class ReadyPair {
+        final String from, to;
+        final Translator translator;
+        final long generation;
+        ReadyPair(String from,String to,long generation) {
+            this.from=from;this.to=to;this.generation=generation;
+            translator=client(from,to);
+        }
+    }
+    private static final long KEEP_MS=60_000L;
+    private static final java.util.concurrent.ScheduledThreadPoolExecutor cleanup=timer();
+    private static java.util.concurrent.ScheduledThreadPoolExecutor timer(){
+        java.util.concurrent.ScheduledThreadPoolExecutor t=new java.util.concurrent.ScheduledThreadPoolExecutor(1,r->{
+            Thread worker=new Thread(r,"translation-release");
+            worker.setDaemon(true);
+            return worker;
+        });
+        t.setRemoveOnCancelPolicy(true);
+        t.setKeepAliveTime(15,TimeUnit.SECONDS);
+        t.allowCoreThreadTimeOut(true);
+        return t;
+    }
+    private static ReadyPair idle;
+    private static long generation, expires;
+    private static java.util.concurrent.ScheduledFuture<?> expiry;
+
+    private static synchronized void discardIdle() {
+        if(expiry!=null)expiry.cancel(false);
+        expiry=null;
+        if(idle!=null){idle.translator.close();idle=null;}
+    }
+    private static synchronized void invalidatePairs() {
+        generation++;
+        discardIdle();
+    }
+    private static ReadyPair acquire(String from,String to)throws Exception {
+        long token;
+        synchronized(Travel.class) {
+            if(idle!=null && idle.from.equals(from) && idle.to.equals(to) &&
+                    android.os.SystemClock.elapsedRealtime()<expires) {
+                ReadyPair cached=idle;
+                idle=null;
+                expiry.cancel(false);
+                expiry=null;
+                return cached;
+            }
+            token=generation;
+            discardIdle();
+        }
+        Set<String> models=installed();
+        for(String code:new String[]{from,to})if(!TravelPolicy.ready(models,code))
+            throw new IOException(name(code)+" 언어팩이 필요해요. 대화 통역 오른쪽 위의 언어팩을 눌러 주세요.");
+        return new ReadyPair(from,to,token);
+    }
+    private static synchronized void release(ReadyPair pair,boolean reusable) {
+        if(!reusable || pair.generation!=generation){pair.translator.close();return;}
+        discardIdle();
+        idle=pair;
+        expires=android.os.SystemClock.elapsedRealtime()+KEEP_MS;
+        long deadline=expires;
+        expiry=cleanup.schedule(()->{
+            synchronized(Travel.class) {
+                if(idle==pair && expires==deadline)discardIdle();
+            }
+        },KEEP_MS,TimeUnit.MILLISECONDS);
+    }
     static void download(Context c,String language)throws Exception{
         if(!online(c,true))throw new IOException("Wi-Fi 연결을 확인해 주세요.");
         Translator t=client("ko",language);
@@ -50,7 +124,9 @@ final class Travel {
     static void remove(String code)throws Exception{
         if("en".equals(code))return;
         TranslateRemoteModel model=new TranslateRemoteModel.Builder(TravelPolicy.language(code)).build();
-        Tasks.await(RemoteModelManager.getInstance().deleteDownloadedModel(model),25,TimeUnit.SECONDS);
+        invalidatePairs();
+        try { Tasks.await(RemoteModelManager.getInstance().deleteDownloadedModel(model),25,TimeUnit.SECONDS); }
+        finally { invalidatePairs(); }
     }
     static final class Text {
         final String value; final boolean offline,card;
@@ -60,15 +136,14 @@ final class Travel {
     static String translateLocal(String input,String from,String to)throws Exception{
         if(input==null||input.trim().isEmpty()||input.length()>1600)throw new IOException("한 문장씩 말해 주세요.");
         if(from.equals(to))return input;
-        Set<String> models=installed();
-        for(String code:new String[]{from,to})if(!TravelPolicy.ready(models,code))
-            throw new IOException(name(code)+" 언어팩이 필요해요. 대화 통역 오른쪽 위의 언어팩을 눌러 주세요.");
-        Translator t=client(from,to);
+        ReadyPair pair=acquire(from,to);
+        boolean success=false;
         try {
-            String answer=Tasks.await(t.translate(input.trim()),18,TimeUnit.SECONDS);
+            String answer=Tasks.await(pair.translator.translate(input.trim()),18,TimeUnit.SECONDS);
             if(answer==null||answer.trim().isEmpty())throw new IOException("번역 결과가 없어요.");
+            success=true;
             return answer.trim();
-        }finally{t.close();}
+        }finally{release(pair,success);}
     }
     static Text translate(Context c,GeminiClient g,String value,String from,String to,boolean stayLocal)throws Exception{
         return translate(c,g,value,from,to,stayLocal,()->true);

@@ -603,8 +603,11 @@ public class MainActivity extends Activity {
                     finishSpokenQuestion(true);
                     return;
                 }
-                if (!started && speechEndpoint.hasHeardSpeech() && automaticFollowUpCapture)
-                    updateAiCards("듣고 있어. 계속 말해 줘.", "");
+                if (!started && speechEndpoint.hasHeardSpeech()) {
+                    android.content.Context app = getApplicationContext();
+                    new Thread(() -> Travel.prepareVoice(app,false), "m98-prepare-speech").start();
+                    if (automaticFollowUpCapture) updateAiCards("듣고 있어. 계속 말해 줘.", "");
+                }
                 main.postDelayed(() -> examineSpeechEndpoint(session), speechEndpoint.nextPollMs());
             });
         }, "glasses-voice-endpoint").start();
@@ -688,6 +691,7 @@ public class MainActivity extends Activity {
 
     private void finishSpokenQuestion(boolean automatic, boolean alreadyStopped) {
         if (!oneButtonTalkActive || !micActive) return;
+        final long captureEnd = android.os.SystemClock.elapsedRealtime();
         oneButtonTalkActive = false;
         micActive = false;
         micSessionGeneration++;
@@ -702,7 +706,7 @@ public class MainActivity extends Activity {
         main.postDelayed(() -> {
             if (turn != dialogueGeneration) return;
             closingQuestion = false;
-            if (!disposed && appForeground && isConnected && !micActive) handleRecordedGlassesCommand();
+            if (!disposed && appForeground && isConnected && !micActive) handleRecordedGlassesCommand(captureEnd);
             resetTalkButton();
         }, 180L);
     }
@@ -1969,7 +1973,20 @@ public class MainActivity extends Activity {
         outboundTranslationButton.setText("워치로 보내기");
         Mint.style(outboundTranslationButton,"send",Mint.GREEN,Mint.INK,17,22);
         page.addView(outboundTranslationButton,Mint.gap(this,-1,dp(56),0,12));
-        note(page,"“워치로 보내줘” · 오프라인은 Google 번역 사용");
+        LinearLayout footer=Mint.box(this,false);
+        TextView hint=Mint.text(this,"“워치로 보내줘” · 오프라인은 Google 번역 사용",12,Mint.HINT,false);
+        Mint.single(hint,10,12);
+        footer.addView(hint,Mint.lp(0,-1,1));
+        hint.setGravity(Gravity.CENTER_VERTICAL);
+        Button times=Mint.action(this,"전송 시간",null,false);
+        Mint.style(times,null,Mint.BG,Mint.GREEN,14,6);
+        times.setContentDescription("최근 전송 시간 보기");
+        times.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("최근 전송 시간").setMessage(WatchTiming.summary())
+                .setPositiveButton("닫기",null)
+                .setNeutralButton("기록 지우기",(dialog,which)->WatchTiming.clear()).show());
+        footer.addView(times,dp(78),dp(48));
+        page.addView(footer,-1,dp(48));
     }
 
     private void showSplitPhotoScreen() {
@@ -2441,7 +2458,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void handleRecognizedGlassesSpeech(String recognized) {
+    private void handleRecognizedGlassesSpeech(String recognized, long captureEnd, int trailingMs) {
         recognized = DialogueTranscript.clean(recognized);
         if (recognized.isEmpty()) { discardQuietInput(); return; }
         WakePhrase.Result wake = WakePhrase.parse(recognized);
@@ -2459,7 +2476,7 @@ public class MainActivity extends Activity {
         String outgoing=watchCommand.take(question,android.os.SystemClock.elapsedRealtime());
         if (outgoing!=null) {
             aiFollowUpEnabled = true;
-            sendSpeechToWatch(outgoing);
+            sendSpeechToWatch(outgoing,captureEnd,trailingMs);
             return;
         }
         if (isConversationStopRequest(question)) {
@@ -2522,7 +2539,7 @@ public class MainActivity extends Activity {
         }, INTERPRET_IDLE_MS + 80L);
     }
 
-    private void sendSpeechToWatch(String korean) {
+    private void sendSpeechToWatch(String korean, long captureEnd, int trailingMs) {
         if (korean.isEmpty()) {
             log("보낼 이전 한국말이 없어. 먼저 한국어로 말해 줘.");
             if (speechOutput != null) speechOutput.speak("먼저 보낼 말을 해 줘.");
@@ -2534,12 +2551,14 @@ public class MainActivity extends Activity {
         }
         String code = PocketMode.prefs(this).getString(PocketMode.WATCH_LANG,"ja");
         final int turn=dialogueGeneration;
+        final long translating=android.os.SystemClock.elapsedRealtime();
         updateAiCards(korean,WatchLanguages.label(code)+"로 번역 중");
         outboundInProgress = true;
         outboundResult.setText("직전 한국말 번역 중: " + korean);
         new Thread(() -> {
             try {
-                String translated = Travel.outbound(this,gemini,korean,code).value;
+                Travel.Text translation = Travel.outbound(this,gemini,korean,code);
+                String translated = translation.value;
                 main.post(() -> {
                     if (disposed || turn!=dialogueGeneration || !appForeground) return;
                     lastOutboundLocale=WatchLanguages.locale(code);
@@ -2547,9 +2566,13 @@ public class MainActivity extends Activity {
                     lastOutboundCode = code;
                     outboundInput.setText(korean);
                     outboundResult.setText(translated);
+                    long sending=android.os.SystemClock.elapsedRealtime();
                     watchSpeechSender.speak(translated, code, (success, status) ->
                             main.post(() -> {
                                 if(disposed || turn!=dialogueGeneration)return;
+                                if(success && captureEnd>=0) WatchTiming.record(captureEnd,trailingMs,
+                                        translating,sending,android.os.SystemClock.elapsedRealtime(),
+                                        code,translation.offline,translation.card);
                                 updateAiCards(korean,success?translated:status);
                                 if(!success && speechOutput!=null)speechOutput.speak(status);
                             }));
@@ -2564,7 +2587,7 @@ public class MainActivity extends Activity {
         }, "m98-send-last-speech").start();
     }
 
-    private void handleRecordedGlassesCommand() {
+    private void handleRecordedGlassesCommand(long captureEnd) {
         if (voiceCommandBusy || micActive || playbackInProgress) return;
         java.util.List<byte[]> frames = opusFrames.snapshot();
         if (frames.isEmpty()) { discardQuietInput(); return; }
@@ -2575,7 +2598,9 @@ public class MainActivity extends Activity {
             try {
                 OpusPcmDecoder.Result audio = OpusPcmDecoder.decode(frames);
                 if (turn != dialogueGeneration || disposed) return;
-                if (!VoiceEndpointDetector.containsSpeech(audio.pcm, audio.sampleRate, audio.channelCount, 0)) {
+                VoiceEndpointDetector.Window measured =
+                        VoiceEndpointDetector.analyze(audio.pcm, audio.sampleRate, audio.channelCount, 0);
+                if (measured == null || !measured.speech) {
                     main.post(() -> {
                         if (!disposed && turn == dialogueGeneration) discardQuietInput();
                     });
@@ -2587,7 +2612,7 @@ public class MainActivity extends Activity {
                     if (!disposed && appForeground && turn == dialogueGeneration) {
                         if (recognized.isEmpty()) { discardQuietInput(); return; }
                         log("음성 질문 인식 완료");
-                        handleRecognizedGlassesSpeech(recognized);
+                        handleRecognizedGlassesSpeech(recognized,captureEnd,measured.quietMs);
                     }
                 });
             } catch (Exception e) {
@@ -2846,7 +2871,7 @@ public class MainActivity extends Activity {
                                     }
                                 }
                                 String question = phrase.invoked ? phrase.command : recognized;
-                                handleRecognizedGlassesSpeech(question);
+                                handleRecognizedGlassesSpeech(question,-1,-1);
                             }
                             @Override public void finished() {
                                 if (recognizeButton != null) recognizeButton.setEnabled(true);
@@ -2925,6 +2950,7 @@ public class MainActivity extends Activity {
 
     private void translateAndSpeakOutbound() {
         if (outboundInProgress) return;
+        final long translating=android.os.SystemClock.elapsedRealtime();
         String source = outboundInput.getText().toString().trim();
         if (source.isEmpty()) {
             outboundResult.setText("말하고 싶은 한국어 문장을 먼저 입력해 줘.");
@@ -2951,8 +2977,12 @@ public class MainActivity extends Activity {
                     lastOutboundLocale = locale;
                     outboundResult.setText(result);
                     if (featureScreen == 3) {
+                        long sending=android.os.SystemClock.elapsedRealtime();
                         watchSpeechSender.speak(result, code, (success, status) ->
                                 main.post(() -> {
+                                    if (success) WatchTiming.record(-1,-1,translating,sending,
+                                            android.os.SystemClock.elapsedRealtime(),
+                                            code,translation.offline,translation.card);
                                     if (disposed) return;
                                     if (success) RecentActivityStore.record(this, 3);
                                     if(mintWatchStatus!=null)
