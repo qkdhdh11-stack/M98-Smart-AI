@@ -417,7 +417,7 @@ final class PocketSession {
             phase = PHOTO;
             int token = ++generation;
             state("방금 찍은 원본 확인 중");
-            limit(token,20000L);
+            limit(token,PocketShot.DECISION_LIMIT_MS);
             resolve(result);
             return;
         }

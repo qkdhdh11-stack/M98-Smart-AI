@@ -5,6 +5,13 @@ package io.github.qkdhdh11stack.m98smartai;
  * State lives only until cancellation, replacement, timeout, or first consumption.
  */
 final class PocketShot {
+    // Deadlines, never sleeps. The Wi-Fi request starts after BLE preparation
+    // (320 + optional 650 + 1900 ms). A voice decision may precede CAPTURE_DONE.
+    static final long CAPTURE_LIMIT_MS = 9_500L;
+    static final int WIFI_SEARCH_MS = 25_000;
+    static final long COPY_LIMIT_MS = 3_000L + WIFI_SEARCH_MS + 6_000L;
+    static final long DECISION_LIMIT_MS = CAPTURE_LIMIT_MS + COPY_LIMIT_MS + 1_500L;
+
     enum Result { WAIT, KEEP, DESCRIBE, MISSING }
     private boolean decided, wanted, received, closed;
     private byte[] original;

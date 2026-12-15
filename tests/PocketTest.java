@@ -7,6 +7,10 @@ import static io.github.qkdhdh11stack.m98smartai.PocketShot.Result.*;
 public final class PocketTest {
     static void ok(boolean test) { if (!test) throw new AssertionError(); }
     public static void main(String[] args) {
+        // Regress the 25.35 s connection + 0.64 s save observed on the S24.
+        ok(PocketShot.COPY_LIMIT_MS > 25_987L);
+        ok(PocketShot.COPY_LIMIT_MS > 320L + 650L + 1900L + PocketShot.WIFI_SEARCH_MS + 640L);
+        ok(PocketShot.DECISION_LIMIT_MS > PocketShot.CAPTURE_LIMIT_MS + PocketShot.COPY_LIMIT_MS);
         PocketControls keys = new PocketControls();
         ok(keys.key(SHUTTER_KEY,0,false,false,false) == CAMERA_KEY);
         ok(keys.key(SHUTTER_KEY,18,true,true,false) == PocketControls.Step.NONE);

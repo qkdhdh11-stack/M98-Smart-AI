@@ -79,10 +79,10 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         int id = ++token;
         shot = new FastCapture(false,false,now);
         shot.shutter(now);
-        cpu.acquire(11000L);
+        cpu.acquire(PocketShot.CAPTURE_LIMIT_MS + 1500L);
         timer.postDelayed(() -> {
             if (id == token && !complete && !saving) defer("촬영 완료 신호 없음");
-        },9500L);
+        },PocketShot.CAPTURE_LIMIT_MS);
     }
 
     private boolean unlocked() {
@@ -101,10 +101,10 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         scheduled = true;
         final int id = token;
         if (cpu.isHeld()) cpu.release();
-        cpu.acquire(18000L);
+        cpu.acquire(PocketShot.COPY_LIMIT_MS + 1500L);
         timer.postDelayed(() -> {
             if (id == token && !saving) defer("원본 수신 시간 초과");
-        },16500L);
+        },PocketShot.COPY_LIMIT_MS);
         timer.postDelayed(() -> open(id,false),320L);
     }
 

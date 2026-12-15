@@ -160,7 +160,7 @@ final class EyevueWifiImporter {
                     });
                 }
             };
-            connectivity.requestNetwork(request, callback, 25000);
+            connectivity.requestNetwork(request, callback, PocketShot.WIFI_SEARCH_MS);
             handler.postDelayed(() -> fail(token, "원본 전송 시간 초과 [W4]"), 45000L);
         } catch (SecurityException e) {
             fail(token, "Wi-Fi 연결 권한을 확인해 줘.");
