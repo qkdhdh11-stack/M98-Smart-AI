@@ -15,6 +15,7 @@ import java.util.concurrent.Executors;
 
 /** A single foreground-service owner for a user-enabled M98. No phone microphone. */
 final class PocketSession {
+    private static final int MIN_POLL_FRAMES = 10;
     interface Host {
         boolean write(int command, int value);
         void state(String status, boolean busy);
@@ -105,9 +106,25 @@ final class PocketSession {
                 break;
             case LISTEN: begin(false,false); break;
             case NATIVE_LISTEN: begin(false,true); break;
-            case STOP: stop(); break;
+            case STOP:
+                if (phase == HEARING && !followUp) {
+                    host.cancelTransfer();
+                    inputFailed(event == GlassesControls.Event.CANCEL ?
+                            "안경에서 중지 신호를 받았어." : "안경 호출 신호가 다시 들어와서 듣기를 멈췄어.");
+                } else stop();
+                break;
             case END:
-                if (now()-lastStart > 320L) finishInput(true);
+                if (time - lastStart <= 320L) break;
+                if (!followUp && commanded && time - began < VoiceEndpointDetector.POLL_MS
+                        && input.acceptedCount() == 0) {
+                    // An end notification from the previous stream can race the
+                    // first packets. Only observe the already requested stream.
+                    // A real stop cancels this check and never restarts the mic.
+                    final int token = generation;
+                    ui.postDelayed(() -> {
+                        if (listening(token) && input.acceptedCount() == 0) finishInput(true);
+                    }, 300L);
+                } else finishInput(true);
                 break;
             default: break;
         }
@@ -148,16 +165,19 @@ final class PocketSession {
 
     private void begin(boolean next, boolean nativeStream) {
         if (closed || phase != IDLE || !enabled(context)) return;
+        followUp = next;
+        // The UI belongs to this attempt. Keep the separate prior-sentence
+        // buffer until we can tell whether this turn is a watch command.
+        if (!next) question = answer = "";
         if (photoTurn == null) host.cancelTransfer();
         if (!bluetoothAudio()) {
             if (nativeStream) host.write(0x56,0);
-            idle("안경 미디어 오디오를 연결해 줘.");
+            inputFailed("안경 미디어 오디오를 연결해 줘.");
             return;
         }
         final int token = ++generation;
         input.clear();
         phase = HEARING;
-        followUp = next;
         endpoint = new VoiceEndpointDetector();
         lastFrames = 0;
         checking = finalCheck = false;
@@ -166,7 +186,7 @@ final class PocketSession {
         hold(next ? VoiceEndpointDetector.FOLLOW_UP_MS + 2500L : 28000L);
         state(hearingForeign!=null ? WatchLanguages.label(hearingForeign)+" 한 문장 듣는 중" :
                 photoTurn != null ? "촬영 · ‘이거 뭐야?’ 대기 " + VoiceEndpointDetector.FOLLOW_UP_LABEL :
-                next ? "다음 질문 대기 · " + VoiceEndpointDetector.FOLLOW_UP_LABEL : "안경으로 듣는 중");
+                next ? "다음 질문 대기 · " + VoiceEndpointDetector.FOLLOW_UP_LABEL : "안경 음성 신호 기다리는 중");
         if (nativeStream) {
             armInput(token);
         } else {
@@ -174,27 +194,35 @@ final class PocketSession {
                 if (cue == null) cue = new ToneGenerator(AudioManager.STREAM_MUSIC, 45);
                 cue.startTone(ToneGenerator.TONE_PROP_BEEP, 90);
             } catch (RuntimeException ignored) { }
-            ui.postDelayed(() -> {
-                if (!listening(token)) return;
-                // A simultaneous native stream takes precedence over a synthetic microphone start.
-                commanded = input.acceptedCount() > 0 || host.write(0x57,0);
-                if (!commanded && photoTurn != null) {
-                    ui.postDelayed(() -> {
-                        if (!listening(token)) return;
-                        commanded = input.acceptedCount() > 0 || host.write(0x57,0);
-                        if (commanded) armInput(token);
-                        else idle("안경 마이크를 열지 못했어.");
-                    },350L);
-                    return;
-                }
-                if (!commanded) { idle("안경 마이크를 열지 못했어."); return; }
-                armInput(token);
-            }, 150L);
+            ui.postDelayed(() -> requestInput(token, !next || photoTurn != null), 150L);
         }
     }
 
+    private void requestInput(int token, boolean allowRetry) {
+        if (!listening(token)) return;
+        // Only retry a rejected write. Never duplicate an accepted start or
+        // re-open a stream that was stopped while the retry was pending.
+        commanded = input.acceptedCount() > 0 || host.write(0x57,0);
+        if (commanded) armInput(token);
+        else if (allowRetry)
+            ui.postDelayed(() -> requestInput(token,false), photoTurn != null ? 350L : 180L);
+        else inputFailed("안경 마이크를 열지 못했어.");
+    }
+
+    private void inputFailed(String reason) {
+        // Silence after a reply or shutter is expected. Preserve that result.
+        if (followUp) { idle(READY); return; }
+        watch.clear();
+        question = reason;
+        answer = "안경 뒷버튼을 한 번 누르고 시작음이 끝나면 다시 말해 줘.";
+        idle(reason);
+    }
+
     void packet(byte[] packet) {
-        if (!closed && phase == HEARING) input.offer(packet);
+        if (closed || phase != HEARING) return;
+        boolean first = !followUp && hearingForeign == null && input.acceptedCount() == 0;
+        input.offer(packet);
+        if (first && input.acceptedCount() > 0) state("안경으로 듣는 중");
     }
 
     private void armInput(int token) {
@@ -204,11 +232,14 @@ final class PocketSession {
         ui.postDelayed(() -> {
             if (!listening(token)) return;
             if (endpoint.hasHeardSpeech()) finishInput(false);
-            else idle(READY);
+            else inputFailed("목소리를 감지하지 못했어.");
         },25000L);
         // Follow-up and shutter sessions already handle missing audio at the deadline.
         if (!followUp) ui.postDelayed(() -> {
-            if (listening(token) && input.acceptedCount() == 0) idle("안경 음성 신호 없음");
+            if (!listening(token)) return;
+            int frames = input.acceptedCount();
+            if (frames == 0) inputFailed("안경 음성 신호 없음");
+            else if (frames < MIN_POLL_FRAMES) inputFailed("안경 음성 신호가 도중에 끊겼어.");
         },2600L);
     }
 
@@ -263,7 +294,7 @@ final class PocketSession {
     private void poll(int token) {
         if (!listening(token) || checking || finalCheck) return;
         int count = input.acceptedCount();
-        if (count < 10 || count == lastFrames) {
+        if (count < MIN_POLL_FRAMES || count == lastFrames) {
             if (endpoint.hasHeardSpeech() && endpoint.sample(false)) finishInput(false);
             else ui.postDelayed(() -> poll(token), VoiceEndpointDetector.POLL_MS);
             return;
@@ -292,7 +323,10 @@ final class PocketSession {
         commanded = false;
         final List<byte[]> clip = input.snapshot();
         input.clear();
-        if (clip.isEmpty()) { idle(READY); return; }
+        if (clip.isEmpty()) {
+            inputFailed(hardwareEnded ? "음성을 받기 전에 안경에서 녹음이 끝났어." : "안경 음성 신호 없음");
+            return;
+        }
         final int token = ++generation;
         phase = THINKING;
         if (photoTurn != null) host.voiceFinished();
@@ -308,7 +342,10 @@ final class PocketSession {
                 VoiceEndpointDetector.Window measured =
                         VoiceEndpointDetector.analyze(a.pcm,a.sampleRate,a.channelCount,0);
                 if (measured == null || !measured.speech) {
-                    ui.post(() -> { if (valid(token)) idle(READY); });
+                    ui.post(() -> {
+                        if (valid(token)) inputFailed(measured == null ?
+                                "안경 음성이 너무 짧거나 불완전해." : "목소리를 감지하지 못했어.");
+                    });
                     return;
                 }
                 if (!valid(token)) return;
@@ -331,7 +368,7 @@ final class PocketSession {
                 ui.post(()->{
                     if(!valid(token))return;
                     if(foreign!=null){offlineResponse=true;speak(Travel.error(error));}
-                    else idle("음성을 인식하지 못했어.");
+                    else inputFailed("음성을 인식하지 못했어.");
                 });
             }
         });
@@ -369,12 +406,7 @@ final class PocketSession {
         // Never replace the last reply with an empty automatic follow-up. For an
         // explicit attempt, make it clear that the previous answer is not current.
         if (q.isEmpty() || WatchCommand.filler(q)) {
-            if (!followUp) {
-                watch.clear();
-                question = "질문을 알아듣지 못했어.";
-                answer = "안경 뒷버튼을 한 번 누르고 시작음이 끝나면 다시 말해 줘.";
-            }
-            idle(READY);
+            inputFailed("질문을 알아듣지 못했어.");
             return;
         }
         if (WatchCommand.unclear(q)) {
