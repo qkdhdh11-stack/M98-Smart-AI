@@ -173,12 +173,25 @@ final class Travel {
         return translate(c,g,value,"ko",to,false);
     }
     static String hear(Context c,GeminiClient g,OpusPcmDecoder.Result audio)throws Exception{
+        String cloud = null;
         if(!local(c)&&g.hasKey()){
-            try{return GeminiAudioTranscriber.transcribeQuestion(g,audio.pcm,audio.sampleRate,audio.channelCount,ignored->{});}
+            try{cloud=GeminiAudioTranscriber.transcribeQuestion(g,audio.pcm,audio.sampleRate,audio.channelCount,ignored->{});}
             catch(GeminiAudioTranscriber.TimecodeOnly offset){
                 // Retry this already captured clip locally once. Stay online for the next turn.
             }
             catch(Exception failed){weak();}
+        }
+        if (cloud!=null) {
+            if (!OfflineQuickAnswer.timerRequest(WakePhrase.parse(cloud).command)) return cloud;
+            // Only a clear current-time question can replace a suspected timer
+            // misrecognition. Never promote a second-pass watch/camera command.
+            try {
+                String retry=OfflineVoice.recognize(c,audio.pcm,audio.sampleRate,audio.channelCount,"ko");
+                if (OfflineQuickAnswer.clockQuestion(WakePhrase.parse(retry).command)) return retry;
+            } catch (Exception unavailable) {
+                // The local timer response is truthful even if recognition fails.
+            }
+            return cloud;
         }
         return OfflineVoice.recognize(c,audio.pcm,audio.sampleRate,audio.channelCount,"ko");
     }

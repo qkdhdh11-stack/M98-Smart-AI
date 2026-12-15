@@ -24,8 +24,31 @@ public final class WakePhraseSmokeTest {
         WakePhrase.Result r4 = WakePhrase.parse("헤이엘리스! 지금 몇시야?");
         yes(r4.invoked, "combined form");
         yes(r4.command.equals("지금 몇시야?"), "combined form command");
+        WakePhrase.Result repeated = WakePhrase.parse("헤이 엘리스, 헤이 앨리스. 헤이엘리스! 헤이 엘리스 지금 몇 시야?");
+        yes(repeated.invoked && repeated.command.equals("지금 몇 시야?"), "repeated wake prefix");
+        yes(WakePhrase.parse("헤이 엘리스… 헤이 엘리스!").command.isEmpty(), "only repeated calls");
+        yes(WakePhrase.parse("헤이 엘리스, 헤이 엘리스라는 말이 무슨 뜻이야?").command
+                .equals("헤이 엘리스라는 말이 무슨 뜻이야?"), "preserve a name within a question");
+        yes(!WakePhrase.parse("내가 헤이 엘리스라고 하면 돼?").invoked, "do not strip non-leading words");
 
         yes(OfflineQuickAnswer.answer("지금 몇시야", -1) != null, "offline clock");
+        for (String time : new String[]{"지금 몇 시야?", "지금 몇 시지?", "지금 몇 시예요?",
+                "지금 시간 알려 줘.", "현재 몇 시인지 알려 줘", "몇 시야?"}) {
+            yes(OfflineQuickAnswer.clockQuestion(time), time);
+            yes(!OfflineQuickAnswer.timerRequest(time), time);
+            yes(OfflineQuickAnswer.answer(time,-1).startsWith("지금은 "), time);
+        }
+        for (String timer : new String[]{"3초 타이머 실행해줘", "3초 타이머 실행해 줘.",
+                "삼 초 타이머 시작해 줘", "타이머를 3초로 설정해 줘", "5분짜리 타이머 맞춰줘"}) {
+            yes(OfflineQuickAnswer.timerRequest(timer), timer);
+            yes(!OfflineQuickAnswer.clockQuestion(timer), timer);
+            yes(OfflineQuickAnswer.answer(timer,-1).contains("시작할 수 없어"), timer);
+        }
+        for (String other : new String[]{"3초 타이머 실행해 줘 워치로 보내줘", "타이머를 설정하는 방법",
+                "타이머가 뭐야?", "지금 몇 시야 영어로 말해 줘", "3초 타이머 실행하지 마",
+                "사진 찍어 줘", "오후 3시까지 몇 시간 남았어?"}) {
+            yes(!OfflineQuickAnswer.timerRequest(other) && !OfflineQuickAnswer.clockQuestion(other), other);
+        }
         yes(OfflineQuickAnswer.answer("안경 배터리", 84).contains("84퍼센트"), "battery response");
         yes(OfflineQuickAnswer.answer("안경 배터리", -1).contains("받지 못했어"), "unknown battery");
         yes(OfflineQuickAnswer.answer("오늘 날씨", -1) == null, "never invent current weather");

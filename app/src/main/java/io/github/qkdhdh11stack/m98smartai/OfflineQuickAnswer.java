@@ -11,6 +11,29 @@ import java.util.regex.Pattern;
  * Avoid making up weather, navigation, medical or other live facts.
  */
 final class OfflineQuickAnswer {
+    // A conversational reply cannot start a device timer. Only match a direct
+    // request, not a question about timers or text intended for the watch.
+    private static final String DURATION =
+            "(?:[0-9]{1,4}|[영일이삼사오육칠팔구십백천]{1,6}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무)(?:초|분|시간)";
+    private static final Pattern TIMER = Pattern.compile(
+            "(?:(?:" + DURATION + "(?:짜리)?)?타이머(?:를)?|타이머(?:를)?" +
+            DURATION + "(?:로|동안)?)(?:좀)?(?:실행해?|시작해?|설정해?|맞춰|켜|돌려|해|틀어|작동시켜)" +
+            "(?:줘요?|주세요|줄래요?)?");
+    private static final Pattern CLOCK = Pattern.compile(
+            "(?:(?:지금|현재)?몇시(?:야|지|예요|에요|인지알려줘|인가요|니|죠)?|(?:지금|현재)?시간(?:을)?알려줘|현재시간)");
+
+    private static String compact(String text) {
+        return text==null ? "" : text.replaceAll("[?!！？。.,…\\s]","");
+    }
+
+    static boolean timerRequest(String text) {
+        return text!=null && text.length()<=100 && TIMER.matcher(compact(text)).matches();
+    }
+
+    static boolean clockQuestion(String text) {
+        return text!=null && text.length()<=100 && CLOCK.matcher(compact(text)).matches();
+    }
+
     // Explicit Korean counting requests only. Keep ranges bounded for spoken output.
     private static final String NUMBER = "([0-9]{1,3}|[가-힣]{1,4})";
     private static final Pattern COUNT = Pattern.compile(
@@ -55,17 +78,16 @@ final class OfflineQuickAnswer {
         if (spoken == null) return null;
         String sequence=count(spoken);
         if (sequence!=null) return sequence;
-        String text = spoken.trim().replaceAll("[?!！?。.,\\s]", "");
+        String text = compact(spoken);
         if (text.isEmpty()) return null;
+        if (timerRequest(spoken)) return "타이머 요청으로 들렸어. 이 앱에서는 타이머를 시작할 수 없어.";
         if (text.contains("안경배터리") || text.contains("안경충전") ||
                 text.equals("배터리몇퍼센트") || text.equals("안경몇퍼센트")) {
             if (glassesBattery >= 0 && glassesBattery <= 100)
                 return "안경 배터리는 " + glassesBattery + "퍼센트야.";
             return "아직 안경 배터리 정보를 받지 못했어. 안경 연결 상태를 확인해 줘.";
         }
-        if (text.equals("몇시야") || text.equals("지금몇시야") ||
-                text.equals("시간알려줘") || text.equals("현재시간") ||
-                text.equals("몇시지")) {
+        if (clockQuestion(spoken)) {
             return "지금은 " +
                 new SimpleDateFormat("a h시 m분", Locale.KOREA).format(new Date()) + "이야.";
         }

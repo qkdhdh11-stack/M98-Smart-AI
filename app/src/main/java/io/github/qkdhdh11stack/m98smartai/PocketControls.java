@@ -22,7 +22,9 @@ final class PocketControls {
                 // Some devices send 51 immediately after F8 01. This is never a new request.
                 return !busy || within(now, lastRear, 420) ? Step.NONE : Step.STOP;
             case INVOKE:
-                // 97 can also accompany a button-initiated stream.
+                // A repeated invocation on an open microphone is not a stop key.
+                // Do not reset the capture deadline or debounce the next rear press.
+                if (mic) return Step.NONE;
                 if (within(now, lastNative, 600) || within(now, lastRear, 450) ||
                         within(now, lastTouch, 450)) return Step.NONE;
                 lastNative = now;

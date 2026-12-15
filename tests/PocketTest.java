@@ -25,6 +25,15 @@ public final class PocketTest {
         ok(keys.touch(8010,true,false) == PocketControls.Step.NONE);
         ok(keys.touch(9010,true,true) == STOP);
         ok(keys.key(INVOKE,10500,true,false,true) == STOP);
+        PocketControls repeat = new PocketControls();
+        ok(repeat.key(INVOKE,1000,false,false,false) == NATIVE_LISTEN);
+        for (long t : new long[]{1150, 1950, 3600, 6200})
+            ok(repeat.key(INVOKE,t,true,true,false) == PocketControls.Step.NONE);
+        ok(repeat.key(REAR_KEY,6250,true,true,false) == STOP);
+        ok(repeat.key(REAR_KEY,8000,false,false,false) == LISTEN);
+        ok(repeat.key(INVOKE,9200,true,true,false) == PocketControls.Step.NONE);
+        ok(repeat.key(MIC_END,9400,true,true,false) == END);
+        ok(repeat.key(CANCEL,9500,true,true,false) == STOP);
         byte[] original = {1,2,3};
         for (String s : new String[]{"이게 뭐야?","이거 모야","이거 머야","설명해 줘","방금 찍은 사진 설명해 줘",
                 "이거 뭔지 알려줘", "이 사진 좀 설명해 줘", "<noise> 이거 뭐야?", "이 사진 읽어 줘"}) {
