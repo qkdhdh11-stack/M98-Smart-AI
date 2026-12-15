@@ -14,6 +14,8 @@ import java.nio.charset.StandardCharsets;
 /** Explicit opt-in cloud transcription of one already-recorded glasses clip. */
 final class GeminiAudioTranscriber {
     interface Progress { void onProgress(String stage); }
+    // A recognizer offset is distinct from silence and from a network failure.
+    static final class TimecodeOnly extends Exception {}
     static String transcribe(GeminiClient client, byte[] pcm, int rate, int channels)
             throws Exception {
         return transcribe(client, pcm, rate, channels, stage -> {});
@@ -54,6 +56,7 @@ final class GeminiAudioTranscriber {
                         .put("data", Base64.encodeToString(wav, Base64.NO_WRAP)));
         JSONObject prompt = new JSONObject().put("text", dialogue ?
                 "사람이 실제로 발음한 말만 한국어로 받아 적어. 질문에 답하거나 소리의 출처와 상황을 설명하지 마. " +
+                "녹음 시각이나 자막 시간은 적지 마. 사람이 직접 말한 시간은 그대로 적어. " +
                 "스마트워치 음성 명령 '이거 워치로 보내줘' 또는 '워치로 보내줘'가 단독으로 들리거나 " +
                 "문장 끝에 분명히 들리면 앞 문장을 포함해 들린 말 전체를 빠짐없이 적어. " +
                 "예시를 따라 쓰거나 불명확한 발음을 전송 명령으로 바꾸지 마. 부정이나 취소 표현도 빠뜨리지 마. " +
@@ -108,7 +111,10 @@ final class GeminiAudioTranscriber {
             for (int i = 0; i < parts.length(); i++)
                 answer.append(parts.getJSONObject(i).optString("text", ""));
             String text = answer.toString().trim();
-            if (dialogue) return DialogueTranscript.clean(text);
+            if (dialogue) {
+                if (DialogueTranscript.timecodeOnly(text)) throw new TimecodeOnly();
+                return DialogueTranscript.clean(text);
+            }
             if (text.isEmpty() || text.contains("[인식 실패]"))
                 throw new IllegalStateException("인식된 한국어 음성이 없음");
             progress.onProgress("음성 인식 완료 · 전체 " + (android.os.SystemClock.elapsedRealtime() - started) / 1000 + "초");

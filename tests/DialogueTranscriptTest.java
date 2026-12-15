@@ -6,6 +6,19 @@ public final class DialogueTranscriptTest {
         if (!expected.equals(actual)) throw new AssertionError(raw + " -> " + actual);
     }
     public static void main(String[] args) {
+        for (String s : new String[]{"00:00:01","[00:00:01]","00:00:01.000",
+                "［00：00：02］", "00:00:01,000 --> 00:00:03,250",
+                "(00:00:25)", " 00 : 00 : 01. ", "“00:00:01”", "00:\u00a000:01"}) {
+            if (!DialogueTranscript.timecodeOnly(s)) throw new AssertionError(s);
+            expect(s,"");
+        }
+        expect("<noise> 00:00:01", "");
+        for (String s : new String[]{"지금 몇 시야?", "11:25", "09:30:15", "00:00:01이 몇 초야?",
+                "00:00:01부터 설명해 줘", "태양계 행성들의 특징을 하나씩 자세히 설명해 줘.",
+                "12시 30분에 만나요. 이거 워치로 보내줘."}) {
+            if (DialogueTranscript.timecodeOnly(s)) throw new AssertionError(s);
+            expect(s,s);
+        }
         for (String s : new String[]{null,"","<noise>","< Noise >","<|noise|>", "[NOISE]", "〈noise〉",
                 "&lt;noise&gt;","[인식 실패]", "무음", "<no_speech>", "＜noise＞", "(typing)",
                 "[키보드 소리]", "<noise> <noise> ...", "[잡음] [기침 소리]", "[background noise]",

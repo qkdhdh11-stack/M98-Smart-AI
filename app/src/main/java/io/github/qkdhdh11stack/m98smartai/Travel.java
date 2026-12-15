@@ -175,6 +175,9 @@ final class Travel {
     static String hear(Context c,GeminiClient g,OpusPcmDecoder.Result audio)throws Exception{
         if(!local(c)&&g.hasKey()){
             try{return GeminiAudioTranscriber.transcribeQuestion(g,audio.pcm,audio.sampleRate,audio.channelCount,ignored->{});}
+            catch(GeminiAudioTranscriber.TimecodeOnly offset){
+                // Retry this already captured clip locally once. Stay online for the next turn.
+            }
             catch(Exception failed){weak();}
         }
         return OfflineVoice.recognize(c,audio.pcm,audio.sampleRate,audio.channelCount,"ko");

@@ -348,7 +348,7 @@ final class PocketSession {
 
     private void handle(String text, long captureEnd, int trailingMs) {
         WakePhrase.Result wake = WakePhrase.parse(DialogueTranscript.clean(text));
-        String q = wake.command.trim();
+        String q = wake.invoked ? DialogueTranscript.clean(wake.command) : wake.command.trim();
         if (photoTurn != null) {
             PocketShot.Result result = photoTurn.decide(q);
             if (result == PocketShot.Result.KEEP) { idle(READY); return; }
@@ -361,18 +361,18 @@ final class PocketSession {
             resolve(result);
             return;
         }
-        if (q.isEmpty()) {
+        if (wake.invoked && q.isEmpty()) {
             idle(READY);
-            if (wake.invoked) begin(true,false);
+            begin(true,false);
             return;
         }
-        // An incidental sound in the 2.5 s reply window is not a new sentence.
-        // End that window without replacing the previous question or reopening the mic.
-        if (WatchCommand.filler(q)) {
+        // Never replace the last reply with an empty automatic follow-up. For an
+        // explicit attempt, make it clear that the previous answer is not current.
+        if (q.isEmpty() || WatchCommand.filler(q)) {
             if (!followUp) {
                 watch.clear();
-                question = "문장을 제대로 듣지 못했어.";
-                answer = "워치로 보내지 않았어. 안경 버튼을 누르고 문장과 전송 명령을 이어서 말해 줘.";
+                question = "질문을 알아듣지 못했어.";
+                answer = "안경 뒷버튼을 한 번 누르고 시작음이 끝나면 다시 말해 줘.";
             }
             idle(READY);
             return;

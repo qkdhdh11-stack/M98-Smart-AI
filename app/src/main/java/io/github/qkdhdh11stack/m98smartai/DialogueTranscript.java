@@ -21,6 +21,21 @@ final class DialogueTranscript {
     private static final Pattern LAUGH_ONLY = Pattern.compile(
             "[\\p{P}~]*[ㅋㅎᄏᄒ][\\p{P}~]*[ㅋㅎᄏᄒ][ㅋㅎᄏᄒ\\p{P}~]*");
 
+    // A glasses clip is at most 25 seconds long. Match only a standalone offset
+    // or subtitle range, never a time embedded in a sentence or a clock like 09:30.
+    private static final String OFFSET = "00[:：]00[:：](?:[01][0-9]|2[0-5])(?:[.,][0-9]{1,3})?";
+    private static final Pattern TIME_ONLY = Pattern.compile(
+            "[\\[（(【<]?" + OFFSET + "(?:(?:-->|→|[-–—~])" + OFFSET + ")?[\\]）)】>]?[.!。…]*");
+
+    private static String compact(String text) {
+        return text.replaceAll("[\\s\\p{Zs}\"'‘’“”*※\u200B\uFEFF]", "")
+                .replace('［','[').replace('］',']');
+    }
+
+    static boolean timecodeOnly(String raw) {
+        return raw != null && raw.length() <= 16000 && TIME_ONLY.matcher(compact(raw)).matches();
+    }
+
     static String clean(String raw) {
         if (raw == null || raw.length() > 16000) return "";
         String decoded = raw.replace("&lt;", "<").replace("&gt;", ">")
@@ -29,9 +44,9 @@ final class DialogueTranscript {
         String text = MARKER.matcher(decoded).replaceAll(" ").replaceAll("\\s+", " ").trim();
         text = text.replaceFirst("^[,，.。…!！\\s]+", "").trim();
         if (!WORD.matcher(text).find()) return "";
-        String compact = text.replaceAll("[\\s\"'‘’“”*※]", "");
-        if (LAUGH_ONLY.matcher(compact).matches() || EMPTY.matcher(compact).matches() ||
-                CAPTION.matcher(compact).matches()) return "";
+        String compact = compact(text);
+        if (TIME_ONLY.matcher(compact).matches() || LAUGH_ONLY.matcher(compact).matches() ||
+                EMPTY.matcher(compact).matches() || CAPTION.matcher(compact).matches()) return "";
         return text;
     }
 
