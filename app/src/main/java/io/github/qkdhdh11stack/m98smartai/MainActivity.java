@@ -143,7 +143,6 @@ public class MainActivity extends Activity {
         renderTalk(phase,ready);
     }
     private final GlassesMediaKeys mediaKeys = new GlassesMediaKeys();
-    private boolean aiFollowUpEnabled;
     private static final long INTERPRET_IDLE_MS = 20_000L;
     private int conversationIdleGeneration;
     private long conversationIdleDeadline;
@@ -323,7 +322,7 @@ public class MainActivity extends Activity {
     private boolean endpointChecking;
     private int endpointLastFrameCount;
     private static final long ENDPOINT_SAMPLE_MS = VoiceEndpointDetector.POLL_MS;
-    private boolean automaticFollowUpCapture;
+    private boolean shortInputWindow;
     private boolean aiSpeechPlaying;
     private TextView aiQuestionView;
     private String lastQuestion = "대화 시작을 누르거나 안경으로 호출해 줘.";
@@ -419,7 +418,6 @@ public class MainActivity extends Activity {
                 aiSpeechPlaying = false;
                 if (talkButton != null) talkButton.setText("🎙  AI 대화 시작");
                 setControlsEnabled(isConnected);
-                if (aiFollowUpEnabled && !conversationInterpretMode) armAiFollowUp();
             }
             if(message.startsWith("선택한 언어의 음성팩") && featureScreen==1)
                 android.widget.Toast.makeText(this,"번역문은 화면에서 볼 수 있어요. 해당 언어의 음성팩을 확인해 주세요.",android.widget.Toast.LENGTH_SHORT).show();
@@ -547,9 +545,9 @@ public class MainActivity extends Activity {
         endpointLastFrameCount = 0;
         final int session = micSessionGeneration;
         main.postDelayed(() -> examineSpeechEndpoint(session), ENDPOINT_SAMPLE_MS);
-        if (automaticFollowUpCapture) {
+        if (shortInputWindow) {
             final long began = android.os.SystemClock.elapsedRealtime();
-            main.postDelayed(() -> checkFollowUpDeadline(session, began), VoiceEndpointDetector.FOLLOW_UP_MS);
+            main.postDelayed(() -> checkShortInputDeadline(session, began), VoiceEndpointDetector.FOLLOW_UP_MS);
         }
     }
 
@@ -557,11 +555,11 @@ public class MainActivity extends Activity {
         return !disposed && appForeground && micActive && oneButtonTalkActive && session == micSessionGeneration;
     }
 
-    private void checkFollowUpDeadline(int session, long began) {
-        if (!listening(session) || !automaticFollowUpCapture || speechEndpoint.hasHeardSpeech()) return;
+    private void checkShortInputDeadline(int session, long began) {
+        if (!listening(session) || !shortInputWindow || speechEndpoint.hasHeardSpeech()) return;
         long elapsed = android.os.SystemClock.elapsedRealtime() - began;
         if (!speechEndpoint.shouldExpire(true, elapsed)) {
-            main.postDelayed(() -> checkFollowUpDeadline(session, began), VoiceEndpointDetector.FOLLOW_UP_MS - elapsed);
+            main.postDelayed(() -> checkShortInputDeadline(session, began), VoiceEndpointDetector.FOLLOW_UP_MS - elapsed);
             return;
         }
         // The periodic check may have run just before a late reply. Only examine audio
@@ -577,7 +575,7 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) { }
             final boolean voice = heard;
             main.post(() -> {
-                if (!listening(session) || !automaticFollowUpCapture || speechEndpoint.hasHeardSpeech()) return;
+                if (!listening(session) || !shortInputWindow || speechEndpoint.hasHeardSpeech()) return;
                 if (voice) {
                     speechEndpoint.sample(true);
                     updateAiCards("듣고 있어. 계속 말해 줘.", "");
@@ -587,14 +585,13 @@ public class MainActivity extends Activity {
     }
 
     private void endQuietWindow(int session) {
-        if (listening(session) && automaticFollowUpCapture && !speechEndpoint.hasHeardSpeech()) {
+        if (listening(session) && shortInputWindow && !speechEndpoint.hasHeardSpeech()) {
             cancelActiveAiCapture();
             discardQuietInput();
         }
     }
 
     private void discardQuietInput() {
-        stopAiFollowUp();
         opusFrames.clear();
         updateAiCards(lastQuestion, lastAnswer);
         resetTalkButton();
@@ -635,7 +632,7 @@ public class MainActivity extends Activity {
                 if (!started && speechEndpoint.hasHeardSpeech()) {
                     android.content.Context app = getApplicationContext();
                     new Thread(() -> Travel.prepareVoice(app,false), "m98-prepare-speech").start();
-                    if (automaticFollowUpCapture) updateAiCards("듣고 있어. 계속 말해 줘.", "");
+                    if (shortInputWindow) updateAiCards("듣고 있어. 계속 말해 줘.", "");
                 }
                 main.postDelayed(() -> examineSpeechEndpoint(session), speechEndpoint.nextPollMs());
             });
@@ -662,6 +659,13 @@ public class MainActivity extends Activity {
         PocketControls.Step decision = physicalKeys.key(event,
                 android.os.SystemClock.elapsedRealtime(),busy,micActive,talking);
         switch (decision) {
+            case CAMERA_KEY:
+                if (PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true)) {
+                    stopDialogue();
+                    watchCommand.clear();
+                    captureForVoiceQuestion(PocketShot.PROMPT, true);
+                }
+                break;
             case LISTEN: startGlassesAiCapture(false); break;
             case NATIVE_LISTEN: startGlassesAiCapture(false,true); break;
             case STOP:
@@ -692,7 +696,6 @@ public class MainActivity extends Activity {
 
     private void stopDialogue() {
         ++dialogueGeneration;
-        stopAiFollowUp();
         if (closingQuestion || voiceCommandBusy || aiRequestInProgress || micActive)
             updateAiCards(lastQuestion, lastAnswer);
         closingQuestion = false;
@@ -732,7 +735,7 @@ public class MainActivity extends Activity {
         if (!alreadyStopped) sendCommand(new byte[]{0x56, 0x00}, "AI 질문 종료");
         if (talkButton != null) talkButton.setText("■  음성 확인 중지");
         setControlsEnabled(isConnected);
-        automaticFollowUpCapture = false;
+        shortInputWindow = false;
         log(automatic ? "말끝 감지 · 음성 확인" : "수동 질문 종료 · 음성 확인");
         main.postDelayed(() -> {
             if (turn != dialogueGeneration) return;
@@ -762,22 +765,22 @@ public class MainActivity extends Activity {
         }, MAX_MIC_SESSION_MS);
     }
 
-    private void startGlassesAiCapture(boolean followUp) { startGlassesAiCapture(followUp, false); }
+    private void startGlassesAiCapture(boolean shortWindow) { startGlassesAiCapture(shortWindow, false); }
 
-    private void startGlassesAiCapture(boolean followUp, boolean nativeStreaming) {
+    private void startGlassesAiCapture(boolean shortWindow, boolean nativeStreaming) {
         if (disposed || !appForeground || !isConnected || writeCharacteristic == null || micActive) return;
-        updateAiCards(followUp ? "다음 질문을 " + VoiceEndpointDetector.FOLLOW_UP_LABEL + " 동안 기다릴게." : "듣고 있어. 질문을 말해 줘.", "");
+        updateAiCards("듣고 있어. 질문을 말해 줘.", "");
         dialogueMicStartedAt = android.os.SystemClock.elapsedRealtime();
         oneButtonTalkActive = true;
         speechEndpoint = new VoiceEndpointDetector();
-        automaticFollowUpCapture = followUp;
-        if (!followUp && !nativeStreaming) playCallTone();
+        shortInputWindow = shortWindow;
+        if (!shortWindow && !nativeStreaming) playCallTone();
         opusFrames.clear();
         audioPackets = 0;
         micActive = true;
         armMicSafetyStop();
         userStoppedMic = false;
-        if (!followUp) dialogueGeneration++;
+        if (!shortWindow) dialogueGeneration++;
         final int session = micSessionGeneration;
         // A native wake is followed by Opus frames without a second start command.
         if (nativeStreaming) startAutomaticEndpointCheck();
@@ -790,7 +793,7 @@ public class MainActivity extends Activity {
                 }
                 startAutomaticEndpointCheck();
             }
-        }, followUp ? 125L : 180L); // let the 110 ms start cue finish first
+        }, shortWindow ? 125L : 180L); // let the 110 ms start cue finish first
         if (talkButton != null) talkButton.setText("■  질문 끝내기");
         setControlsEnabled(isConnected);
     }
@@ -799,7 +802,7 @@ public class MainActivity extends Activity {
         ++micSessionGeneration;
         micActive = false;
         oneButtonTalkActive = false;
-        automaticFollowUpCapture = false;
+        shortInputWindow = false;
         userStoppedMic = true;
         if (isConnected && writeCharacteristic != null)
             sendCommand(new byte[]{0x56, 0x00}, "AI 듣기 중지");
@@ -808,8 +811,7 @@ public class MainActivity extends Activity {
     }
 
     private void stopMicWhenLeavingScreen() {
-        stopAiFollowUp();
-        automaticFollowUpCapture = false;
+        shortInputWindow = false;
         if (!micActive) return;
         ++micSessionGeneration;
         micActive = false;
@@ -971,7 +973,6 @@ public class MainActivity extends Activity {
                 else cancelActiveAiCapture();
                 return;
             }
-            stopAiFollowUp();
             if (!isConnected || writeCharacteristic == null) {
                 log("안경 연결을 확인해 줘.");
                 return;
@@ -2065,7 +2066,9 @@ public class MainActivity extends Activity {
         inside.addView(wifi,-1,dp(48));
         LinearLayout lower=pane(inside,false,.38f);
         caption(lower,"spark","AI 설명",Mint.GREEN);
-        photoAnswerView.setText("설명을 요청할 사진을 먼저 골라 주세요.");
+        photoAnswerView.setText(PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true)
+                ? "안경으로 찍으면 자동으로 설명해요. 직접 고른 사진은 아래 버튼을 눌러 주세요."
+                : "설명을 들으려면 사진을 확인하고 아래 버튼을 눌러 주세요.");
         reading(lower,photoAnswerView,"",17);
         Mint.detach(photoAnalyzeButton);
         photoAnalyzeButton.setText("이 사진 설명해 줘");
@@ -2073,7 +2076,7 @@ public class MainActivity extends Activity {
         photoAnalyzeButton.setEnabled(selectedJpeg!=null&&!visionInProgress);
         Mint.style(photoAnalyzeButton,"spark",Mint.GREEN,Mint.INK,17,18);
         page.addView(photoAnalyzeButton,Mint.gap(this,-1,dp(56),0,12));
-        note(page,"자동 저장하지 않아요. 오른쪽 위 사진첩에서 원본을 골라 받으세요.");
+        note(page,"설명할 사진은 Gemini에 보내며 폰에 자동 저장하지 않아요.");
         String saved=getIntent().getStringExtra("saved_original");
         if(saved!=null) openSavedOriginal(saved);
     }
@@ -2408,7 +2411,7 @@ public class MainActivity extends Activity {
         return compact.contains("통역그만") || compact.contains("통역종료");
     }
 
-    private void captureForVoiceQuestion(String question) {
+    private void captureForVoiceQuestion(String question, boolean alreadyCaptured) {
         if (disposed || !isConnected || writeCharacteristic == null) {
             log("사진 설명 실패: AI 안경 연결이 필요해.");
             if (speechOutput != null) speechOutput.speak("안경 연결을 확인해 줘.");
@@ -2422,7 +2425,7 @@ public class MainActivity extends Activity {
         voicePhotoQuestion = question;
         voicePhotoPending = true;
         conversationView.setText("안경 원본 확인 중…");
-        beginPhoto(true);
+        beginPhoto(true, alreadyCaptured);
         if (!photoBusy) { voicePhotoPending = false; voicePhotoQuestion = null; }
     }
 
@@ -2436,7 +2439,6 @@ public class MainActivity extends Activity {
             log("마이크 권한을 허용하고 통역 시작을 다시 눌러 줘.");
             return;
         }
-        stopAiFollowUp();
         saveDirection();
         conversationInterpretMode = true;
         broadcastInterpretMode = broadcast;
@@ -2507,8 +2509,11 @@ public class MainActivity extends Activity {
         // Avoid repeated beeps for a single spoken question.
         String question = wake.invoked ? wake.command : recognized.trim();
         if (question.isEmpty()) {
-            aiFollowUpEnabled = true;
-            if (speechOutput != null) speechOutput.speak("응, 듣고 있어.");
+            // A bare wake phrase requests the first question only.
+            if (wake.invoked && canUseDialogue()) {
+                playCallTone();
+                startGlassesAiCapture(true);
+            }
             return;
         }
         if (promptInput != null) promptInput.setText(question);
@@ -2516,7 +2521,6 @@ public class MainActivity extends Activity {
         String compact = question.replaceAll("[\\s?!？！.,]", "");
         String outgoing=watchCommand.take(question,android.os.SystemClock.elapsedRealtime());
         if (outgoing!=null) {
-            aiFollowUpEnabled = true;
             sendSpeechToWatch(outgoing,captureEnd,trailingMs);
             return;
         }
@@ -2535,31 +2539,13 @@ public class MainActivity extends Activity {
             startConversationMode(true);
             return;
         }
-        if (isVisualQuestion(question)) {
+        if (isVisualQuestion(question) || PocketControls.shutterWords(question)) {
             watchCommand.clear();
-            aiFollowUpEnabled = true;
-            captureForVoiceQuestion(question);
+            captureForVoiceQuestion(isVisualQuestion(question) ? question : PocketShot.PROMPT, false);
             return;
         }
         watchCommand.remember(question,android.os.SystemClock.elapsedRealtime());
         askGemini(question);
-    }
-
-    /** A completed spoken answer starts one bounded window on the M98 BLE microphone. */
-    private void armAiFollowUp() {
-        if (!aiFollowUpEnabled || disposed || !appForeground ||
-                conversationInterpretMode || !isConnected || writeCharacteristic == null) return;
-        // Use the proven M98 BLE microphone, NOT Android's phone-microphone recognizer.
-        // Trigger only once after each completed AI utterance: no retry tones.
-        if (micActive || automaticFollowUpCapture) return;
-        stopAiFollowUp();
-        aiFollowUpEnabled = true;
-        playCallTone();
-        startGlassesAiCapture(true);
-    }
-
-    private void stopAiFollowUp() {
-        aiFollowUpEnabled = false;
     }
 
     private void pauseConversationIdle() {
@@ -2681,6 +2667,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (!gemini.hasKey()) {
+            photoAnswerView.setText("사진을 설명하려면 먼저 Gemini 키를 설정해 줘.");
             log("사진은 업로드되지 않았어. Gemini 키부터 입력해야 해.");
             return;
         }
@@ -2693,7 +2680,7 @@ public class MainActivity extends Activity {
         photoStatus.setTextColor(Mint.HINT);
         photoStatus.setText("사진을 살펴보는 중...");
         String prompt = spoken != null ? spoken : promptInput == null ? "" : promptInput.getText().toString().trim();
-        if (spoken != null) selectedJpeg = null;
+        if (spoken != null && featureScreen != 4) selectedJpeg = null;
         new Thread(() -> {
             try {
                 if (featureScreen == 0 && visionTurn != dialogueGeneration) return;
@@ -3906,7 +3893,8 @@ public class MainActivity extends Activity {
             mediaRequested = true;
         } else releaseHeldLink();
         shot = new FastCapture(fast, reuse, wifiImportRequestedAt);
-        if (voicePhotoPending) shot.requireWritten();
+        if (voicePhotoPending || (capture && featureScreen == 4 &&
+                PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true))) shot.requireWritten();
         externalShutter = fromGlasses;
         final int session = ++photoGeneration;
         transfer.start(session, pairedPhotoNetwork(), !capture);
@@ -3971,7 +3959,7 @@ public class MainActivity extends Activity {
         if ((featureScreen != 4 && !voicePhotoPending) || !isConnected || !appForeground || disposed) return;
         if (event == GlassesControls.Event.SHUTTER_KEY) {
             if (!controlsVisible) return;
-            // The camera already fired. Do not send a second shutter or start AI analysis.
+            // The camera already fired. Only receive this capture.
             if (!photoBusy && !visionInProgress) beginPhoto(true, true);
             return;
         }
@@ -4057,8 +4045,9 @@ public class MainActivity extends Activity {
         if (wait > 0L) {
             main.postDelayed(() -> connectMediaWhenReady(session), wait);
         } else if (transfer.claim(session, now)) {
-            String previous = voicePhotoPending ? PocketPhotos.previous(this,transfer.networkName())
-                    : (afterShutter || retryCapture) ? lastImportedPhoto : null;
+            String previous = voicePhotoPending || afterShutter
+                    ? PocketPhotos.previous(this,transfer.networkName())
+                    : retryCapture ? lastImportedPhoto : null;
             wifiImporter.begin(transfer.networkName(),previous,shot,featureScreen == 7);
         }
     }
@@ -4094,7 +4083,11 @@ public class MainActivity extends Activity {
         final int session = photoGeneration;
         final boolean archive = featureScreen == 7;
         final boolean spoken = voicePhotoPending;
-        final boolean confirmedShot = spoken && shot != null && shot.confirmedCapture() && wifiImporter.uniqueSuccessor();
+        // A manual import or gallery selection never starts a cloud request.
+        final boolean autoPhoto = featureScreen == 4 && afterShutter &&
+                PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true);
+        final boolean confirmedShot = (spoken || autoPhoto) && shot != null &&
+                shot.confirmedCapture() && wifiImporter.uniqueSuccessor();
         photoStatus.setText("원본 사진 확인 중…");
         new Thread(() -> {
             try {
@@ -4146,6 +4139,15 @@ public class MainActivity extends Activity {
                     photoStatus.setTextColor(Mint.GREEN);
                     if (featureScreen == 4) {
                         showPhoto(jpeg, preview, false);
+                        if (autoPhoto && confirmedShot && appForeground) {
+                            describeSelectedPhoto(PocketShot.PROMPT);
+                            return;
+                        }
+                        if (autoPhoto && !confirmedShot) {
+                            photoStatus.setText("촬영 일치 미확인 · 3200×2400");
+                            photoAnswerView.setText("방금 찍은 사진인지 확인하지 못했어. 사진이 맞으면 아래 버튼으로 설명을 들을 수 있어.");
+                            return;
+                        }
                         String setup = "";
                         if (PocketMode.enabled(this) && PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true))
                             setup = pairedPhotoNetwork().isEmpty() ?
@@ -4273,7 +4275,6 @@ public class MainActivity extends Activity {
         transfer.disconnect();
         lastImportedPhoto = null;
         ++photoGeneration;
-        stopAiFollowUp();
         stopConversationMode();
         if (userInitiated) {
             getSharedPreferences(GlassesBackgroundService.PREFS, MODE_PRIVATE)
@@ -4301,7 +4302,7 @@ public class MainActivity extends Activity {
         userStoppedMic = true;
         oneButtonTalkActive = false;
         aiSpeechPlaying = false;
-        automaticFollowUpCapture = false;
+        shortInputWindow = false;
         if (talkButton != null) talkButton.setText("🎙  AI 대화 시작");
         setControlsEnabled(false);
         if (old != null) {

@@ -1,30 +1,22 @@
 package io.github.qkdhdh11stack.m98smartai;
 
 /**
- * One shutter, one voice decision, one verified original. No gallery lookup.
+ * One shutter, one description, one verified original. No gallery lookup.
  * State lives only until cancellation, replacement, timeout, or first consumption.
  */
 final class PocketShot {
     // Deadlines, never sleeps. The Wi-Fi request starts after BLE preparation
-    // (320 + optional 650 + 1900 ms). A voice decision may precede CAPTURE_DONE.
+    // (320 + optional 650 + 1900 ms). The shutter can precede CAPTURE_DONE.
     static final long CAPTURE_LIMIT_MS = 9_500L;
     static final int WIFI_SEARCH_MS = 25_000;
     static final long COPY_LIMIT_MS = 3_000L + WIFI_SEARCH_MS + 6_000L;
     static final long DECISION_LIMIT_MS = CAPTURE_LIMIT_MS + COPY_LIMIT_MS + 1_500L;
 
-    // A physical shutter starts listening immediately. Only the first completion
-    // starts the post-capture grace period. No clock is shared between shots.
-    private long writtenAt = -1L;
-    boolean markWritten(long now) {
-        if (closed || decided || writtenAt >= 0) return false;
-        writtenAt = now;
-        return true;
-    }
-    long remaining(long now, long armedAt, long graceMs) {
-        if (closed || decided) return 0;
-        long end = writtenAt < 0 ? armedAt + CAPTURE_LIMIT_MS
-                : Math.max(armedAt, writtenAt) + graceMs;
-        return Math.max(0L, end - now);
+    static final String PROMPT = "방금 찍은 사진에서 가장 중요한 대상이 무엇인지 한 문장으로 설명해 줘. 확실하지 않으면 추측하지 마.";
+    static PocketShot forCapture() {
+        PocketShot shot = new PocketShot();
+        shot.requestDescription();
+        return shot;
     }
 
     enum Result { WAIT, KEEP, DESCRIBE, MISSING }

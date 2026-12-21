@@ -22,7 +22,6 @@ final class PocketSession {
         void resetCamera();
         void shutterObserved();
         void cancelTransfer();
-        void voiceFinished();
     }
     private final Context context;
     private final Host host;
@@ -40,7 +39,7 @@ final class PocketSession {
     private VoiceEndpointDetector endpoint;
     private volatile int generation;
     private volatile boolean closed;
-    private boolean commanded, followUp, checking, finalCheck;
+    private boolean commanded, wakeOnly, checking, finalCheck;
     private int lastFrames;
     private long began, lastStart, lastPhoto;
     private final WatchCommand watch = new WatchCommand();
@@ -50,28 +49,28 @@ final class PocketSession {
     private String nextForeign, hearingForeign;
     private boolean offlineResponse;
     private PocketShot photoTurn;
+    private String photoPrompt;
     // Only non-sensitive outcome labels, never a transcript, image or network name.
-    private String photoTransfer = "", photoVoice = "";
-    private boolean photoDeferred;
+    private String photoTransfer = "", photoLabel = "";
+    private boolean photoDeferred, photoMismatch;
     private long photoFinishedAt = -1L;
-    private long photoQuestionAt, photoAnswerAt;
+    private long photoAnswerAt;
     private boolean waitingForPhotoPlayback;
     private String photoTiming = "";
     String photoNote() {
         if (closed || photoFinishedAt < 0 || now() - photoFinishedAt > 120000L) return "";
-        return photoTransfer + (photoVoice.isEmpty() ? "" : "\n" + photoVoice) + photoTiming;
+        return photoTransfer + (photoLabel.isEmpty() ? "" : "\n" + photoLabel) + photoTiming;
     }
     boolean photoNeedsReview() { return photoDeferred && !photoNote().isEmpty(); }
     private void resetPhotoNote() {
-        photoTransfer = photoVoice = "";
-        photoDeferred = false;
+        photoTransfer = photoLabel = "";
+        photoDeferred = photoMismatch = false;
         photoFinishedAt = -1L;
-        photoQuestionAt = photoAnswerAt = -1L;
+        photoAnswerAt = -1L;
         waitingForPhotoPlayback = false;
         photoTiming = "";
     }
     boolean waitingForOriginal() { return photoTurn != null; }
-    boolean takingPhotoCommand() { return photoTurn != null && phase == HEARING; }
     int phase = IDLE;
     String question = "", answer = "";
 
@@ -108,13 +107,13 @@ final class PocketSession {
     }
     void photoStatus(String label) {
         photoTransfer = label;
-        if (phase == IDLE) state(label);
+        if (phase == IDLE || phase == PHOTO) state(label);
     }
     void event(GlassesControls.Event event) {
         if (closed) return;
         long time = now();
         if (event == GlassesControls.Event.INVOKE && phase == HEARING &&
-                (time-lastStart < 600L || takingPhotoCommand())) return;
+                time-lastStart < 600L) return;
         PocketControls.Step action = keys.key(event, time, phase != IDLE, phase == HEARING, phase == SPEAKING);
         switch (action) {
             case CAMERA_KEY:
@@ -122,22 +121,18 @@ final class PocketSession {
                 host.cancelTransfer();
                 clear(true);
                 watch.clear();
-                lastPhoto = time;
-                resetPhotoNote();
                 if (!prefs(context).getBoolean(PHOTO_AUTO,true)) {
+                    resetPhotoNote();
                     host.resetCamera();
                     state("앞버튼 · 안경 촬영");
                     break;
                 }
-                photoTurn = new PocketShot();
-                photoVoice = "설명 요청 미확인";
-                host.shutterObserved();
-                begin(true,false);
+                describeCapture(time, PocketShot.PROMPT, "앞버튼 · 자동 설명");
                 break;
             case LISTEN: begin(false,false); break;
             case NATIVE_LISTEN: begin(false,true); break;
             case STOP:
-                if (phase == HEARING && !followUp) {
+                if (phase == HEARING && !wakeOnly) {
                     host.cancelTransfer();
                     inputFailed(event == GlassesControls.Event.CANCEL ?
                             "안경에서 중지 신호를 받았어." : "안경 호출 신호가 다시 들어와서 듣기를 멈췄어.");
@@ -145,7 +140,7 @@ final class PocketSession {
                 break;
             case END:
                 if (time - lastStart <= 320L) break;
-                if (!followUp && commanded && time - began < VoiceEndpointDetector.POLL_MS
+                if (!wakeOnly && commanded && time - began < VoiceEndpointDetector.POLL_MS
                         && input.acceptedCount() == 0) {
                     // An end notification from the previous stream can race the
                     // first packets. Only observe the already requested stream.
@@ -201,11 +196,11 @@ final class PocketSession {
 
     private void begin(boolean next, boolean nativeStream) {
         if (closed || phase != IDLE || !enabled(context)) return;
-        followUp = next;
+        wakeOnly = next;
         // The UI belongs to this attempt. Keep the separate prior-sentence
         // buffer until we can tell whether this turn is a watch command.
         if (!next) question = answer = "";
-        if (photoTurn == null) host.cancelTransfer();
+        host.cancelTransfer();
         if (!bluetoothAudio()) {
             if (nativeStream) host.write(0x56,0);
             inputFailed("안경 미디어 오디오를 연결해 줘.");
@@ -216,20 +211,14 @@ final class PocketSession {
         phase = HEARING;
         endpoint = new VoiceEndpointDetector();
         lastFrames = 0;
-        checkedEarlyPhoto = false;
         checking = finalCheck = false;
         commanded = nativeStream;
         lastStart = now();
-        hold(photoTurn != null ? PocketShot.CAPTURE_LIMIT_MS + VoiceEndpointDetector.FOLLOW_UP_MS + 2500L :
-                next ? VoiceEndpointDetector.FOLLOW_UP_MS + 2500L : 28000L);
+        hold(next ? VoiceEndpointDetector.FOLLOW_UP_MS + 2500L : 28000L);
         state(hearingForeign!=null ? WatchLanguages.label(hearingForeign)+" 한 문장 듣는 중" :
-                photoTurn != null ? "촬영 중 · 지금부터 질문해도 돼." :
-                next ? "다음 질문 대기 · " + VoiceEndpointDetector.FOLLOW_UP_LABEL : "안경 음성 신호 기다리는 중");
+                next ? "질문을 듣고 있어." : "안경 음성 신호 기다리는 중");
         if (nativeStream) {
             armInput(token);
-        } else if (photoTurn != null) {
-            // The physical shutter already has a sound. Do not add a second beep.
-            requestInput(token, true);
         } else {
             try {
                 if (cue == null) cue = new ToneGenerator(AudioManager.STREAM_MUSIC, 45);
@@ -246,14 +235,12 @@ final class PocketSession {
         commanded = input.acceptedCount() > 0 || host.write(0x57,0);
         if (commanded) armInput(token);
         else if (allowRetry)
-            ui.postDelayed(() -> requestInput(token,false), photoTurn != null ? 350L : 180L);
+            ui.postDelayed(() -> requestInput(token,false), 180L);
         else inputFailed("안경 마이크를 열지 못했어.");
     }
 
     private void inputFailed(String reason) {
-        // Silence after a reply or shutter is expected. Preserve that result.
-        if (photoTurn != null) photoVoice = reason;
-        if (followUp) { idle(READY); return; }
+        if (wakeOnly) { idle(READY); return; }
         watch.clear();
         question = reason;
         answer = !mediaReady() ? "휴대폰 블루투스에서 안경의 미디어 오디오 연결을 확인해 줘." :
@@ -263,43 +250,22 @@ final class PocketSession {
 
     void packet(byte[] packet) {
         if (closed || phase != HEARING) return;
-        boolean first = !followUp && hearingForeign == null && input.acceptedCount() == 0;
+        boolean first = !wakeOnly && hearingForeign == null && input.acceptedCount() == 0;
         input.offer(packet);
         if (first && input.acceptedCount() > 0) state("안경으로 듣는 중");
-    }
-
-    void photoWritten() {
-        if (!takingPhotoCommand() || !photoTurn.markWritten(now())) return;
-        state("촬영 완료 · ‘이거 뭐야?’ 대기 " + VoiceEndpointDetector.FOLLOW_UP_LABEL);
-        // If the microphone is still starting, armInput will install the deadline.
-        if (commanded) schedulePhotoDeadline(generation);
-    }
-
-    private long photoWait() {
-        return photoTurn == null ? 0L :
-                photoTurn.remaining(now(), began, VoiceEndpointDetector.FOLLOW_UP_MS);
-    }
-
-    private Runnable photoDeadline;
-    private boolean checkedEarlyPhoto;
-    private void schedulePhotoDeadline(int token) {
-        if (photoDeadline != null) ui.removeCallbacks(photoDeadline);
-        photoDeadline = () -> deadline(token);
-        ui.postDelayed(photoDeadline, photoWait());
     }
 
     private void armInput(int token) {
         began = now();
         ui.postDelayed(() -> poll(token), VoiceEndpointDetector.POLL_MS);
-        if (takingPhotoCommand()) schedulePhotoDeadline(token);
-        else if (followUp) ui.postDelayed(() -> deadline(token),VoiceEndpointDetector.FOLLOW_UP_MS);
+        if (wakeOnly) ui.postDelayed(() -> deadline(token),VoiceEndpointDetector.FOLLOW_UP_MS);
         ui.postDelayed(() -> {
             if (!listening(token)) return;
             if (endpoint.hasHeardSpeech()) finishInput(false);
             else inputFailed("목소리를 감지하지 못했어.");
         },25000L);
-        // Follow-up and shutter sessions already handle missing audio at the deadline.
-        if (!followUp) ui.postDelayed(() -> {
+        // A bare wake phrase has a shorter deadline for the first question.
+        if (!wakeOnly) ui.postDelayed(() -> {
             if (!listening(token)) return;
             int frames = input.acceptedCount();
             if (frames == 0) inputFailed("안경 음성 신호 없음");
@@ -308,11 +274,7 @@ final class PocketSession {
     }
 
     private void deadline(int token) {
-        if (!listening(token) || !followUp || endpoint.hasHeardSpeech()) return;
-        if (takingPhotoCommand() && photoWait() > 0) {
-            schedulePhotoDeadline(token);
-            return;
-        }
+        if (!listening(token) || !wakeOnly || endpoint.hasHeardSpeech()) return;
         long elapsed = now() - began;
         if (!endpoint.shouldExpire(true, elapsed)) {
             ui.postDelayed(() -> deadline(token),VoiceEndpointDetector.FOLLOW_UP_MS - elapsed);
@@ -353,50 +315,17 @@ final class PocketSession {
         work.execute(() -> {
             if (valid(turn)) Travel.prepareVoice(context,foreign);
         });
-        if (followUp) {
+        if (wakeOnly) {
             hold(27000L);
             state("안경으로 듣는 중");
         }
-    }
-
-    private void endOrWait(int token) {
-        // A shutter sound followed by silence can look like a short utterance.
-        // Keep the same stream and buffer open, never override explicit stop or MIC_END.
-        long left = photoWait();
-        if (left <= 0L) { finishInput(false); return; }
-        // Try one local, exact command before the deadline. Nothing is sent twice.
-        // If this was just the shutter, keep listening with the original buffer.
-        if (!checkedEarlyPhoto && left >= 350L) {
-            checkedEarlyPhoto = true;
-            final List<byte[]> clip = input.snapshot();
-            work.execute(() -> {
-                try {
-                    if (!valid(token)) return;
-                    OpusPcmDecoder.Result a = OpusPcmDecoder.decode(clip);
-                    if (!VoiceEndpointDetector.containsSpeech(a.pcm,a.sampleRate,a.channelCount,0)
-                            || !valid(token)) return;
-                    String text = OfflineVoice.recognize(context,a.pcm,a.sampleRate,a.channelCount,"ko");
-                    if (!PocketShot.asks(text)) return;
-                    ui.post(() -> {
-                        if (!listening(token) || !takingPhotoCommand()) return;
-                        if (commanded) host.write(0x56,0);
-                        commanded = false;
-                        input.clear();
-                        handle(text,now(),0);
-                    });
-                } catch (Exception unavailable) {
-                    // The normal end-of-speech path still owns this utterance.
-                }
-            });
-        }
-        ui.postDelayed(() -> poll(token), Math.min(left, 180L));
     }
 
     private void poll(int token) {
         if (!listening(token) || checking || finalCheck) return;
         int count = input.acceptedCount();
         if (count < MIN_POLL_FRAMES || count == lastFrames) {
-            if (endpoint.hasHeardSpeech() && endpoint.sample(false)) endOrWait(token);
+            if (endpoint.hasHeardSpeech() && endpoint.sample(false)) finishInput(false);
             else ui.postDelayed(() -> poll(token), VoiceEndpointDetector.POLL_MS);
             return;
         }
@@ -410,7 +339,7 @@ final class PocketSession {
                 checking = false;
                 if (finalCheck) return;
                 boolean started = endpoint.hasHeardSpeech();
-                if (endpoint.sample(measured)) { endOrWait(token); return; }
+                if (endpoint.sample(measured)) { finishInput(false); return; }
                 if (!started && endpoint.hasHeardSpeech()) onSpeechStarted();
                 ui.postDelayed(() -> poll(token), endpoint.nextPollMs());
             });
@@ -486,28 +415,11 @@ final class PocketSession {
     private void handle(String text, long captureEnd, int trailingMs) {
         WakePhrase.Result wake = WakePhrase.parse(DialogueTranscript.clean(text));
         String q = wake.invoked ? DialogueTranscript.clean(wake.command) : wake.command.trim();
-        if (photoTurn != null) {
-            PocketShot.Result result = photoTurn.decide(q);
-            if (result == PocketShot.Result.KEEP) { idle(READY); return; }
-            photoVoice = "설명 요청 인식";
-            photoQuestionAt = now();
-            question = q;
-            answer = "";
-            phase = PHOTO;
-            int token = ++generation;
-            state("방금 찍은 원본 확인 중");
-            limit(token,PocketShot.DECISION_LIMIT_MS);
-            if (result == PocketShot.Result.WAIT) host.voiceFinished();
-            else resolve(result);
-            return;
-        }
         if (wake.invoked && q.isEmpty()) {
             idle(READY);
             begin(true,false);
             return;
         }
-        // Never replace the last reply with an empty automatic follow-up. For an
-        // explicit attempt, make it clear that the previous answer is not current.
         if (q.isEmpty() || WatchCommand.filler(q)) {
             inputFailed("질문을 알아듣지 못했어.");
             return;
@@ -534,34 +446,20 @@ final class PocketSession {
             speak(WatchLanguages.label(code)+"로 한 문장 말해 줘.");
             return;
         }
-        if (!sendWatch && PocketControls.shutterWords(q)) {
+        boolean shutter = PocketControls.shutterWords(q);
+        if (!sendWatch && (shutter || PocketControls.visualWords(q))) {
             watch.clear();
-            idle(READY);
-            if (host.write(0x22,0x31)) {
+            if (lastPhoto > 0 && now()-lastPhoto < 4500L) { idle("앞 사진 처리 후 다시 말해 줘."); return; }
+            boolean auto = prefs(context).getBoolean(PHOTO_AUTO,true);
+            if (!auto && !shutter) { idle("주머니 모드에서 사진 설명을 켜 줘."); return; }
+            host.resetCamera();
+            if (!host.write(0x22,0x31)) { idle("안경 촬영 실패"); return; }
+            if (auto) describeCapture(now(), shutter ? PocketShot.PROMPT : q, "음성 촬영 · 자동 설명");
+            else {
                 lastPhoto = now();
                 resetPhotoNote();
-                host.resetCamera();
-                state("안경에 촬영 요청 보냄");
-            } else state("촬영 요청 실패");
-            return;
-        }
-        if (!sendWatch && PocketControls.visualWords(q)) {
-            watch.clear();
-            if (lastPhoto > 0 && now()-lastPhoto < 4500L) { idle("앞 사진 저장 후 다시 말해 줘."); return; }
-            if (!prefs(context).getBoolean(PHOTO_AUTO,true)) { idle("주머니 모드에서 사진 설명을 켜 줘."); return; }
-            host.resetCamera();
-            phase = PHOTO;
-            int token = ++generation;
-            state("안경으로 사진 확인 중");
-            if (!host.write(0x22,0x31)) { idle("안경 촬영 실패"); return; }
-            lastPhoto = now();
-            resetPhotoNote();
-            photoVoice = "음성 촬영";
-            photoQuestionAt = now();
-            photoTurn = new PocketShot();
-            photoTurn.requestDescription();
-            host.shutterObserved();
-            limit(token,PocketShot.DECISION_LIMIT_MS);
+                idle("안경에 촬영 요청 보냄");
+            }
             return;
         }
         if (!sendWatch) watch.remember(q,now());
@@ -602,9 +500,8 @@ final class PocketSession {
                     if(local==null && (!Travel.online(context,false) || !activeClient.hasKey())){
                         ui.post(()->{
                             if(!valid(token))return;
-                            answer="전송 명령을 듣지 못했어. 위 문장이 맞으면 ‘워치로 보내줘’라고 말해 줘.";
+                            answer="전송 명령을 듣지 못했어. 위 문장이 맞으면 다시 호출한 뒤 ‘워치로 보내줘’라고 말해 줘.";
                             idle("보낼 말 확인 · ‘워치로 보내줘’");
-                            if(enabled(context)&&bluetoothAudio())begin(true,false);
                         });
                         return;
                     }
@@ -623,14 +520,28 @@ final class PocketSession {
         });
     }
 
+    // Called after a physical shutter or an accepted camera command. Never
+    // send a second shutter, start a microphone or wait for a spoken request.
+    private void describeCapture(long at, String prompt, String label) {
+        resetPhotoNote();
+        lastPhoto = at;
+        photoLabel = label;
+        question = label;
+        photoPrompt = prompt;
+        answer = "";
+        phase = PHOTO;
+        int token = ++generation;
+        photoTurn = PocketShot.forCapture();
+        state("방금 찍은 원본 확인 중");
+        limit(token, PocketShot.DECISION_LIMIT_MS);
+        host.shutterObserved();
+    }
+
     void photoResult(byte[] original, boolean matched) {
-        if (closed) return;
-        photoDeferred = original == null;
+        if (closed || phase != PHOTO || photoTurn == null) return;
+        photoMismatch = original != null && !matched;
+        photoDeferred = original == null || photoMismatch;
         photoFinishedAt = now();
-        if (photoTurn == null) {
-            if (phase == IDLE) state(READY);
-            return;
-        }
         resolve(photoTurn.saved(original,matched));
     }
 
@@ -643,14 +554,14 @@ final class PocketSession {
         } else if (result == PocketShot.Result.MISSING) {
             photoTurn.cancel();
             photoTurn = null;
-            speak(photoDeferred ? "사진 원본을 받지 못했어." : "방금 찍은 사진인지 확인할 수 없어.");
+            speak(photoMismatch ? "방금 찍은 사진인지 확인할 수 없어." : "사진 원본을 받지 못했어.");
         }
     }
 
     private void image(byte[] jpeg) {
-        if (closed || phase != PHOTO || photoTurn != null) return; // A physical shutter alone never authorizes a cloud request.
+        if (closed || phase != PHOTO || photoTurn != null) return;
         final int token = ++generation;
-        final String prompt = question;
+        final String prompt = photoPrompt;
         phase = THINKING;
         state("사진 설명 준비 중");
         limit(token,30000L);
@@ -664,7 +575,11 @@ final class PocketSession {
                     waitingForPhotoPlayback = true;
                     speak(result);
                 });
-            } catch (Exception error) { failed(token,"사진 설명을 받지 못했어."); }
+            } catch (Exception error) {
+                ui.post(() -> {
+                    if (valid(token)) speak("원본은 받았지만 사진 설명을 가져오지 못했어.");
+                });
+            }
         });
     }
 
@@ -701,21 +616,21 @@ final class PocketSession {
             keys.playbackStarted();
             long started = now();
             timing.started(started);
-            if (waitingForPhotoPlayback && photoQuestionAt >= lastPhoto && photoFinishedAt >= lastPhoto) {
+            if (waitingForPhotoPlayback && photoFinishedAt >= lastPhoto) {
                 waitingForPhotoPlayback = false;
-                long ready = Math.max(photoQuestionAt,photoFinishedAt);
                 photoTiming = String.format(java.util.Locale.KOREA,
-                        "\n촬영부터 첫 재생 %.2f초\n질문 확인 %.2f초 · 원본 도착 %.2f초 (촬영 기준)\nAI 설명 %.2f초 · 음성 준비 %.2f초",
-                        (started-lastPhoto)/1000d,(photoQuestionAt-lastPhoto)/1000d,
-                        (photoFinishedAt-lastPhoto)/1000d,(photoAnswerAt-ready)/1000d,
+                        "\n촬영부터 첫 재생 %.2f초\n원본 도착 %.2f초 · AI 설명 %.2f초 · 음성 준비 %.2f초",
+                        (started-lastPhoto)/1000d,(photoFinishedAt-lastPhoto)/1000d,
+                        (photoAnswerAt-photoFinishedAt)/1000d,
                         (started-photoAnswerAt)/1000d);
             }
         } else if ("AI 음성 재생 완료".equals(status)) {
             String expected=nextForeign;
             idle(READY);
-            if(enabled(context)&&bluetoothAudio()){
+            // Only an explicit one-sentence interpretation prompt needs input.
+            if(expected!=null && enabled(context) && bluetoothAudio()){
                 hearingForeign=expected;
-                begin(expected==null,false);
+                begin(false,false);
             }
         } else if (status.contains("오류") || status.contains("실패") || status.contains("음성팩"))
             idle("안경 음성 출력 확인");
@@ -741,10 +656,10 @@ final class PocketSession {
         waitingForPhotoPlayback = false;
         hearingForeign=null;
         nextForeign=null;
+        photoPrompt=null;
         offlineResponse=false;
         ++generation;
         ui.removeCallbacksAndMessages(null);
-        photoDeadline = null;
         if (phase == HEARING && commanded && sendStop) host.write(0x56,0);
         if (phase == THINKING && answer.isEmpty()) client = new GeminiClient(context);
         commanded = false;

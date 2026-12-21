@@ -10,36 +10,22 @@ public final class PhotoWindowTest {
         ++checks;
     }
     public static void main(String[] args) {
-        long grace = VoiceEndpointDetector.FOLLOW_UP_MS;
-        check(grace == 2500L);
-        PocketShot a = new PocketShot();
-        check(a.remaining(3500,1000,grace) > 0); // old deadline
-        check(a.markWritten(4100));
-        check(a.remaining(4100,1000,grace) == 2500);
-        check(!a.markWritten(4500));
-        check(a.remaining(6599,1000,grace) == 1);
-        check(a.remaining(6600,1000,grace) == 0);
-        check(a.decide("이거 뭐야?") == PocketShot.Result.WAIT);
         byte[] bytes = new byte[]{1};
+        PocketShot a = PocketShot.forCapture();
         check(a.saved(bytes,true) == PocketShot.Result.DESCRIBE);
+        check(a.saved(bytes,true) == PocketShot.Result.KEEP);
         check(a.take() == bytes && a.take() == null);
-        PocketShot b = new PocketShot();
-        check(b.decide("이거 모야") == PocketShot.Result.WAIT);
-        check(!b.markWritten(1100));
+        PocketShot b = PocketShot.forCapture();
         check(b.saved(bytes,false) == PocketShot.Result.MISSING);
         check(b.take() == null);
-        PocketShot c = new PocketShot();
-        check(c.markWritten(800));
-        check(c.remaining(1000,1000,grace) == 2500);
+        PocketShot c = PocketShot.forCapture();
         c.cancel();
-        check(c.remaining(1200,1000,grace) == 0 && !c.markWritten(1201));
-        PocketShot d = new PocketShot();
-        check(d.remaining(1000+PocketShot.CAPTURE_LIMIT_MS,1000,grace) == 0);
-        check(!PocketShot.asks("우뚝 뚝") && !PocketShot.asks("<noise>"));
-        VoiceEndpointDetector v = new VoiceEndpointDetector();
-        check(!v.shouldExpire(true,2499) && v.shouldExpire(true,2500));
-        v.sample(true);
-        check(!v.shouldExpire(true,2700));
+        check(c.saved(bytes,true) == PocketShot.Result.KEEP);
+        check(c.take() == null);
+        PocketShot d = PocketShot.forCapture();
+        check(d.saved(null,false) == PocketShot.Result.MISSING);
+        check(d.take()==null);
+        check(PocketShot.forCapture().saved(new byte[0],true) == PocketShot.Result.MISSING);
         FastCapture f = new FastCapture(true,false,0);
         f.requireWritten();
         f.shutter(1);

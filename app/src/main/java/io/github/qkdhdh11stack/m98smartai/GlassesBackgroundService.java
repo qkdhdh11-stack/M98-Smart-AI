@@ -254,15 +254,11 @@ public final class GlassesBackgroundService extends Service implements PocketSes
     @Override public void resetCamera() { assembler.reset(); }
     @Override public void shutterObserved() { assembler.reset(); transfer.shutter(); }
     @Override public void cancelTransfer() { if (transfer != null) transfer.cancel(); }
-    @Override public void voiceFinished() { transfer.voiceFinished(); }
     boolean descriptionRequested() {
         return pocket != null && armed() && pocket.waitingForOriginal() && pocket.phase == PocketMode.PHOTO;
     }
     void photoResult(byte[] data,boolean matched) {
         if (pocket != null) pocket.photoResult(data,matched);
-    }
-    void photoWritten() {
-        if (pocket != null) pocket.photoWritten();
     }
     void photoState(String label) { if (pocket != null) pocket.photoStatus(label); }
 

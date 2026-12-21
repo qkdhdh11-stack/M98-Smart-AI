@@ -96,16 +96,15 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         if (shot == null || acknowledged) return;
         acknowledged = true;
         shot.acknowledge();
-        voiceFinished();
+        prepareTransfer();
     }
     void written() {
         if (shot == null || complete) return;
         complete = true;
         shot.written();
-        host.photoWritten();
-        voiceFinished();
+        prepareTransfer();
     }
-    void voiceFinished() {
+    private void prepareTransfer() {
         if (shot == null || scheduled || !host.descriptionRequested()) return;
         // Only warm up an already paired link, never read before the camera finishes.
         if (!complete && (!acknowledged || approved.isEmpty())) return;
@@ -178,7 +177,6 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
     }
     void bleOriginal(byte[] jpeg) {
         if (shot != null && acknowledged && OriginalPhoto.complete(jpeg)) {
-            host.photoWritten();
             deliver(jpeg,null,true);
         }
     }
