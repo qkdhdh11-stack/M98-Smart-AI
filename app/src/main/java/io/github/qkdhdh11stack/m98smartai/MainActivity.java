@@ -1669,26 +1669,11 @@ public class MainActivity extends Activity {
         }, "glasses-gallery-export").start();
     }
 
+    private android.app.Dialog photoViewer;
     private void showPhotoFullscreen(byte[] original) {
-        if (original == null) return;
-        BitmapFactory.Options opts = new BitmapFactory.Options();
-        opts.inJustDecodeBounds = true;
-        BitmapFactory.decodeByteArray(original, 0, original.length, opts);
-        opts.inJustDecodeBounds = false;
-        opts.inSampleSize = Math.max(1, Math.max(opts.outWidth, opts.outHeight) / 1920);
-        Bitmap enlarged = BitmapFactory.decodeByteArray(original, 0, original.length, opts);
-        if (enlarged == null) {
-            log("사진 확대 표시 실패");
-            return;
-        }
-        ImageView viewer = new ImageView(this);
-        viewer.setImageBitmap(enlarged);
-        viewer.setAdjustViewBounds(true);
-        viewer.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        new AlertDialog.Builder(this)
-                .setTitle("사진 확대")
-                .setView(viewer)
-                .setPositiveButton("닫기", null).show();
+        if (original == null || disposed || isFinishing() || isDestroyed()) return;
+        if (photoViewer != null && photoViewer.isShowing()) return;
+        photoViewer = PhotoViewer.open(this, original);
     }
 
     private void showRequestedFeature() {
@@ -4458,6 +4443,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         disposed = true;
+        if (photoViewer != null) { photoViewer.dismiss(); photoViewer = null; }
         cancelDraft();
         draftWork.shutdownNow();
         if (sharedDialogue) {
