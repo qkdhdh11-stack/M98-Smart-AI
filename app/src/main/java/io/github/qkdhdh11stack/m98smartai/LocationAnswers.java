@@ -85,7 +85,7 @@ final class LocationAnswers {
         if(!active.getAsBoolean()||!LocationControls.enabled(c))return null;
         LocationManager lm=c.getSystemService(LocationManager.class);
         if(lm==null || (Build.VERSION.SDK_INT>=28&&!lm.isLocationEnabled()))return null;
-        BlockingQueue<Location> result=new LinkedBlockingQueue<>();
+        BlockingQueue<Location> result=new ArrayBlockingQueue<>(1);
         List<CancellationSignal> signals=new ArrayList<>();
         LocationListener receiver=new LocationListener(){
             public void onLocationChanged(Location l){if(fresh(l,precise))result.offer(l);}
@@ -113,15 +113,25 @@ final class LocationAnswers {
                     }else lm.requestSingleUpdate(provider,receiver,Looper.getMainLooper());
                 }catch(RuntimeException unavailable){}
             }
-            long end=SystemClock.elapsedRealtime()+(precise?11000:7500);
+            long start=SystemClock.elapsedRealtime(),end=start+(precise?11000:7500);
+            boolean retry=precise;
             while(active.getAsBoolean() && SystemClock.elapsedRealtime()<end) {
                 Location l=result.poll(250,TimeUnit.MILLISECONDS);
-                if(l!=null)return l;
+                if(fresh(l,precise) && active.getAsBoolean() && LocationControls.enabled(c))return l;
+                // A one-shot provider may only return an old or imprecise fix.
+                // Listen for better samples within the original deadline.
+                if(retry && SystemClock.elapsedRealtime()-start>=2500){
+                    retry=false;
+                    if(!active.getAsBoolean() || !LocationControls.enabled(c) || !LocationControls.fine(c))return null;
+                    for(String provider:providers)try{
+                        lm.requestLocationUpdates(provider,1000L,0f,receiver,Looper.getMainLooper());
+                    }catch(RuntimeException unavailable){}
+                }
             }
             return null;
         } finally {
             for(CancellationSignal signal:signals)signal.cancel();
-            if(Build.VERSION.SDK_INT<30)try{lm.removeUpdates(receiver);}catch(RuntimeException ignored){}
+            try{lm.removeUpdates(receiver);}catch(RuntimeException ignored){}
         }
     }
     static double meters(Address a,Address b) {

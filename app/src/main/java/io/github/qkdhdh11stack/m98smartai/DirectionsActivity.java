@@ -19,7 +19,7 @@ import java.util.Locale;
 public final class DirectionsActivity extends Activity {
     private final Handler main=new Handler(Looper.getMainLooper());
     private EditText input;
-    private TextView hint;
+    private TextView hint,fixStatus;
     private Button walk,launch,mode,locate;
     private volatile int fixToken;
     private boolean visible, mapReady, initial=true, recent, focusGoal, precisePin;
@@ -57,10 +57,11 @@ public final class DirectionsActivity extends Activity {
             public void beforeTextChanged(CharSequence c,int s,int a,int b){}
             public void onTextChanged(CharSequence c,int s,int a,int b){}
             public void afterTextChanged(Editable text){
+                boolean clearGoal=chosen!=null;
                 chosen=null;
                 revision++;
                 if(locate==null || launch==null)return;
-                if (focusGoal) {
+                if (clearGoal || focusGoal) {
                     focusGoal=false;
                     renderMap();
                 }
@@ -116,7 +117,12 @@ public final class DirectionsActivity extends Activity {
         hint.setMaxLines(3);hint.setEllipsize(TextUtils.TruncateAt.END);
         hint.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout info=Mint.box(this,false);
-        info.addView(hint,Mint.lp(0,-1,1));
+        LinearLayout details=Mint.box(this,true);
+        fixStatus=Mint.text(this,"",13,Mint.GREEN,false);
+        fixStatus.setVisibility(View.GONE);
+        details.addView(fixStatus,-1,-2);
+        details.addView(hint,Mint.lp(-1,0,1));
+        info.addView(details,Mint.lp(0,-1,1));
         locate=Mint.action(this,"내 위치",null,false);
         Mint.style(locate,null,Mint.SOFT,Mint.GREEN,14,8);
         locate.setOnClickListener(v->requestPin());
@@ -168,9 +174,22 @@ public final class DirectionsActivity extends Activity {
         locate.setEnabled(true);
         locate.setText("내 위치");
     }
+    private void showFix(String status){
+        fixStatus.setText(status);
+        fixStatus.setVisibility(status.isEmpty()?View.GONE:View.VISIBLE);
+    }
+    private boolean deviceLocationOff(){
+        LocationManager lm=getSystemService(LocationManager.class);
+        return lm==null || (Build.VERSION.SDK_INT>=28 && !lm.isLocationEnabled());
+    }
+    private void reportPoint(){
+        String kind=recent?"최근 위치":precisePin?"현재 위치":"대략적 위치";
+        showFix(kind+" · 정확도 약 "+Math.max(1,Math.round(here.getAccuracy()))+"m");
+    }
     private void locationChanged(){
         cancelFix();
         if(!pinEnabled()){
+            showFix("");
             here=null;
             renderMap();
             if(!tracking)hint.setText("‘내 위치’를 누르면 위치를 확인할 수 있어요.");
@@ -201,30 +220,35 @@ public final class DirectionsActivity extends Activity {
         if(!visible || token!=fixToken || isDestroyed() || isFinishing())return;
         if(!provisional)cancelFix();
         if(!pinEnabled() || (fine && !LocationControls.fine(this))){
+            showFix("위치 권한을 확인해 주세요.");
             here=null;renderMap();return;
+        }
+        if(deviceLocationOff()){
+            here=null;renderMap();showFix("휴대폰 위치를 켜 주세요.");return;
         }
         if(!LocationAnswers.fresh(point,provisional?false:fine)){
             if(!canShowPin())here=null;
             recent=here!=null;renderMap();
-            if(!tracking && chosen==null && query().isEmpty())hint.setText(here==null?
-                "위치를 찾지 못했어요. 위치 설정을 확인하고 ‘내 위치’를 눌러 주세요.":
-                "최근 위치를 표시했어요. ‘내 위치’로 다시 확인할 수 있어요.");
+            if(here==null)showFix("위치 수신 실패 · 내 위치 재시도");
+            else reportPoint();
             return;
         }
         here=point;precisePin=fine;
-        recent=provisional || !LocationAnswers.fresh(point,true);
+        recent=provisional || (fine && !LocationAnswers.fresh(point,true));
         renderMap();
-        if(!tracking && chosen==null && query().isEmpty())
-            hint.setText((provisional?"최근 위치 · 현재 위치 확인 중":fine?"현재 위치":"대략적 위치")+
-                    " · 정확도 약 "+Math.max(1,Math.round(point.getAccuracy()))+"m");
+        if(provisional)showFix("최근 위치 · 현재 위치 확인 중");
+        else reportPoint();
     }
     private void locateOnce(){
         if(!visible || !pinEnabled())return;
+        if(deviceLocationOff()){
+            cancelFix();here=null;renderMap();showFix("휴대폰 위치를 켜 주세요.");return;
+        }
         int token=++fixToken;
         locate.setEnabled(false);
         locate.setText("확인 중");
         if(canShowPin() && !focusGoal)renderMap();
-        if(!tracking && query().isEmpty())hint.setText("현재 위치를 확인하고 있어요.");
+        showFix("현재 위치 확인 중");
         Context app=getApplicationContext();
         boolean fine=LocationControls.fine(this);
         new Thread(()->{
@@ -324,7 +348,7 @@ public final class DirectionsActivity extends Activity {
     @Override protected void onResume(){
         super.onResume();visible=true;location.refresh();if(map!=null)map.onResume();
         refresh();
-        if(!canShowPin())here=null;
+        if(!canShowPin() || deviceLocationOff()){here=null;showFix("");}
         if(here!=null && !LocationAnswers.fresh(here,true))recent=true;
         renderMap();
         if(pinEnabled() && (initial || here==null || !LocationAnswers.fresh(here,true)))locateOnce();
@@ -336,7 +360,7 @@ public final class DirectionsActivity extends Activity {
     @Override protected void onPause(){
         visible=false;
         ++revision;
-        if(!locate.isEnabled() && !tracking)hint.setText("‘내 위치’를 눌러 다시 확인해 주세요.");
+        if(!locate.isEnabled())showFix("");
         cancelFix();
         main.removeCallbacks(monitor);
         if(map!=null)map.onPause();
