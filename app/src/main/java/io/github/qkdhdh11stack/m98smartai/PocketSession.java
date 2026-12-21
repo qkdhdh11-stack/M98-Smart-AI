@@ -497,13 +497,20 @@ final class PocketSession {
                     String local = query!=null ?
                             LocationAnswers.answer(context,query,()->valid(token),true) :
                             OfflineQuickAnswer.answer(q,prefs(context).getInt(DevicePower.PERCENT,-1));
-                    if(local==null && (!Travel.online(context,false) || !activeClient.hasKey())){
-                        ui.post(()->{
-                            if(!valid(token))return;
-                            answer="전송 명령을 듣지 못했어. 위 문장이 맞으면 다시 호출한 뒤 ‘워치로 보내줘’라고 말해 줘.";
-                            idle("보낼 말 확인 · ‘워치로 보내줘’");
-                        });
-                        return;
+                    // No watch command matched. Keep the transcript and give feedback
+                    // through the same speaker path as a local clock answer.
+                    if(local==null){
+                        boolean online=Travel.online(context,false);
+                        if(!online || !activeClient.hasKey()){
+                            ui.post(()->{
+                                if(!valid(token))return;
+                                offlineResponse=!online;
+                                timing.prepare(captureEnd,trailingMs,translating,now(),true);
+                                speak(online ? "AI 답변을 받으려면 앱에서 API 키를 확인해 줘." :
+                                        "오프라인에서 이 질문에 답하지 못했어.");
+                            });
+                            return;
+                        }
                     }
                     if(!valid(token))return;
                     String response = local == null ? activeClient.ask(q) : local;

@@ -38,6 +38,16 @@ public final class WakePhraseSmokeTest {
             yes(!OfflineQuickAnswer.timerRequest(time), time);
             yes(OfflineQuickAnswer.answer(time,-1).startsWith("지금은 "), time);
         }
+        for (String time : new String[]{"지금은 몇 시야?", "지금 시간 좀 알려 주세요.",
+                "지금 몇 시여?", "현재 시간이 몇 시죠?", "지금 몇 시인지 말해줘", "지금 몇 시야아?"})
+            yes(OfflineQuickAnswer.clockQuestion(time),time);
+        for (String both : new String[]{"지금 몇 시고 오늘은 무슨 요일이야?", "지금 몇 시야? 그리고 오늘 무슨 요일이지?"}) {
+            String reply=OfflineQuickAnswer.answer(both,-1);
+            yes(reply!=null && reply.contains("시 ") && reply.contains("분이고 오늘은 ") && reply.endsWith("요일이야."),both);
+        }
+        for (String other : new String[]{"지금 몇 시고 오늘은 무슨 요일이야? 워치로 보내줘",
+                "지금 몇 시야? 영어로 번역해 줘", "지금은 몇 시야? 내일 날씨도 알려 줘", "지금 몇 시간 남았어?"})
+            yes(OfflineQuickAnswer.answer(other,-1)==null,other);
         for (String timer : new String[]{"3초 타이머 실행해줘", "3초 타이머 실행해 줘.",
                 "삼 초 타이머 시작해 줘", "타이머를 3초로 설정해 줘", "5분짜리 타이머 맞춰줘"}) {
             yes(OfflineQuickAnswer.timerRequest(timer), timer);

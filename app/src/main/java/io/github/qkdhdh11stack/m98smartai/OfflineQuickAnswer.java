@@ -19,8 +19,16 @@ final class OfflineQuickAnswer {
             "(?:(?:" + DURATION + "(?:짜리)?)?타이머(?:를)?|타이머(?:를)?" +
             DURATION + "(?:로|동안)?)(?:좀)?(?:실행해?|시작해?|설정해?|맞춰|켜|돌려|해|틀어|작동시켜)" +
             "(?:줘요?|주세요|줄래요?)?");
+    // Match only a complete clock request. Never extract one from a translation,
+    // countdown or watch command, even if the recognizer inserted punctuation.
+    private static final String NOW = "(?:지금은?|현재는?)?";
+    private static final String ASK = "(?:좀)?(?:알려|말해)(?:줘|주세요|줄래요?)";
     private static final Pattern CLOCK = Pattern.compile(
-            "(?:(?:지금|현재)?몇시(?:야|지|예요|에요|인지알려줘|인가요|니|죠)?|(?:지금|현재)?시간(?:을)?알려줘|현재시간)");
+            NOW + "(?:몇시(?:야아?|여|지|죠|예요|에요|인가요|입니까|니|냐|인데|인지"+ASK+")?"+
+            "|시간(?:이)?몇시(?:야|지|죠|예요|에요|인가요|니)?|시간(?:을)?"+ASK+")"+
+            "|(?:지금|현재)시간");
+    private static final Pattern CLOCK_AND_DAY = Pattern.compile(
+            NOW+"몇시(?:고|이고|야(?:그리고)?|지(?:그리고)?)(?:오늘(?:은|이)?)?무슨요일(?:이야|이지|인가요|이에요|이니|이죠)?");
     private static final Pattern DATE = Pattern.compile(
             "오늘(?:은|이)?(?:(?:몇월)?(?:며칠|몇일|무슨요일)(?:이야|이지|인가요|이에요|이니|인지알려줘)?"+
             "|날짜(?:(?:를)?알려줘|(?:가|는)?뭐야|가어떻게돼)?)");
@@ -89,6 +97,9 @@ final class OfflineQuickAnswer {
             if (glassesBattery >= 0 && glassesBattery <= 100)
                 return "안경 배터리는 " + glassesBattery + "퍼센트야.";
             return "아직 안경 배터리 정보를 받지 못했어. 안경 연결 상태를 확인해 줘.";
+        }
+        if (text.length()<=100 && CLOCK_AND_DAY.matcher(text).matches()) {
+            return new SimpleDateFormat("지금은 a h시 m분이고 오늘은 EEEE이야.",Locale.KOREA).format(new Date());
         }
         if (clockQuestion(spoken)) {
             return "지금은 " +

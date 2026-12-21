@@ -136,8 +136,10 @@ public class MainActivity extends Activity {
         if (phase == PocketMode.THINKING || phase == PocketMode.PHOTO) aiAnswerView.setText(message);
         else if (!answer.isEmpty()) aiAnswerView.setText(answer);
         else aiAnswerView.setText("답변 중에 이곳을 누르면 새 질문을 받아.");
-        if (phase == PocketMode.IDLE && !PocketMode.READY.equals(message))
-            aiQuestionView.setText(message);
+        if (phase == PocketMode.IDLE && !PocketMode.READY.equals(message)) {
+            if (question.isEmpty() || question.equals(message)) aiQuestionView.setText(message);
+            else aiAnswerView.setText(answer.isEmpty() || answer.equals(message) ? message : answer + "\n" + message);
+        }
         boolean ready = PocketMode.available();
         talkButton.setEnabled(ready);
         renderTalk(phase,ready);
