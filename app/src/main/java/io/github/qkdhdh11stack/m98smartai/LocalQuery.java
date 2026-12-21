@@ -16,9 +16,17 @@ final class LocalQuery {
         "(?:\\s*(?:좀|해|해줘|해 줘|해주세요|해 주세요|줘|알려 줘|알려줘|주세요|야|요|할래|줄래))*$");
     // Keep the whole utterance anchored. Mentions, translation requests and
     // named destinations must not turn into a request for the device location.
+    private static final String MY_AREA = "(?:내가|제가|우리가|저희가)(?:지금|현재)?있는(?:곳|지역|위치|동네)";
+    private static final String WHERE = "어디(?:야|예요|에요|인가요|죠|지|니|입니까|에?있(?:어|어요|나요))";
+    private static final Pattern PLACE = Pattern.compile(
+        "(?:지금|현재)?(?:" +
+        "(?:내위치|현재위치)(?:는)?|" +
+        "(?:내위치|현재위치|여기|이곳|" + MY_AREA + ")(?:은|는|이|가)?(?:지금)?" + WHERE + "|" +
+        "(?:내위치|현재위치|여기위치|" + MY_AREA + ")(?:을|를)?(?:좀)?알려(?:줘|주세요|줄래)|" +
+        "(?:나|내가|제가|우리|우리가|저희가)(?:지금|현재)?" + WHERE + ")");
     private static final Pattern WEATHER = Pattern.compile(
         "(?:현재|지금|오늘|내일|우리동네|여기|이곳|내위치|현재위치|동네|이근처|근처|바깥|밖|의|은|는|에|지금여기|" +
-        "(?:내가|제가|우리가|저희가)(?:지금|현재)?있는(?:곳|지역|위치|동네)){0,5}" +
+        MY_AREA + "){0,5}" +
         "(?:날씨|기온|온도|몇도|비(?:가)?와|비(?:가)?올까|눈(?:이)?와)" +
         "(?:은|는|가|이|를|좀|가어때|어때|어때요|어떤가요|어떻게돼|어떻게되니|어떤지|야|니|" +
         "알려줘|알려주세요|알려줄래|말해줘|몇도야|어떻지|어때지|어떨까){0,4}");
@@ -27,8 +35,9 @@ final class LocalQuery {
         String q=raw.trim().replaceFirst("[?!.,？。！…]+$","").trim();
         String s=q.replaceAll("\\s+","");
         if(s.matches("(?:길안내|도보안내|안내)(?:종료|중지|그만|멈춰|끝내줘)"))return new LocalQuery(Kind.STOP,"");
-        if(s.matches("(?:내위치|현재위치|여기가어디야|나지금어디야|여기어디야|지금여기어디야)(?:는|어디야|알려줘)?"))return new LocalQuery(Kind.PLACE,"");
-        if(WEATHER.matcher(s.replace(",","").replace("，","")).matches())
+        String spoken=s.replace(",","").replace("，","");
+        if(PLACE.matcher(spoken).matches())return new LocalQuery(Kind.PLACE,"");
+        if(WEATHER.matcher(spoken).matches())
             return new LocalQuery(s.contains("내일")?Kind.TOMORROW:s.contains("오늘")?Kind.TODAY:Kind.CURRENT,"");
         Matcher m=WALK.matcher(q);
         if(m.matches()){
