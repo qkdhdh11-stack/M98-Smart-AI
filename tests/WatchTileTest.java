@@ -9,11 +9,13 @@ public final class WatchTileTest {
     }
     public static void main(String[] args) {
         long wall=100000L, elapsed=40000L;
-        check(WatchTileCard.remaining(wall,elapsed,wall,elapsed)==10000,"ten seconds");
-        check(WatchTileCard.remaining(wall,elapsed,wall+9999,elapsed+9999)==1,"last millisecond");
-        check(WatchTileCard.remaining(wall,elapsed,wall+10000,elapsed+10000)==0,"reset");
-        check(WatchTileCard.remaining(wall+8000,elapsed+8000,wall+10000,elapsed+10000)==8000,"new translation");
-        check(WatchTileCard.remaining(wall,elapsed,wall+8000,elapsed+10001)==0,"sleep");
+        check(WatchTileCard.remaining(wall,elapsed,wall,elapsed)==20000,"twenty seconds");
+        check(WatchTileCard.remaining(wall,elapsed,wall+10000,elapsed+10000)==10000,"still visible after ten seconds");
+        check(WatchTileCard.remaining(wall,elapsed,wall+19999,elapsed+19999)==1,"last millisecond");
+        check(WatchTileCard.remaining(wall,elapsed,wall+20000,elapsed+20000)==0,"reset");
+        check(WatchTileCard.remaining(wall+8000,elapsed+8000,wall+20000,elapsed+20000)==8000,"new translation");
+        check(WatchTileCard.remaining(wall+8000,elapsed+8000,wall+28000,elapsed+28000)==0,"new translation expires");
+        check(WatchTileCard.remaining(wall,elapsed,wall+8000,elapsed+20001)==0,"sleep");
         check(WatchTileCard.remaining(wall,elapsed,wall+10,50)==0,"reboot");
         check(WatchTileCard.remaining(wall,elapsed,wall-1,elapsed+500)==0,"clock rollback");
         WatchTileCard empty = new WatchTileCard(null,null,null,false,0,0);

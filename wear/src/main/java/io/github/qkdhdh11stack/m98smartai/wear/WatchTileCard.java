@@ -2,7 +2,7 @@ package io.github.qkdhdh11stack.m98smartai.wear;
 
 /** The tile and the reader must agree on which translation the user tapped. */
 final class WatchTileCard {
-    static final long DISPLAY_MS = 10_000L;
+    static final long DISPLAY_MS = 20_000L;
     static long remaining(long received, long elapsed, long now, long uptime) {
         if (received <= 0 || elapsed < 0 || now < received || uptime < elapsed) return 0;
         long age = Math.max(now - received, uptime - elapsed);
