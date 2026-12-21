@@ -91,7 +91,9 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
                 && context.getSystemService(PowerManager.class).isInteractive();
     }
     void acknowledge() {
-        if (shot == null || complete || acknowledged) return;
+        // Completion and acknowledgement arrive over different notification paths.
+        // Accept an out-of-order ACK only while this capture is still active.
+        if (shot == null || acknowledged) return;
         acknowledged = true;
         shot.acknowledge();
         voiceFinished();
@@ -100,6 +102,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         if (shot == null || complete) return;
         complete = true;
         shot.written();
+        host.photoWritten();
         voiceFinished();
     }
     void voiceFinished() {
@@ -150,7 +153,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
             return;
         }
         host.photoState("3200×2400 원본 확인 중");
-        timer.postDelayed(() -> connect(id),approved.isEmpty() ? 1900L : 450L);
+        timer.postDelayed(() -> connect(id),approved.isEmpty() ? 1900L : 250L);
     }
 
     void announced(String name) {
@@ -159,7 +162,11 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         if (approved.isEmpty() && allowSetup && unlocked()) approved = name;
         if (!approved.equals(name)) { defer("안경 Wi-Fi 이름 불일치"); return; }
         final int id = token;
-        timer.postDelayed(() -> connect(id),150L);
+        if (allowSetup && !name.equals(trusted(context,owner))) {
+            timer.postDelayed(() -> connect(id),150L);
+        } else {
+            connect(id);
+        }
     }
     private void connect(int id) {
         if (id != token || !opened || requested || shot == null) return;
@@ -170,7 +177,10 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         importer.begin(approved,previous,shot);
     }
     void bleOriginal(byte[] jpeg) {
-        if (shot != null && acknowledged && OriginalPhoto.complete(jpeg)) deliver(jpeg,null,true);
+        if (shot != null && acknowledged && OriginalPhoto.complete(jpeg)) {
+            host.photoWritten();
+            deliver(jpeg,null,true);
+        }
     }
     @Override public void status(String message) {}
     @Override public void idleLinkLost() {}
@@ -184,8 +194,10 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
                 .getString(GlassesBackgroundService.KEY_MAC,""))) { cancel(); return; }
         if (!OriginalPhoto.complete(jpeg)) { defer("원본 손상"); return; }
         if (path != null) confirmed(context,owner,approved,path);
+        String status = matched ? "원본 수신 · 3200×2400" :
+                !shot.confirmedCapture() ? "촬영 확인 신호 부족" : "새 사진 한 장을 구분하지 못했어.";
         cancel();
-        host.photoState(matched ? "원본 수신 · 3200×2400" : "촬영 일치 미확인");
+        host.photoState(status);
         host.photoResult(jpeg,matched);
     }
     @Override public void failed(String message) {

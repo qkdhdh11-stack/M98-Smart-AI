@@ -12,6 +12,21 @@ final class PocketShot {
     static final long COPY_LIMIT_MS = 3_000L + WIFI_SEARCH_MS + 6_000L;
     static final long DECISION_LIMIT_MS = CAPTURE_LIMIT_MS + COPY_LIMIT_MS + 1_500L;
 
+    // A physical shutter starts listening immediately. Only the first completion
+    // starts the post-capture grace period. No clock is shared between shots.
+    private long writtenAt = -1L;
+    boolean markWritten(long now) {
+        if (closed || decided || writtenAt >= 0) return false;
+        writtenAt = now;
+        return true;
+    }
+    long remaining(long now, long armedAt, long graceMs) {
+        if (closed || decided) return 0;
+        long end = writtenAt < 0 ? armedAt + CAPTURE_LIMIT_MS
+                : Math.max(armedAt, writtenAt) + graceMs;
+        return Math.max(0L, end - now);
+    }
+
     enum Result { WAIT, KEEP, DESCRIBE, MISSING }
     private boolean decided, wanted, received, closed;
     private byte[] original;
@@ -28,16 +43,18 @@ final class PocketShot {
     static boolean singleNewFile(java.util.List<String> files, String previous, String newest) {
         if (previous == null || newest == null || previous.equalsIgnoreCase(newest)) return false;
         String base = previous.substring(previous.lastIndexOf('/') + 1);
-        int greater = 0;
+        boolean foundNewest = false;
         boolean found = false;
         for (String f : files) {
             if (previous.equalsIgnoreCase(f)) { found = true; continue; }
             if (f.substring(f.lastIndexOf('/') + 1).compareToIgnoreCase(base) > 0) {
-                if (!newest.equalsIgnoreCase(f)) return false;
-                ++greater;
+                // An identical path can appear in more than one listing group.
+                // Distinct paths (including case variants) are still ambiguous.
+                if (!newest.equals(f)) return false;
+                foundNewest = true;
             }
         }
-        return found && greater == 1;
+        return found && foundNewest;
     }
     Result requestDescription() {
         if (closed || decided) return Result.KEEP;

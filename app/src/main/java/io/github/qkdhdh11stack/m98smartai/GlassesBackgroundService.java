@@ -261,6 +261,9 @@ public final class GlassesBackgroundService extends Service implements PocketSes
     void photoResult(byte[] data,boolean matched) {
         if (pocket != null) pocket.photoResult(data,matched);
     }
+    void photoWritten() {
+        if (pocket != null) pocket.photoWritten();
+    }
     void photoState(String label) { if (pocket != null) pocket.photoStatus(label); }
 
     @Override public boolean write(int command, int value) {
