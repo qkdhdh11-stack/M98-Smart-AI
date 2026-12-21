@@ -17,6 +17,7 @@ import java.util.Map;
 
 /** A round translation reader. Only a tap on the visible sentence's button can start speech. */
 public final class WatchActivity extends Activity {
+    static final String READER_EXTRA="io.github.qkdhdh11stack.m98smartai.OPEN_READER";
     private static final int ACCENT=0xff64e8c5, LIGHT=0xfff4fafc, INK=0xff0b302b;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private FrameLayout face;
@@ -87,11 +88,11 @@ public final class WatchActivity extends Activity {
             if(size.getHeight()<=room.height)break;
         }
         sentence.setTextSize(TypedValue.COMPLEX_UNIT_PX,Math.max(min,px));
-        scroller.post(()->scroller.scrollTo(0,0));
+        scroller.post(this::refreshHeader);
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        openLatest = fromNotification(getIntent());
+        openLatest = fromTranslation(getIntent());
         getWindow().setDecorFitsSystemWindows(false);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         data=getSharedPreferences(WatchSpeechService.PREFS,MODE_PRIVATE);
@@ -106,10 +107,13 @@ public final class WatchActivity extends Activity {
         language.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,TypedValue.COMPLEX_UNIT_SP);
         language.setBackground(bg(0xff193632));
         language.setOnClickListener(v->{
-            boolean next=!data.getBoolean(WatchSpeechService.KEY_VIBRATE,false);
-            data.edit().putBoolean(WatchSpeechService.KEY_VIBRATE,next).apply();
-            refreshHeader();
-            toast(next?"화면 켜짐 상태의 번역 진동 켬":"화면 켜짐 상태의 번역 진동 끔");
+            boolean enabled=data.getBoolean(WatchSpeechService.KEY_VIBRATE,true);
+            new android.app.AlertDialog.Builder(this)
+                    .setItems(new String[]{enabled?"화면 켜짐 알림 끄기":"화면 켜짐 알림 켜기","소리와 진동 설정"},(dialog,i)->{
+                        if(i==1){WatchArrival.settings(this);return;}
+                        data.edit().putBoolean(WatchSpeechService.KEY_VIBRATE,!enabled).apply();
+                        refreshHeader();
+                    }).show();
         });
         face.addView(language);
         scroller=new ScrollView(this);
@@ -118,6 +122,8 @@ public final class WatchActivity extends Activity {
         scroller.setScrollbarFadingEnabled(false);
         scroller.setVerticalScrollBarEnabled(true);
         scroller.setFocusable(true);
+        scroller.setVerticalFadingEdgeEnabled(false);
+        scroller.setOnScrollChangeListener((v,x,y,oldX,oldY)->refreshHeader());
         scroller.setOnGenericMotionListener((v,e)->{
             if(e.getAction()!=MotionEvent.ACTION_SCROLL ||
                     !e.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER))return false;
@@ -127,12 +133,19 @@ public final class WatchActivity extends Activity {
             return true;
         });
         sentence=new TextView(this);
+        sentence.setSingleLine(false);
+        sentence.setHorizontallyScrolling(false);
+        sentence.setMaxLines(Integer.MAX_VALUE);
+        sentence.setEllipsize(null);
         sentence.setTextColor(LIGHT);
         sentence.setGravity(Gravity.CENTER);
         sentence.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         sentence.setLineSpacing(0,1.04f);
         sentence.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
         sentence.setTextSize(18);
+        sentence.addOnLayoutChangeListener((v,l,t,r,b,pl,pt,pr,pb)->{
+            if(b-t!=pb-pt)scroller.post(this::refreshHeader);
+        });
         scroller.addView(sentence,new ScrollView.LayoutParams(-1,-2));
         face.addView(scroller);
         play=new Button(this);
@@ -161,6 +174,8 @@ public final class WatchActivity extends Activity {
             if(r-l!=pr-pl||b-t!=pb-pt)fit();
         });
         setContentView(face);
+        scroller.setFocusableInTouchMode(true);
+        scroller.requestFocus();
         WatchArrival.askOnce(this);
     }
     private void toggleSpeech() {
@@ -176,14 +191,15 @@ public final class WatchActivity extends Activity {
         else if (tts == null) initSpeech();
     }
 
-    private static boolean fromNotification(Intent intent) {
-        return intent != null && WatchArrival.OPEN.equals(intent.getAction());
+    private static boolean fromTranslation(Intent intent) {
+        return intent != null && (WatchArrival.OPEN.equals(intent.getAction())
+                || "latest".equals(intent.getStringExtra(READER_EXTRA)));
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        openLatest = fromNotification(intent);
+        openLatest = fromTranslation(intent);
         if (visible) displayLatest();
     }
 
@@ -191,6 +207,7 @@ public final class WatchActivity extends Activity {
         if (openLatest) {
             showTranslation = true;
             openLatest = false;
+            WatchArrival.clear(this);
         }
         showLatest();
         routeChanged();
@@ -199,13 +216,16 @@ public final class WatchActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         showLatest();
-        if (route.getVisibility() != View.VISIBLE) WatchArrival.clear(this);
     }
     private void refreshHeader() {
-        boolean vibrate=data.getBoolean(WatchSpeechService.KEY_VIBRATE,false);
+        boolean alerts=data.getBoolean(WatchSpeechService.KEY_VIBRATE,true);
+        boolean up=scroller.canScrollVertically(-1),down=scroller.canScrollVertically(1);
         String name=text.isEmpty()?"번역 대기 중":WatchLayout.label(code);
-        language.setText(name+(vibrate?"  •":""));
-        language.setContentDescription(name+", 화면 켜짐 상태의 번역 진동 "+(vibrate?"켜짐":"꺼짐")+", 눌러서 변경");
+        String arrow=up?(down?" ↕":" ↑"):(down?" ↓":"");
+        String header=name+arrow+(alerts?"  •":"");
+        if(header.contentEquals(language.getText()))return;
+        language.setText(header);
+        language.setContentDescription(name+(down?", 아래에 이어지는 문장이 있어요":"")+", 화면 켜짐 번역 알림 "+(alerts?"켜짐":"꺼짐")+", 눌러서 설정");
     }
     private void controls() {
         boolean busy=pending||utterance!=null;
@@ -227,14 +247,16 @@ public final class WatchActivity extends Activity {
                 (String)latest.get(WatchSpeechService.KEY_TEXT):"";
         String lang=latest.get(WatchSpeechService.KEY_LANG) instanceof String ?
                 (String)latest.get(WatchSpeechService.KEY_LANG):"";
-        // Clear the display without cutting off speech the user already started.
-        if((!next.equals(text)||!lang.equals(code)||!java.util.Objects.equals(translationId,id))
-                && !(next.isEmpty() && utterance!=null)) halt();
+        boolean changed=!next.equals(text)||!lang.equals(code)||!java.util.Objects.equals(translationId,id);
+        if(!changed && sentence.length()>0){refreshHeader();controls();return;}
+        // Reset reading position only for a new translation or expiry, never on resume.
+        if(changed && !(next.isEmpty() && utterance!=null))halt();
         text=next;code=lang;translationId=id;
-        refreshHeader();
         Locale locale=WatchLayout.locale(code);
         if(locale!=null)sentence.setTextLocale(locale);
         sentence.setText(text.isEmpty()?"폰에서 번역을 보내면\n여기에 표시돼요.":text);
+        scroller.scrollTo(0,0);
+        refreshHeader();
         controls();
         fit();
     }

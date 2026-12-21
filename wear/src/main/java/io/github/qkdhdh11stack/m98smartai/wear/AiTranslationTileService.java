@@ -19,7 +19,7 @@ import java.util.Map;
 
 /** A glanceable copy of the last translation. No network, microphone or TTS on swipe. */
 public final class AiTranslationTileService extends TileService {
-    private static final String RES_VERSION = "4";
+    private static final String RES_VERSION = "5";
     private static final String SEQUENCE = "tile_tap_sequence";
     private static final int MINT = 0xff64e8c5, LIGHT = 0xfff4fafc, INK = 0xff0b302b;
 
@@ -67,12 +67,33 @@ public final class AiTranslationTileService extends TileService {
 
     private LayoutElement layout(WatchTileCard card, boolean busy, long sequence) {
         float d = card.diameter;
+        // Tiles do not accept vertical scroll gestures. The text alone links to
+        // the existing reader. No translation or speech commands cross this intent.
+        boolean readable=card.play!=null;
+        Column.Builder preview = new Column.Builder().setWidth(dp(.79f*d))
+                .setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER)
+                .addContent(box(.58f*d,.11f*d).addContent(label(
+                        readable ? card.title+" · 전체 보기" : card.title,MINT,1,14,12,10)).build())
+                .addContent(box(.79f*d,.375f*d)
+                        .addContent(label(card.body,LIGHT,3,24,22,20,18,16,15,14)).build());
+        if(readable){
+            ActionBuilders.AndroidActivity reader=new ActionBuilders.AndroidActivity.Builder()
+                    .setPackageName(getPackageName()).setClassName(WatchActivity.class.getName())
+                    .addKeyToExtraMapping(WatchActivity.READER_EXTRA,
+                            new ActionBuilders.AndroidStringExtra.Builder().setValue("latest").build())
+                    .build();
+            preview.setModifiers(new ModifiersBuilders.Modifiers.Builder()
+                    .setClickable(new ModifiersBuilders.Clickable.Builder().setId("read-latest")
+                            .setOnClick(new ActionBuilders.LaunchAction.Builder().setAndroidActivity(reader).build())
+                            .build())
+                    .setSemantics(new ModifiersBuilders.Semantics.Builder()
+                            .setContentDescription(card.title+" 번역 전체 보기. 문장을 눌러 위아래로 스크롤하세요.").build())
+                    .build());
+        }
         Column.Builder column = new Column.Builder().setWidth(dp(d)).setHeight(dp(d))
                 .setHorizontalAlignment(HORIZONTAL_ALIGN_CENTER)
                 .addContent(new Spacer.Builder().setHeight(dp(.115f*d)).build())
-                .addContent(box(.58f*d, .11f*d).addContent(label(card.title,MINT,1,14,12,10)).build())
-                .addContent(box(.79f*d, .375f*d)
-                        .addContent(label(card.body,LIGHT,3,24,22,20,18,16,15,14)).build())
+                .addContent(preview.build())
                 .addContent(new Spacer.Builder().setHeight(dp(.01f*d)).build());
         if (card.play != null || card.route) {
             Row.Builder row = new Row.Builder().setWidth(wrap()).setHeight(dp(card.buttonHeight))
