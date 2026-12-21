@@ -24,6 +24,19 @@ final class PocketMode {
     static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences(GlassesBackgroundService.PREFS, Context.MODE_PRIVATE);
     }
+    private static final String TAP_DEVICE = "reply_tap_glasses";
+    static boolean tapEnabled(Context context) {
+        SharedPreferences p = prefs(context);
+        String mac = p.getString(GlassesBackgroundService.KEY_MAC,"");
+        return !mac.isEmpty() && mac.equalsIgnoreCase(p.getString(TAP_DEVICE,""));
+    }
+    static void setTapEnabled(Context context, boolean enable) {
+        SharedPreferences p = prefs(context);
+        String mac = p.getString(GlassesBackgroundService.KEY_MAC,"");
+        if (enable && !mac.isEmpty()) p.edit().putString(TAP_DEVICE,mac).apply();
+        else p.edit().remove(TAP_DEVICE).apply();
+    }
+
     static boolean enabled(Context context) {
         SharedPreferences p = prefs(context);
         String mac = p.getString(GlassesBackgroundService.KEY_MAC,"");

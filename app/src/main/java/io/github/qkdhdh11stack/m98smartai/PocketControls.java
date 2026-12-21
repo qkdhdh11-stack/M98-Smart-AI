@@ -34,6 +34,17 @@ final class PocketControls {
         }
     }
 
+    private boolean playingReply;
+    void playbackStarted() { playingReply = true; }
+    void playbackEnded() { playingReply = false; }
+
+    Step replyTouch(byte[] packet, long now, boolean enabled) {
+        if (!enabled || !playingReply || !GlassesControls.fcCandidate(packet)) return Step.NONE;
+        Step action = touch(now, true, false);
+        if (action == Step.INTERRUPT) playingReply = false;
+        return action;
+    }
+
     Step touch(long now, boolean speaking, boolean stopOnly) {
         if (!speaking || within(now, lastTouch, 420) || within(now, lastRear, 350)) return Step.NONE;
         lastTouch = now;

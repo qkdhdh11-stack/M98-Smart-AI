@@ -147,9 +147,9 @@ final class Mint {
         sheet.setPadding(inset,inset,inset,inset);
         sheet.setBackground(round(a,CARD,24));
         sheet.addView(text(a,"안경 버튼 안내",21,TEXT,true));
-        String[][] options={{"camera","앞버튼","한 장 촬영해요. 주머니 모드에서는 " + VoiceEndpointDetector.FOLLOW_UP_LABEL + " 안에 “이거 뭐야?”라고 물어보세요."},
+        String[][] options={{"camera","앞버튼","주머니 모드에서 앞버튼을 누른 직후부터 촬영 완료 후 " + VoiceEndpointDetector.FOLLOW_UP_LABEL + " 안에 “이거 뭐야?”라고 물어보세요."},
                 {"mic","뒷버튼","한 번 누르면 AI를 부르고, 다시 누르면 대화를 멈춰요."},
-                {"wave","터치로 끼어들기","답변 중에 안경에서 재생·일시정지 신호가 오면 새 질문을 받아요. 폰에서는 ‘끼어들기’를 눌러 주세요."},
+                {"wave","터치로 끼어들기","답변을 듣다가 안경을 한 번 톡 누르면 답변을 멈추고 안경 마이크로 새 질문을 받아요. 폰에서는 ‘끼어들기’를 눌러 주세요."},
                 {"watch","워치 전송","“물 한 잔 주세요. 워치로 보내줘”라고 말하세요. 직전 말을 보내려면 답변 뒤에 “워치로 보내줘”라고 해도 돼요."},
                 {"send","날씨와 길찾기","홈에서 위치를 켜고 “현재 날씨는?” 또는 “서울역까지 길 안내해 줘”라고 해 보세요."},
                 {"logo","헤이 엘리스","안경의 음성 호출어예요. 잠금 상태에서는 주머니 모드를 켜 주세요."}};
@@ -157,6 +157,19 @@ final class Mint {
             sheet.addView(label(a,row[0],row[1],GREEN),gap(a,-1,-2,0,17));
             sheet.addView(text(a,row[2],14,TEXT,false),gap(a,-1,-2,0,5));
             if ("wave".equals(row[0])) {
+                Switch tap=new Switch(a);
+                tap.setText("이 안경에서 터치 한 번으로 끼어들기");
+                tap.setTextColor(GREEN);
+                tap.setTextSize(15);
+                tap.setMinHeight(dp(a,48));
+                tap.setSwitchPadding(dp(a,10));
+                tap.setChecked(PocketMode.tapEnabled(a));
+                boolean paired=!PocketMode.prefs(a).getString(GlassesBackgroundService.KEY_MAC,"").isEmpty();
+                tap.setEnabled(paired);
+                tap.setOnCheckedChangeListener((button,on)->PocketMode.setTapEnabled(a,on));
+                sheet.addView(tap,gap(a,-1,-2,0,4));
+                sheet.addView(text(a,paired ? "주머니 모드에서 쓰는 시험 기능이에요. 손대지 않아도 답변이 멈추면 꺼 주세요."
+                        : "먼저 내 안경을 연결해 주세요.",13,HINT,false),gap(a,-1,-2,0,2));
                 String signals=PocketMode.replySignals();
                 if (!signals.isEmpty()) sheet.addView(text(a,signals,13,HINT,false),gap(a,-1,-2,0,7));
             }

@@ -171,7 +171,7 @@ public final class HomeActivity extends Activity {
         photos.setChecked(PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true));
         new android.app.AlertDialog.Builder(this)
                 .setTitle("주머니 모드 켜기")
-                .setMessage("뒷버튼이나 ‘헤이 엘리스’로 불러 줘. 뒷버튼을 다시 누르면 멈춰. 답변 중에 안경에서 재생·일시정지 신호가 오면 새 질문을 받아.\n\n호출 후 안경 음성은 Gemini로 전송돼. 답변 뒤 " + VoiceEndpointDetector.FOLLOW_UP_LABEL + " 동안 다음 말을 기다려. 폰 마이크는 켜지지 않아.\n\n앞버튼을 누른 직후부터 촬영 완료 후 " + VoiceEndpointDetector.FOLLOW_UP_LABEL + " 안에 “이거 뭐야?”라고 물어봐. 설명을 요청한 사진만 3200×2400 원본으로 Gemini에 보내. 폰에는 자동 저장하지 않아. 처음엔 ‘사진 설명’에서 Wi-Fi로 한 번 받아 줘.")
+                .setMessage("뒷버튼이나 ‘헤이 엘리스’로 불러 줘. 뒷버튼을 다시 누르면 멈춰. ‘안경 버튼 사용법’에서 터치로 끼어들기를 켜면 답변 도중 안경을 한 번 눌러 새 질문을 할 수 있어.\n\n호출 후 안경 음성은 Gemini로 전송돼. 답변 뒤 " + VoiceEndpointDetector.FOLLOW_UP_LABEL + " 동안 다음 말을 기다려. 폰 마이크는 켜지지 않아.\n\n앞버튼을 누른 직후부터 촬영 완료 후 " + VoiceEndpointDetector.FOLLOW_UP_LABEL + " 안에 “이거 뭐야?”라고 물어봐. 설명을 요청한 사진만 3200×2400 원본으로 Gemini에 보내. 폰에는 자동 저장하지 않아. 처음엔 ‘사진 설명’에서 Wi-Fi로 한 번 받아 줘.")
                 .setView(photos)
                 .setNegativeButton("취소",null)
                 .setPositiveButton("켜기",(dialog,which) -> {

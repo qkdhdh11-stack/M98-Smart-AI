@@ -166,6 +166,16 @@ final class PocketSession {
         else stop();
     }
 
+    void replyControl(byte[] packet) {
+        if (closed || phase != SPEAKING) return;
+        if (keys.replyTouch(packet,now(),PocketMode.tapEnabled(context)) == PocketControls.Step.INTERRUPT) {
+            signals.touchAccepted();
+            interrupt();
+        } else {
+            signals.control(packet);
+        }
+    }
+
     private void mediaButton(boolean stopOnly) {
         if (closed || phase != SPEAKING) return;
         PocketControls.Step action = keys.touch(now(), true, stopOnly);
@@ -688,6 +698,7 @@ final class PocketSession {
     private void onSpeech(String status) {
         if (closed || phase != SPEAKING) return;
         if ("AI 음성 재생 시작".equals(status)) {
+            keys.playbackStarted();
             long started = now();
             timing.started(started);
             if (waitingForPhotoPlayback && photoQuestionAt >= lastPhoto && photoFinishedAt >= lastPhoto) {
@@ -725,6 +736,7 @@ final class PocketSession {
     }
 
     private void clear(boolean sendStop) {
+        keys.playbackEnded();
         timing.cancel();
         waitingForPhotoPlayback = false;
         hearingForeign=null;
