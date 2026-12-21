@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https://tile.openstreetmap.org; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<style>
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none}
+body{margin:0;background:#19262f;color:#fff;font:14px system-ui,sans-serif;overflow:hidden}
+#map,#tiles{position:absolute;inset:0;overflow:hidden;touch-action:none}
+img{position:absolute;pointer-events:none;filter:brightness(.91) saturate(.92)}
+#accuracy,#me,#dest{position:absolute;pointer-events:none;transform:translate(-50%,-50%);border-radius:50%}
+#accuracy{background:#1677ff26;border:1px solid #1677ff80}
+#me{width:20px;height:20px;background:#176df7;border:3px solid white;box-shadow:0 1px 6px #17314b99}
+#dest{background:#da344e;border:3px solid white;width:27px;height:27px;transform:translate(-50%,-110%) rotate(-45deg);border-radius:50% 50% 50% 0;box-shadow:0 1px 5px #2228}
+#dest:after{content:"";position:absolute;inset:6px;background:white;border-radius:50%}
+#label,#notice,#zoom,#credit{position:absolute;background:#101d28ee;border-radius:13px;box-shadow:0 1px 5px #0003}
+#label{left:10px;top:10px;padding:8px 12px;font-weight:650;font-size:13px;pointer-events:none}
+#label:before{content:"";display:inline-block;width:9px;height:9px;background:#519fff;border-radius:50%;margin-right:6px}
+#notice{top:50%;left:50%;max-width:82%;width:max-content;transform:translate(-50%,-50%);padding:10px 14px;text-align:center;font-size:13px}
+button{font:inherit;color:#fff;background:none;border:0;min-width:44px;min-height:44px;display:block}
+#zoom{bottom:31px;right:10px;font-size:24px}
+#zoom button+button{border-top:1px solid #ffffff38}
+#retry{margin:auto;color:#64e8c5;font-weight:700}
+#credit{left:0;bottom:0;border-radius:0 8px 0 0;padding:3px 7px;font-size:11px}
+#credit a{color:white;text-decoration:underline}
+[hidden]{display:none!important}
+</style></head>
+<body>
+<div id="map" role="region" aria-label="현재 위치와 목적지 지도">
+ <div id="tiles"></div><div hidden id="accuracy"></div><div hidden id="me"></div><div hidden id="dest"></div>
+</div>
+<div id="label" hidden></div>
+<div id="zoom"><button id="plus" aria-label="지도 확대">+</button><button id="minus" aria-label="지도 축소">−</button></div>
+<div id="notice" role="status"><span id="message">지도 준비 중…</span><button hidden id="retry">다시 시도</button></div>
+<div id="credit"><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap 기여자</a></div>
+<script>
+'use strict';
+const el=id=>document.getElementById(id), area=el('map'), tiles=el('tiles');
+const clamp=(v,lo,hi)=>Math.max(lo,Math.min(v,hi)), wrap=x=>x-Math.floor(x), delta=x=>x-Math.round(x);
+function point(lat,lon){
+ const phi=clamp(lat,-85.05112878,85.05112878)*Math.PI/180;
+ return {x:wrap((lon+180)/360),y:(1-Math.asinh(Math.tan(phi))/Math.PI)/2,lat:phi};
+}
+let center=point(36.4,127.6),zoom=6,here=null,goal=null,ready=false,pending=0;
+const size=()=>256*2**zoom;
+function move(node,p){
+ node.hidden=!p;
+ if(!p)return;
+ node.style.left=(area.clientWidth/2+delta(p.x-center.x)*size())+'px';
+ node.style.top=(area.clientHeight/2+(p.y-center.y)*size())+'px';
+}
+function status(){
+ const images=[...tiles.children], bad=images.some(i=>i.dataset.failed);
+ const loading=images.some(i=>!i.complete);
+ el('notice').style.top=here||goal?'26%':'50%';
+ el('notice').hidden=!bad && (!loading || images.some(i=>i.naturalWidth));
+ el('message').textContent=bad?'지도를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.':'지도 불러오는 중…';
+ el('retry').hidden=!bad;
+}
+function render(){
+ if(!ready)return;
+ const w=area.clientWidth,h=area.clientHeight;
+ if(!w||!h)return;
+ const n=2**zoom, ox=Math.round(center.x*size()-w/2),oy=Math.round(center.y*size()-h/2);
+ const old=new Map([...tiles.children].map(i=>[i.dataset.key,i]));
+ for(let y=Math.max(0,Math.floor(oy/256));y<Math.min(n,Math.ceil((oy+h)/256));y++){
+  for(let x=Math.floor(ox/256);x<Math.ceil((ox+w)/256);x++){
+   const key=zoom+'/'+x+'/'+y;
+   let tile=old.get(key);old.delete(key);
+   if(!tile){
+    tile=new Image(256,256);tile.alt='';tile.dataset.key=key;
+    tile.onload=status;tile.onerror=()=>{tile.dataset.failed='1';status()};
+    tile.src='https://tile.openstreetmap.org/'+zoom+'/'+((x%n+n)%n)+'/'+y+'.png';
+    tiles.appendChild(tile);
+   }
+   tile.style.left=x*256-ox+'px';tile.style.top=y*256-oy+'px';
+  }
+ }
+ old.forEach(i=>i.remove());
+ move(el('me'),here);move(el('accuracy'),here);move(el('dest'),goal);
+ if(here){
+  const d=clamp(2*here.m*size()/(40075017*Math.cos(here.lat)),30,3*Math.max(w,h));
+  el('accuracy').style.width=el('accuracy').style.height=d+'px';
+ }
+ status();
+}
+function frame(){if(!pending)pending=requestAnimationFrame(()=>{pending=0;render()})}
+function setZoom(z,x=area.clientWidth/2,y=area.clientHeight/2){
+ const before=size();zoom=clamp(z,2,18);
+ const diff=1/before-1/size();
+ center={x:wrap(center.x+(x-area.clientWidth/2)*diff),y:clamp(center.y+(y-area.clientHeight/2)*diff,0,1)};
+ frame();
+}
+function setMap(position,destination,focus){
+ ready=true;
+ here=position?Object.assign(point(position[0],position[1]),{m:position[2]}):null;
+ goal=destination?point(destination[0],destination[1]):null;
+ el('label').hidden=!here;
+ if(here)el('label').textContent=position[3]?'최근 위치':(here.m>100?'대략적 위치':'내 위치');
+ if(focus==='goal'&&goal){
+  center=goal;zoom=16;
+  if(here){
+   const dx=delta(goal.x-here.x),dy=goal.y-here.y;
+   center={x:wrap(here.x+dx/2),y:here.y+dy/2};
+   const ratio=Math.max(Math.abs(dx)/Math.max(80,area.clientWidth-110),Math.abs(dy)/Math.max(80,area.clientHeight-140));
+   zoom=clamp(Math.floor(Math.log2(1/(256*ratio))),2,16);
+  }
+ }else if(here){
+  center=here;zoom=clamp(Math.floor(Math.log2(40075017*Math.cos(here.lat)/Math.max(1,here.m)/6)),8,16);
+ }else if(goal){center=goal;zoom=16}
+ else{center=point(36.4,127.6);zoom=6}
+ render();
+}
+window.setMap=setMap;
+el('plus').onclick=()=>setZoom(zoom+1);
+el('minus').onclick=()=>setZoom(zoom-1);
+el('retry').onclick=()=>{[...tiles.children].filter(i=>i.dataset.failed).forEach(i=>i.remove());render()};
+let fingers=new Map(),span=0;
+function distance(){const [a,b]=fingers.values();return a&&b?Math.hypot(a.x-b.x,a.y-b.y):0}
+area.onpointerdown=e=>{area.setPointerCapture(e.pointerId);fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});span=distance()};
+area.onpointermove=e=>{
+ const p=fingers.get(e.pointerId);if(!p)return;
+ const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;
+ if(fingers.size===1){center={x:wrap(center.x-dx/size()),y:clamp(center.y-dy/size(),0,1)};frame()}
+ else if(fingers.size===2&&span>0){
+  const d=distance();if(d/span>1.5||d/span<0.67){
+   const [a,b]=fingers.values();setZoom(zoom+(d>span?1:-1),(a.x+b.x)/2,(a.y+b.y)/2);span=d;
+  }
+ }
+};
+area.onpointerup=area.onpointercancel=area.onlostpointercapture=e=>{fingers.delete(e.pointerId);span=distance()};
+window.onresize=frame;
+</script></body></html>

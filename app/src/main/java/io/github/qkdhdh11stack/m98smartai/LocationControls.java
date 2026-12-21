@@ -42,12 +42,12 @@ final class LocationControls {
         boolean on=enabled(page);
         AlertDialog.Builder sheet=new AlertDialog.Builder(page)
             .setTitle("위치와 길찾기")
-            .setMessage("안경으로 물을 때 휴대폰 위치를 한 번 확인해요. 주머니 모드에서는 화면이 잠겨도 사용할 수 있어요.\n\n날씨는 약 1 km 단위로 반올림한 위치를 Open-Meteo에, 장소 검색은 검색어를 휴대폰 위치 검색 서비스에 보내요. 도보 경로는 출발지와 목적지 좌표를 OpenStreetMap 경로 서버에 보내며 서버 기록이 남을 수 있어요.\n\n안경 도보 안내를 직접 시작하면 종료할 때까지 위치 변화를 확인해요. 지도 표시를 켜면 길찾기 화면에서 확인한 좌표를 Google 지도에 보내요. 앱은 이동 기록을 저장하지 않아요. 길찾기에는 정확한 위치가 필요해요.")
+            .setMessage("안경으로 물을 때 휴대폰 위치를 한 번 확인해요. 주머니 모드에서는 화면이 잠겨도 사용할 수 있어요.\n\n날씨는 약 1 km 단위로 반올림한 위치를 Open-Meteo에, 장소 검색은 검색어를 휴대폰 위치 검색 서비스에 보내요. 도보 경로는 출발지와 목적지 좌표를 OpenStreetMap 경로 서버에 보내며 서버 기록이 남을 수 있어요.\n\n안경 도보 안내를 직접 시작하면 종료할 때까지 위치 변화를 확인해요. 지도 표시를 켜면 현재 위치 주변의 지도를 OpenStreetMap에서 불러와요. 위치 표시는 폰에서 그려요. Google 지도 버튼을 누르면 표시할 위치나 목적지를 Google에 보내요. 앱은 이동 기록을 저장하지 않아요. 길찾기에는 정확한 위치가 필요해요.")
             .setNegativeButton("닫기",null);
         if(on){
             android.widget.CheckBox preview=new android.widget.CheckBox(page);
-            preview.setText("길찾기를 열 때 내 위치를 Google 지도에 표시");
-            preview.setChecked(PocketMode.prefs(page).getBoolean(PREVIEW,false));
+            preview.setText("길찾기를 열 때 내 위치를 지도에 표시");
+            preview.setChecked(PocketMode.prefs(page).getBoolean(PREVIEW,true));
             preview.setOnCheckedChangeListener((v,checked)->{
                 PocketMode.prefs(page).edit().putBoolean(PREVIEW,checked).apply();
                 if(changed!=null)changed.run();
