@@ -14,13 +14,21 @@ final class LocalQuery {
         "^(?:여기서|여기에서|현재 위치에서|지금 위치에서)?\\s*(.{1,80}?)(?:까지|으로|로|에)?\\s*" +
         "(?:가는\\s*길(?:을|은)?|길\\s*안내(?:를)?|가는\\s*방법|어떻게\\s*가|얼마나\\s*멀어|거리(?:가)?\\s*얼마야)" +
         "(?:\\s*(?:좀|해|해줘|해 줘|해주세요|해 주세요|줘|알려 줘|알려줘|주세요|야|요|할래|줄래))*$");
+    // Keep the whole utterance anchored. Mentions, translation requests and
+    // named destinations must not turn into a request for the device location.
+    private static final Pattern WEATHER = Pattern.compile(
+        "(?:현재|지금|오늘|내일|우리동네|여기|이곳|내위치|현재위치|동네|이근처|근처|바깥|밖|의|은|는|에|지금여기|" +
+        "(?:내가|제가|우리가|저희가)(?:지금|현재)?있는(?:곳|지역|위치|동네)){0,5}" +
+        "(?:날씨|기온|온도|몇도|비(?:가)?와|비(?:가)?올까|눈(?:이)?와)" +
+        "(?:은|는|가|이|를|좀|가어때|어때|어때요|어떤가요|어떻게돼|어떻게되니|어떤지|야|니|" +
+        "알려줘|알려주세요|알려줄래|말해줘|몇도야|어떻지|어때지|어떨까){0,4}");
     static LocalQuery parse(String raw) {
         if(raw==null || raw.length()>140)return null;
         String q=raw.trim().replaceFirst("[?!.,？。！…]+$","").trim();
         String s=q.replaceAll("\\s+","");
         if(s.matches("(?:길안내|도보안내|안내)(?:종료|중지|그만|멈춰|끝내줘)"))return new LocalQuery(Kind.STOP,"");
         if(s.matches("(?:내위치|현재위치|여기가어디야|나지금어디야|여기어디야|지금여기어디야)(?:는|어디야|알려줘)?"))return new LocalQuery(Kind.PLACE,"");
-        if(s.matches("(?:(?:현재|지금|오늘|내일|우리동네|여기|이곳|내위치|현재위치|동네|이근처|근처|바깥|밖|의|은|는|에|지금여기)){0,5}(?:날씨|기온|온도|몇도|비(?:가)?와|비(?:가)?올까|눈(?:이)?와)(?:은|는|가|이|를|좀|가어때|어때|어때요|어떻게돼|어떻게되니|어떤지|야|니|알려줘|알려주세요|알려줄래|말해줘|몇도야|어떻지|어때지|어떨까){0,4}"))
+        if(WEATHER.matcher(s.replace(",","").replace("，","")).matches())
             return new LocalQuery(s.contains("내일")?Kind.TOMORROW:s.contains("오늘")?Kind.TODAY:Kind.CURRENT,"");
         Matcher m=WALK.matcher(q);
         if(m.matches()){
