@@ -164,6 +164,7 @@ public class MainActivity extends Activity {
     private final PhotoTransferSession transfer = new PhotoTransferSession();
     private boolean retryCapture;
     private String lastImportedPhoto;
+    static final String EXTRA_PHOTO_NOTE = "home_photo_note";
     private static final String GET_ORIGINAL = "Wi-Fi 원본 가져오기";
     private FastCapture shot;
     private CheckBox fastPhotoToggle;
@@ -2086,9 +2087,14 @@ public class MainActivity extends Activity {
         inside.addView(wifi,-1,dp(48));
         LinearLayout lower=pane(inside,false,.38f);
         caption(lower,"spark","AI 설명",Mint.GREEN);
-        photoAnswerView.setText(PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true)
-                ? "안경으로 찍으면 자동으로 설명해요. 직접 고른 사진은 아래 버튼을 눌러 주세요."
-                : "설명을 들으려면 사진을 확인하고 아래 버튼을 눌러 주세요.");
+        String photoNote = getIntent().getStringExtra(EXTRA_PHOTO_NOTE);
+        if (photoNote != null && !photoNote.isEmpty()) {
+            photoAnswerView.setText(photoNote);
+        } else {
+            photoAnswerView.setText(PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true)
+                    ? "안경으로 찍으면 자동으로 설명해요. 직접 고른 사진은 아래 버튼을 눌러 주세요."
+                    : "설명을 들으려면 사진을 확인하고 아래 버튼을 눌러 주세요.");
+        }
         reading(lower,photoAnswerView,"",17);
         Mint.detach(photoAnalyzeButton);
         photoAnalyzeButton.setText("이 사진 설명해 줘");

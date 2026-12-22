@@ -17,7 +17,11 @@ import android.widget.TextView;
 public final class HomeActivity extends Activity {
     private HomeBatteryPanel batteryPanel;
     private android.widget.Switch pocketToggle;
-    private TextView pocketState, photoNote;
+    private static final String PHOTO_HINT = "안경으로 찍고 묻기";
+    private static final String SETUP_HINT = "잠금 중 사진 설명을 쓰려면 Wi-Fi 원본을 한 번 받아 줘.";
+    private TextView pocketState, photoSubtitle;
+    private LinearLayout photoCard;
+    private String photoDetails = "";
     private boolean binding;
     private LocationControls location;
     private final PocketMode.Screen listener = (status, phase, question, answer) -> {
@@ -28,23 +32,36 @@ public final class HomeActivity extends Activity {
         binding = false;
         pocketState.setText(enabled ? status : "화면을 잠가도 안경으로 대화하고 촬영해.");
         pocketState.setTextColor(enabled ? Mint.GREEN : Mint.MUTED);
-        if (photoNote == null) return;
+        if (photoSubtitle == null) return;
         String note = "";
         boolean review = false;
         if (enabled && phase == PocketMode.IDLE && PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true)) {
             note = PocketMode.photoNote();
             review = PocketMode.photoNeedsReview();
             if (note.isEmpty() && PocketMode.READY.equals(status) && PocketPhotos.trusted(this).isEmpty()) {
-                note = "잠금 중 사진 설명을 쓰려면 Wi-Fi 원본을 한 번 받아 줘.";
+                note = SETUP_HINT;
                 review = true;
             }
         }
-        photoNote.setVisibility(note.isEmpty() ? View.GONE : View.VISIBLE);
-        photoNote.setText(note + (review ? "\n사진 설명 열기  ›" : ""));
-        photoNote.setTextColor(review ? 0xffffc173 : Mint.MUTED);
-        photoNote.setOnClickListener(review ? v -> openFeature(4) : null);
-        photoNote.setClickable(review);
+        // Reuse the existing subtitle. A separate note would steal height from
+        // both weighted rows and move their tap targets as the status changes.
+        photoDetails = note;
+        photoSubtitle.setText(photoSummary(note));
+        photoSubtitle.setTextColor(review ? 0xffffc173 : Mint.MUTED);
+        photoCard.setContentDescription("사진 설명, " + (note.isEmpty() ? PHOTO_HINT : note));
     };
+
+    private static String photoSummary(String note) {
+        if (note.isEmpty()) return PHOTO_HINT;
+        if (SETUP_HINT.equals(note)) return "Wi-Fi 등록 필요";
+        int end = note.indexOf('\n');
+        String reason = end < 0 ? note : note.substring(0,end);
+        if (reason.contains("Wi-Fi") && reason.endsWith("연결 실패")) return "Wi-Fi 연결 실패";
+        if (reason.startsWith("원본 수신 ·")) return "원본 수신 완료";
+        if (reason.startsWith("새 사진 한 장")) return "새 사진 확인 필요";
+        return reason.isEmpty() ? "최근 촬영 정보" : reason;
+    }
+
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
@@ -105,11 +122,6 @@ public final class HomeActivity extends Activity {
             }
         });
 
-        photoNote = Mint.text(this,"",13,Mint.MUTED,false);
-        photoNote.setPadding(dp(14),dp(8),dp(14),dp(8));
-        photoNote.setMinHeight(dp(48));
-        photoNote.setVisibility(View.GONE);
-        body.addView(photoNote,Mint.gap(this,-1,-2,0,2));
         addRow(body,0,4);
         addRow(body,1,3);
         LinearLayout navigation=Mint.box(this,false);
@@ -133,7 +145,7 @@ public final class HomeActivity extends Activity {
     private void addCard(LinearLayout parent,int id) {
         String[] icons={"wave","lang","","watch","camera"};
         String[] names={"AI 대화","대화 통역","","워치 전송","사진 설명"};
-        String[] details={"질문하고 답변 듣기","두 언어로 대화하기","","현지어로 보여주기","안경으로 찍고 묻기"};
+        String[] details={"질문하고 답변 듣기","두 언어로 대화하기","","현지어로 보여주기",PHOTO_HINT};
         int[] colors={Mint.GREEN,Mint.PEACH,0,Mint.LILAC,Mint.BLUE};
         LinearLayout card=Mint.box(this,true);
         int pad=dp(Mint.compact(this)?12:16);
@@ -153,7 +165,12 @@ public final class HomeActivity extends Activity {
         Mint.single(name,14,19);
         card.addView(name,-1,dp(29));
         TextView info=Mint.text(this,details[id],12,Mint.MUTED,false);
-        info.setMaxLines(2);
+        if (id == 4) {
+            photoCard = card;
+            photoSubtitle = info;
+            info.setLines(1);
+            info.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        } else info.setMaxLines(2);
         card.addView(info,Mint.gap(this,-1,-2,0,2));
         parent.addView(card,Mint.lp(0,-1,1));
     }
@@ -222,6 +239,8 @@ public final class HomeActivity extends Activity {
     private void openFeature(int feature) {
         Intent intent = new Intent(this, MainActivity.class);
         intent.putExtra("feature", feature);
+        if (feature == 4 && !photoDetails.isEmpty())
+            intent.putExtra(MainActivity.EXTRA_PHOTO_NOTE, photoDetails);
         startActivity(intent);
     }
 }
