@@ -11,8 +11,8 @@ android {
         applicationId 'io.github.qkdhdh11stack.m98smartai'
         minSdk 30
         targetSdk 35
-        versionCode 34
-        versionName '0.18.0'
+        versionCode 35
+        versionName '0.18.1'
     }
     signingConfigs {
         debug {

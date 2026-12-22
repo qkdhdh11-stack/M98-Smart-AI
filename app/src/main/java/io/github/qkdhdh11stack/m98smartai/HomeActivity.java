@@ -188,7 +188,7 @@ public final class HomeActivity extends Activity {
         photos.setChecked(PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true));
         new android.app.AlertDialog.Builder(this)
                 .setTitle("주머니 모드 켜기")
-                .setMessage("뒷버튼이나 ‘헤이 엘리스’로 불러 줘. 뒷버튼을 다시 누르면 멈춰. ‘안경 버튼 사용법’에서 터치로 끼어들기를 켜면 답변 도중 안경을 한 번 눌러 새 질문을 할 수 있어.\n\n호출 후 안경 음성은 Gemini로 전송돼. 답변이 끝나면 듣기를 멈춰. 새 질문은 다시 불러 줘. 폰 마이크는 켜지지 않아.\n\n자동 설명을 켜면 앞버튼을 누를 때마다 말하지 않아도 방금 찍은 3200×2400 원본을 Gemini에 보내 설명해 줘. 폰에는 자동 저장하지 않아. 처음엔 ‘사진 설명’에서 Wi-Fi로 한 번 받아 줘.")
+                .setMessage("뒷버튼을 한 번 누르고 시작음 뒤에 말해 줘. 한국어는 AI가 답하고 외국어는 한국어로 통역해 줘. 다시 누르면 멈춰. ‘헤이 엘리스’로 AI를 부를 수도 있어.\n\n‘AI 대화 → 안경 버튼 사용법’에서 터치로 통역을 켜면 대기 중 터치 한 번으로 한 문장씩 통역해. 잠금 중에도 원문과 번역은 ‘대화 통역 → 기록’에 남아. 온라인에서는 안경 음성을 Gemini에 보내.\n\n자동 설명을 켜면 앞버튼으로 찍은 원본을 Gemini에 보내 설명해 줘. 폰에 자동 저장하지 않아. 처음엔 ‘사진 설명’에서 Wi-Fi로 원본을 한 번 받아 줘.")
                 .setView(photos)
                 .setNegativeButton("취소",null)
                 .setPositiveButton("켜기",(dialog,which) -> {
