@@ -2,14 +2,72 @@ package io.github.qkdhdh11stack.m98smartai;
 
 /** Offline check on the already decoded glasses stream. No new microphone or file access. */
 final class VoiceEndpointDetector {
-    // Wait for the start of speech after a reply or physical shutter. Once the
-    // user starts a question, only end-of-speech and the session limit apply.
+    // A bare wake phrase allows a short wait for the start of a question.
     static final long FOLLOW_UP_MS = 2_500L;
     static final String FOLLOW_UP_LABEL = (FOLLOW_UP_MS / 1000.0) + "초";
-    static final int WINDOW_FRAMES = 55;
+    static final int WINDOW_FRAMES = 65;
     static final int WINDOW_MS = WINDOW_FRAMES * 20;
     static final int POLL_MS=480;
-    private static final int END_MS=780;
+    private static final int END_MS=980;
+    private static final int CUE_MS=500;
+    private boolean pastCue, rechecking;
+    // Stream-relative timestamps. A first short sound is provisional. Keep
+    // recording a real question without throwing away its initial syllables.
+    boolean sampleClip(Window w, int totalFrames, int receivedNow) {
+        int audioMs=totalFrames*20;
+        if(w!=null && w.speech && audioMs-w.quietMs>CUE_MS) pastCue=true;
+        boolean end=sample(w);
+        // If decoding was slow, inspect the newer tail once before committing.
+        // Bound the extra pass even on a perpetually slow codec.
+        if(end && !rechecking && receivedNow-totalFrames>4) {
+            rechecking=true;
+            nextPoll=1;
+            return false;
+        }
+        rechecking=false;
+        return end && (pastCue || audioMs>=FOLLOW_UP_MS);
+    }
+
+    // An END racing a start can belong to the preceding session. A continuing
+    // stream wins. Recover a genuinely truncated manual start at most once.
+    static final class Start {
+        static final int SETTLE_MS=280;
+        private boolean manual, retried, pending;
+        private int atEnd;
+        private long first;
+        void reset(boolean manual) {
+            this.manual=manual;
+            first=-1;
+            pending=retried=false;
+        }
+        void packet(long now) { if(first<0)first=now; }
+        boolean early(long now,long started,int frames) {
+            return now-started<2200 && frames<65 && (first<0 || now-first<1300);
+        }
+        boolean defer(int frames) {
+            if(pending)return false;
+            pending=true;
+            atEnd=frames;
+            return true;
+        }
+        // One or two packets already queued at END do not establish that the
+        // stream is alive. Give those packets one bounded extra check.
+        boolean draining(int frames) {
+            if(frames<=atEnd || frames-atEnd>=4)return false;
+            atEnd=frames;
+            return true;
+        }
+        boolean continued(int frames) {
+            pending=false;
+            return frames>atEnd;
+        }
+        boolean canResume(int frames,long elapsed) {
+            if(!manual || retried || frames>=35 || elapsed>=2500)return false;
+            retried=true;
+            return true;
+        }
+    }
+
     private int nextPoll=POLL_MS;
     private boolean onsetGrace;
     private boolean heardSpeech;
@@ -78,6 +136,11 @@ final class VoiceEndpointDetector {
     }
 
     static Window analyze(byte[] pcm, int rate, int channels, int tailMs) {
+        return analyze(pcm,rate,channels,tailMs,0);
+    }
+
+    // Offset is relative to this question, not to the current rolling window.
+    static Window analyze(byte[] pcm, int rate, int channels, int tailMs, int offsetMs) {
         if (pcm == null || rate < 8000 || rate > 96000 || channels < 1 || channels > 2 ||
                 pcm.length % (2 * channels) != 0) return null;
         int stride = 2 * channels;
@@ -103,6 +166,7 @@ final class VoiceEndpointDetector {
             x2=x1;x1=value;y2=y1;y1=filtered;
             x[i]=filtered;
         }
+        int cueEnd=(CUE_MS-offsetMs)*8-(int)((long)start*8000/rate);
         int mask=0;
         boolean onset=false;
         Spectrum shape=new Spectrum();
@@ -110,7 +174,7 @@ final class VoiceEndpointDetector {
         // decision as the original forward scan. One 8 kHz hop is 10 ms.
         int last=(samples-256)/80*80;
         for(int i=last;i>=0;i-=80){
-            mask=((mask<<1)|(voiced(x,i,shape)?1:0))&63;
+            mask=((mask<<1)|(voiced(x,i,shape,i<cueEnd)?1:0))&63;
             if(i>=last-4*80 && Integer.bitCount(mask)>=2)onset=true;
             if(Integer.bitCount(mask)>=4){
                 int newest=i+(31-Integer.numberOfLeadingZeros(mask))*80;
@@ -140,7 +204,7 @@ final class VoiceEndpointDetector {
         return through;
     }
 
-    private static boolean voiced(double[] x, int offset, Spectrum shape) {
+    private static boolean voiced(double[] x, int offset, Spectrum shape, boolean startup) {
         double total = 0, weakest = Double.MAX_VALUE, peak = 0;
         int crossings = 0;
         for (int block=0; block<4; block++) {
@@ -168,7 +232,7 @@ final class VoiceEndpointDetector {
             double product = 0;
             for (int j=lag; j<256; j++)
                 product += x[offset+j]*x[offset+j-lag];
-            if (product > 0 && product*product > .56*.56*left*right) return !shape.tonal(x,offset);
+            if (product > 0 && product*product > .56*.56*left*right) return !shape.tonal(x,offset,startup);
         }
         return false;
     }
@@ -186,7 +250,7 @@ final class VoiceEndpointDetector {
             }
         }
         private final double[] re=new double[N], im=new double[N];
-        boolean tonal(double[] x,int at){
+        boolean tonal(double[] x,int at,boolean startup){
             for(int k=0;k<N;k++){
                 int j=Integer.reverse(k)>>>24;
                 re[j]=x[at+k]*HANN[k];im[j]=0;
@@ -202,16 +266,28 @@ final class VoiceEndpointDetector {
                     }
                 }
             }
-            double total=0,low=0,peak=0,last=0,prev=0;
+            double total=0,low=0,peak=0,last=0,prev=0,voiceBand=0;
+            int center=0;
             for(int k=1;k<=N/2;k++){
                 double band=re[k]*re[k]+im[k]*im[k];
                 total+=band;
                 if(k<=5)low+=band;
-                peak=Math.max(peak,prev+last+band);
+                if(k<=10)voiceBand+=band;
+                if(startup)re[k]=band;
+                if(prev+last+band>peak){peak=prev+last+band;center=k-1;}
                 prev=last;last=band;
             }
             // 31.25 Hz bins. Keep low voices with harmonics above the rumble band.
-            return low>=.95*total || peak>=.97*total;
+            if(low>=.95*total || peak>=.97*total)return true;
+            // A speaker can add a harmonic to a short chime. Reject only
+            // two narrow peaks with almost no lower voice energy, at startup.
+            if(!startup || center<12 || voiceBand>.015*total || peak<.5*total)return false;
+            double second=0;
+            for(int k=12;k<N/2;k++) {
+                if(Math.abs(k-center)>=3)
+                    second=Math.max(second,re[k-1]+re[k]+re[k+1]);
+            }
+            return peak+second>=.97*total;
         }
     }
 }

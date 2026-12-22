@@ -42,6 +42,14 @@ final class PocketSession {
     private boolean commanded, wakeOnly, checking, finalCheck;
     private int lastFrames;
     private long began, lastStart, lastPhoto;
+    private final VoiceEndpointDetector.Start start = new VoiceEndpointDetector.Start();
+    private String triggerLabel, earlyNote;
+    String captureNote = ""; // Last capture only. No audio or transcript.
+    private void describeEnd(String reason) {
+        captureNote = String.format(java.util.Locale.KOREA,
+                "%s · 수신 약 %.2f초 · %s%s",triggerLabel,input.acceptedCount()*.02,reason,earlyNote);
+    }
+
     private final WatchCommand watch = new WatchCommand();
     private int retrySpeech;
     final ReplyTiming timing = new ReplyTiming();
@@ -129,8 +137,8 @@ final class PocketSession {
                 }
                 describeCapture(time, PocketShot.PROMPT, "앞버튼 · 자동 설명");
                 break;
-            case LISTEN: begin(false,false); break;
-            case NATIVE_LISTEN: begin(false,true); break;
+            case LISTEN: begin(false,false,"뒷버튼",true); break;
+            case NATIVE_LISTEN: begin(false,true,"음성 호출",false); break;
             case STOP:
                 if (phase == HEARING && !wakeOnly) {
                     host.cancelTransfer();
@@ -139,25 +147,46 @@ final class PocketSession {
                 } else stop();
                 break;
             case END:
-                if (time - lastStart <= 320L) break;
-                if (!wakeOnly && commanded && time - began < VoiceEndpointDetector.POLL_MS
-                        && input.acceptedCount() == 0) {
-                    // An end notification from the previous stream can race the
-                    // first packets. Only observe the already requested stream.
-                    // A real stop cancels this check and never restarts the mic.
-                    final int token = generation;
-                    ui.postDelayed(() -> {
-                        if (listening(token) && input.acceptedCount() == 0) finishInput(true);
-                    }, 300L);
-                } else finishInput(true);
+                if (!commanded && input.acceptedCount()==0) break;
+                if (!start.early(time,lastStart,input.acceptedCount())) {
+                    finishInput(true,"안경 종료 신호");
+                } else if (start.defer(input.acceptedCount())) {
+                    final int token=generation;
+                    ui.postDelayed(() -> settleEnd(token,true),VoiceEndpointDetector.Start.SETTLE_MS);
+                }
                 break;
             default: break;
         }
     }
 
+    private void settleEnd(int token,boolean checkTail) {
+        if (!listening(token)) return;
+        int frames=input.acceptedCount();
+        if(checkTail && start.draining(frames)) {
+            ui.postDelayed(() -> settleEnd(token,false),160L);
+            return;
+        }
+        if (start.continued(frames)) {
+            earlyNote+=" · 초기 종료 후 수신 계속";
+            return;
+        }
+        // Only the initial button request can recover, without a new cue,
+        // timer or session. Cancel/stop/disconnect invalidates the token.
+        if (start.canResume(frames,now()-lastStart) && enabled(context) &&
+                bluetoothAudio() && host.write(0x57,0)) {
+            earlyNote+=" · 초기 끊김 재요청";
+            ui.postDelayed(() -> {
+                if (listening(token) && input.acceptedCount()==frames)
+                    finishInput(false,"재요청 후 수신 끊김");
+            },1200L);
+            return;
+        }
+        finishInput(true,"안경 초기 종료 신호");
+    }
+
     void phoneButton() {
-        if (phase == HEARING) finishInput(false);
-        else if (phase == IDLE) begin(false,false);
+        if (phase == HEARING) finishInput(false,"직접 종료");
+        else if (phase == IDLE) begin(false,false,"휴대폰 버튼",true);
         else stop();
     }
 
@@ -182,7 +211,7 @@ final class PocketSession {
         if (closed || phase != SPEAKING) return;
         // Invalidate old speech callbacks before opening the next glasses stream.
         clear(false);
-        begin(false,false);
+        begin(false,false,"끼어들기",false);
     }
 
     private boolean bluetoothAudio() {
@@ -194,9 +223,13 @@ final class PocketSession {
         return false;
     }
 
-    private void begin(boolean next, boolean nativeStream) {
+    private void begin(boolean next, boolean nativeStream, String trigger, boolean manual) {
         if (closed || phase != IDLE || !enabled(context)) return;
         wakeOnly = next;
+        triggerLabel=trigger;
+        earlyNote="";
+        captureNote="";
+        start.reset(manual);
         // The UI belongs to this attempt. Keep the separate prior-sentence
         // buffer until we can tell whether this turn is a watch command.
         if (!next) question = answer = "";
@@ -207,7 +240,7 @@ final class PocketSession {
             return;
         }
         final int token = ++generation;
-        input.clear();
+        input.startQuestion();
         phase = HEARING;
         endpoint = new VoiceEndpointDetector();
         lastFrames = 0;
@@ -230,8 +263,7 @@ final class PocketSession {
 
     private void requestInput(int token, boolean allowRetry) {
         if (!listening(token)) return;
-        // Only retry a rejected write. Never duplicate an accepted start or
-        // re-open a stream that was stopped while the retry was pending.
+        // Start only once here. A confirmed early END is handled by settleEnd.
         commanded = input.acceptedCount() > 0 || host.write(0x57,0);
         if (commanded) armInput(token);
         else if (allowRetry)
@@ -240,6 +272,8 @@ final class PocketSession {
     }
 
     private void inputFailed(String reason) {
+        if(phase==HEARING && captureNote.isEmpty())describeEnd(reason);
+        else if(phase==THINKING && !captureNote.isEmpty())captureNote+="\n"+reason;
         if (wakeOnly) { idle(READY); return; }
         watch.clear();
         question = reason;
@@ -251,7 +285,7 @@ final class PocketSession {
     void packet(byte[] packet) {
         if (closed || phase != HEARING) return;
         boolean first = !wakeOnly && hearingForeign == null && input.acceptedCount() == 0;
-        input.offer(packet);
+        if (input.offer(packet)) start.packet(now());
         if (first && input.acceptedCount() > 0) state("안경으로 듣는 중");
     }
 
@@ -261,7 +295,7 @@ final class PocketSession {
         if (wakeOnly) ui.postDelayed(() -> deadline(token),VoiceEndpointDetector.FOLLOW_UP_MS);
         ui.postDelayed(() -> {
             if (!listening(token)) return;
-            if (endpoint.hasHeardSpeech()) finishInput(false);
+            if (endpoint.hasHeardSpeech()) finishInput(false,"25초 제한");
             else inputFailed("목소리를 감지하지 못했어.");
         },25000L);
         // A bare wake phrase has a shorter deadline for the first question.
@@ -281,10 +315,11 @@ final class PocketSession {
             return;
         }
         finalCheck = true;
+        int framesAtDeadline=input.acceptedCount();
         List<byte[]> tail = input.recentFrames(45);
         if (tail.isEmpty()) { inputFailed("안경 음성 신호 없음"); return; }
         work.execute(() -> {
-            VoiceEndpointDetector.Window last = measure(tail,800);
+            VoiceEndpointDetector.Window last = measure(tail,800,Math.max(0,framesAtDeadline-tail.size())*20);
             ui.post(() -> {
                 if (!listening(token) || !finalCheck) return;
                 finalCheck = false;
@@ -302,10 +337,10 @@ final class PocketSession {
         },400L);
     }
 
-    private static VoiceEndpointDetector.Window measure(List<byte[]> frames, int tail) {
+    private static VoiceEndpointDetector.Window measure(List<byte[]> frames, int tail, int offsetMs) {
         try {
             OpusPcmDecoder.Result a = OpusPcmDecoder.decode(frames);
-            return VoiceEndpointDetector.analyze(a.pcm, a.sampleRate, a.channelCount, tail);
+            return VoiceEndpointDetector.analyze(a.pcm, a.sampleRate, a.channelCount, tail, offsetMs);
         } catch (Exception failure) { return null; }
     }
 
@@ -325,7 +360,7 @@ final class PocketSession {
         if (!listening(token) || checking || finalCheck) return;
         int count = input.acceptedCount();
         if (count < MIN_POLL_FRAMES || count == lastFrames) {
-            if (endpoint.hasHeardSpeech() && endpoint.sample(false)) finishInput(false);
+            if (endpoint.hasHeardSpeech() && endpoint.sample(false)) finishInput(false,"음성 수신 끊김");
             else ui.postDelayed(() -> poll(token), VoiceEndpointDetector.POLL_MS);
             return;
         }
@@ -333,21 +368,25 @@ final class PocketSession {
         List<byte[]> tail = input.recentFrames(VoiceEndpointDetector.WINDOW_FRAMES);
         checking = true;
         work.execute(() -> {
-            VoiceEndpointDetector.Window measured = measure(tail, VoiceEndpointDetector.WINDOW_MS);
+            VoiceEndpointDetector.Window measured = measure(tail, VoiceEndpointDetector.WINDOW_MS, (count-tail.size())*20);
             ui.post(() -> {
                 if (!listening(token)) return;
                 checking = false;
                 if (finalCheck) return;
                 boolean started = endpoint.hasHeardSpeech();
-                if (endpoint.sample(measured)) { finishInput(false); return; }
+                if (endpoint.sampleClip(measured,count,input.acceptedCount())) {
+                    finishInput(false,"말끝 감지");
+                    return;
+                }
                 if (!started && endpoint.hasHeardSpeech()) onSpeechStarted();
                 ui.postDelayed(() -> poll(token), endpoint.nextPollMs());
             });
         });
     }
 
-    private void finishInput(boolean hardwareEnded) {
+    private void finishInput(boolean hardwareEnded,String reason) {
         if (phase != HEARING || closed) return;
+        describeEnd(reason);
         final long captureEnd = now();
         if (!hardwareEnded && commanded) host.write(0x56,0);
         commanded = false;
@@ -417,7 +456,7 @@ final class PocketSession {
         String q = wake.invoked ? DialogueTranscript.clean(wake.command) : wake.command.trim();
         if (wake.invoked && q.isEmpty()) {
             idle(READY);
-            begin(true,false);
+            begin(true,false,"호출 후 질문",false);
             return;
         }
         if (q.isEmpty() || WatchCommand.filler(q)) {
@@ -637,7 +676,7 @@ final class PocketSession {
             // Only an explicit one-sentence interpretation prompt needs input.
             if(expected!=null && enabled(context) && bluetoothAudio()){
                 hearingForeign=expected;
-                begin(false,false);
+                begin(false,false,"통역",false);
             }
         } else if (status.contains("오류") || status.contains("실패") || status.contains("음성팩"))
             idle("안경 음성 출력 확인");

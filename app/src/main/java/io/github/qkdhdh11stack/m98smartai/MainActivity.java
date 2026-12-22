@@ -321,6 +321,7 @@ public class MainActivity extends Activity {
     private Button shareTranslationButton;
     private boolean oneButtonTalkActive;
     private VoiceEndpointDetector speechEndpoint = new VoiceEndpointDetector();
+    private final VoiceEndpointDetector.Start captureStart = new VoiceEndpointDetector.Start();
     private boolean endpointChecking;
     private int endpointLastFrameCount;
     private static final long ENDPOINT_SAMPLE_MS = VoiceEndpointDetector.POLL_MS;
@@ -620,14 +621,14 @@ public class MainActivity extends Activity {
             try {
                 OpusPcmDecoder.Result audio = OpusPcmDecoder.decode(frames);
                 speech = VoiceEndpointDetector.analyze(audio.pcm, audio.sampleRate,
-                        audio.channelCount, VoiceEndpointDetector.WINDOW_MS);
+                        audio.channelCount, VoiceEndpointDetector.WINDOW_MS, Math.max(0,count-frames.size())*20);
             } catch (Exception ignored) { /* Keep recording; manual stop still works. */ }
             final VoiceEndpointDetector.Window measured = speech;
             main.post(() -> {
                 if (!listening(session)) return;
                 endpointChecking = false;
                 boolean started = speechEndpoint.hasHeardSpeech();
-                if (speechEndpoint.sample(measured)) {
+                if (speechEndpoint.sampleClip(measured,count,opusFrames.acceptedCount())) {
                     finishSpokenQuestion(true);
                     return;
                 }
@@ -674,9 +675,41 @@ public class MainActivity extends Activity {
                 stopDialogue();
                 updateAiCards("대화를 멈췄어.", "");
                 break;
-            case END: if (oneButtonTalkActive && micActive) finishSpokenQuestion(true,true); break;
+            case END: if (oneButtonTalkActive && micActive) checkMicEnd(); break;
             default: break;
         }
+    }
+
+    private void checkMicEnd() {
+        long now=android.os.SystemClock.elapsedRealtime();
+        int count=opusFrames.acceptedCount();
+        if (count==0 && now-dialogueMicStartedAt<180L) return;
+        if (!captureStart.early(now,dialogueMicStartedAt,count)) {
+            finishSpokenQuestion(true,true);
+            return;
+        }
+        if (!captureStart.defer(count)) return;
+        int session=micSessionGeneration;
+        main.postDelayed(() -> settleMicEnd(session,true),VoiceEndpointDetector.Start.SETTLE_MS);
+    }
+
+    private void settleMicEnd(int session, boolean checkTail) {
+        if (!listening(session)) return;
+        int received=opusFrames.acceptedCount();
+        if(checkTail && captureStart.draining(received)) {
+            main.postDelayed(() -> settleMicEnd(session,false),160L);
+            return;
+        }
+        if (captureStart.continued(received)) return;
+        long elapsed=android.os.SystemClock.elapsedRealtime()-dialogueMicStartedAt;
+        if (isConnected && writeCharacteristic!=null && captureStart.canResume(received,elapsed)
+                && sendCommand(new byte[]{0x57,0x00},"AI 질문 수신 복구")) {
+            main.postDelayed(() -> {
+                if(listening(session) && opusFrames.acceptedCount()==received) finishSpokenQuestion(true);
+            },1200L);
+            return;
+        }
+        finishSpokenQuestion(true,true);
     }
 
     private void onDialogueKey(boolean nativeWake, boolean stopOnly) {
@@ -777,7 +810,8 @@ public class MainActivity extends Activity {
         speechEndpoint = new VoiceEndpointDetector();
         shortInputWindow = shortWindow;
         if (!shortWindow && !nativeStreaming) playCallTone();
-        opusFrames.clear();
+        captureStart.reset(!shortWindow && !nativeStreaming);
+        opusFrames.startQuestion();
         audioPackets = 0;
         micActive = true;
         armMicSafetyStop();
@@ -788,7 +822,7 @@ public class MainActivity extends Activity {
         if (nativeStreaming) startAutomaticEndpointCheck();
         else main.postDelayed(() -> {
             if (!disposed && isConnected && micActive && session == micSessionGeneration) {
-                if (!sendCommand(new byte[]{0x57, 0x00}, "AI 질문 시작")) {
+                if (opusFrames.acceptedCount()==0 && !sendCommand(new byte[]{0x57, 0x00}, "AI 질문 시작")) {
                     cancelActiveAiCapture();
                     updateAiCards("안경 마이크를 열지 못했어. 다시 눌러 줘.", "");
                     return;
@@ -3742,7 +3776,13 @@ public class MainActivity extends Activity {
             audioPackets++;
             // Validate and retain a bounded, short-lived copy for subsequent decoding work.
             // No persistent file writes or audio uploads.
-            opusFrames.offer(bytes);
+            if (opusFrames.offer(bytes) && opusFrames.acceptedCount()==1) {
+                long first=android.os.SystemClock.elapsedRealtime();
+                main.post(() -> {
+                    if(target==gatt && !disposed && micActive && oneButtonTalkActive &&
+                            first>=dialogueMicStartedAt) captureStart.packet(first);
+                });
+            }
             long now = android.os.SystemClock.elapsedRealtime();
             if (now - lastAudioUi > 1250) {
                 lastAudioUi = now;

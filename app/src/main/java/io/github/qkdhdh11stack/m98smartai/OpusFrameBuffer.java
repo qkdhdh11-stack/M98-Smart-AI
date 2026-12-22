@@ -15,6 +15,14 @@ final class OpusFrameBuffer {
     static final int PACKET_BYTES = 46;
     static final int MAX_BUFFERED_FRAMES = 500; // About ten seconds at 50 packets/sec.
 
+    private int capacity = MAX_BUFFERED_FRAMES;
+    // Match the existing 25-second question limit. Manual diagnostic playback
+    // retains its original ten-second limit.
+    synchronized void startQuestion() {
+        clear();
+        capacity=1250;
+    }
+
     private final ArrayDeque<byte[]> frames = new ArrayDeque<>();
     private int accepted;
     private int rejected;
@@ -26,7 +34,7 @@ final class OpusFrameBuffer {
             if (rejectionSample.isEmpty()) rejectionSample = describePacket(notification);
             return false;
         }
-        if (frames.size() >= MAX_BUFFERED_FRAMES) {
+        if (frames.size() >= capacity) {
             // Drop old data instead of growing memory without limit.
             frames.removeFirst();
         }
@@ -97,6 +105,7 @@ final class OpusFrameBuffer {
 
     synchronized void clear() {
         frames.clear();
+        capacity=MAX_BUFFERED_FRAMES;
         accepted = 0;
         rejected = 0;
         rejectionSample = "";

@@ -174,6 +174,11 @@ final class Mint {
                 if (!signals.isEmpty()) sheet.addView(text(a,signals,13,HINT,false),gap(a,-1,-2,0,7));
             }
         }
+        String capture=PocketMode.captureNote();
+        if (!capture.isEmpty()) {
+            sheet.addView(label(a,"mic","최근 질문 듣기",GREEN),gap(a,-1,-2,0,17));
+            sheet.addView(text(a,capture,14,TEXT,false),gap(a,-1,-2,0,5));
+        }
         String timing=PocketMode.replyTiming();
         if (!timing.isEmpty()) {
             sheet.addView(label(a,"wave","최근 음성 답변 시간",GREEN),gap(a,-1,-2,0,17));

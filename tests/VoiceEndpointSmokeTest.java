@@ -57,7 +57,70 @@ public final class VoiceEndpointSmokeTest {
             check(!VoiceEndpointDetector.containsSpeech(tone(rate,channels,hz),rate,channels,0), "steady tone " + hz);
         }
     }
+    private static void cueAndQuestion(int rate, int hz, int harmonic, int onsetMs) {
+        VoiceEndpointDetector detector = new VoiceEndpointDetector();
+        // Distorted 90 ms beep, optional speech, 820 ms pause, more speech.
+        byte[] pcm=new byte[rate*12];
+        Random noise=new Random(3456);
+        for(int i=0;i<pcm.length/2;i++) {
+            double t=i/(double)rate;
+            int ms=i*1000/rate;
+            double v=12*noise.nextGaussian();
+            if(ms>=80 && ms<170) {
+                double phase=2*Math.PI*hz*t;
+                v+=3200*(Math.sin(phase)+.25*Math.sin(harmonic*phase));
+            }
+            int dt=ms-onsetMs;
+            if(onsetMs>=0 && dt>=0 && (dt<520 || (dt>=1340 && dt<1990))) {
+                double p=2*Math.PI*(173*t+7*t*t);
+                v+=1500*(Math.sin(p)+.4*Math.sin(2*p)+.3*Math.sin(3*p));
+            }
+            pcm[2*i]=(byte)(int)v;
+            pcm[2*i+1]=(byte)((int)v>>8);
+        }
+        byte[] original=pcm.clone();
+        int stop=-1;
+        for(int ms=480;ms<=5900;ms+=detector.nextPollMs()) {
+            int received=ms/20;
+            int from=Math.max(0,received-VoiceEndpointDetector.WINDOW_FRAMES);
+            byte[] tail=java.util.Arrays.copyOfRange(pcm,from*rate/25,received*rate/25);
+            VoiceEndpointDetector.Window w=VoiceEndpointDetector.analyze(tail,rate,1,0,from*20);
+            if(detector.sampleClip(w,received,received)){stop=ms;break;}
+        }
+        String name="rate="+rate+" tone="+hz+" onset="+onsetMs+" end="+stop;
+        if(onsetMs<0)check(!detector.hasHeardSpeech() && stop<0,"cue only "+name);
+        else check(stop>=onsetMs+1990+900 && stop<onsetMs+1990+1600,"complete question "+name);
+        check(VoiceEndpointDetector.containsSpeech(pcm,rate,1,0)==(onsetMs>=0),"final clip "+name);
+        check(java.util.Arrays.equals(original,pcm),"keep initial samples");
+    }
+    private static void startRace() {
+        VoiceEndpointDetector.Start s=new VoiceEndpointDetector.Start();
+        s.reset(true);
+        s.packet(1200);
+        check(s.early(1500,1000,15) && s.defer(15) && !s.defer(15),"coalesce early END");
+        check(s.continued(28),"packets after stale END");
+        check(s.defer(28) && s.draining(29) && !s.continued(29),"trailing packet after early end");
+        check(s.canResume(29,960) && !s.canResume(29,1100),"only one retry");
+        s.reset(false);
+        check(!s.canResume(6,400),"no native or automatic restart");
+        s.reset(true);
+        check(!s.early(4000,1000,5) && !s.early(1490,1000,70),"ordinary end");
+        check(!s.canResume(40,1000) && !s.canResume(4,2600),"bounded retry");
+        VoiceEndpointDetector d=new VoiceEndpointDetector();
+        check(!d.sampleClip(new VoiceEndpointDetector.Window(true,180,false),24,24),"early sound");
+        check(!d.sampleClip(new VoiceEndpointDetector.Window(false,1300,false),80,80),"do not commit initial blip");
+        check(!d.sampleClip(new VoiceEndpointDetector.Window(true,100,false),105,105),"late speech");
+        check(!d.sampleClip(new VoiceEndpointDetector.Window(true,1020,false),155,164),"decoder backlog");
+        check(!d.sampleClip(new VoiceEndpointDetector.Window(true,30,false),164,164),"resumed speech");
+        check(d.sampleClip(new VoiceEndpointDetector.Window(true,1000,false),214,214),"end after real pause");
+    }
     public static void main(String[] args) {
+        startRace();
+        for(int rate:new int[]{16000,48000})
+            for(int hz:new int[]{400,440,880,1000})
+                for(int onset:new int[]{-1,0,180,360,1500,2200})
+                    cueAndQuestion(rate,hz,hz==400?3:2,onset);
+        System.out.println("48 startup audio scenarios and early END checks passed");
         VoiceEndpointDetector quiet = new VoiceEndpointDetector();
         for (int i=0;i<30;i++) check(!quiet.sample(false), "silent start");
         check(!quiet.hasHeardSpeech(), "no voice");

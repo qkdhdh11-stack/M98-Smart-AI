@@ -85,6 +85,7 @@ final class PocketMode {
     static boolean visible() { return view.get() != null; }
     static boolean available() { return current != null && current.mediaReady(); }
     static boolean waitingForAudio() { return current != null && !current.mediaReady(); }
+    static String captureNote() { return current==null ? "" : current.captureNote; }
     static String replyTiming() { return current==null ? "" : current.timing.summary(); }
     static String replySignals() { return current==null ? "" : current.signals.summary(); }
     static String photoNote() { return current == null ? "" : current.photoNote(); }
