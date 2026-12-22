@@ -173,7 +173,9 @@ final class PocketSession {
                 break;
             case END:
                 if (!commanded && input.acceptedCount()==0) break;
-                if (!start.early(time,lastStart,input.acceptedCount())) {
+                // A touch turn can receive END before the last audio packets.
+                // Let the same stream settle, without starting another recording.
+                if (!tapTranslation && !start.early(time,lastStart,input.acceptedCount())) {
                     finishInput(true,"안경 종료 신호");
                 } else if (start.defer(input.acceptedCount())) {
                     final int token=generation;
@@ -192,7 +194,7 @@ final class PocketSession {
             return;
         }
         if (start.continued(frames)) {
-            earlyNote+=" · 초기 종료 후 수신 계속";
+            earlyNote=tapTranslation?" · 종료 신호 뒤 수신 계속":earlyNote+" · 초기 종료 후 수신 계속";
             return;
         }
         // Only the initial button request can recover, without a new cue,
@@ -206,7 +208,7 @@ final class PocketSession {
             },1200L);
             return;
         }
-        finishInput(true,"안경 초기 종료 신호");
+        finishInput(true,tapTranslation?"안경 종료 신호":"안경 초기 종료 신호");
     }
 
     void phoneButton() {
@@ -278,7 +280,7 @@ final class PocketSession {
         final int token = ++generation;
         input.startQuestion();
         phase = HEARING;
-        endpoint = new VoiceEndpointDetector(rear);
+        endpoint = tapTranslation ? VoiceEndpointDetector.touchInterpretation() : new VoiceEndpointDetector(rear);
         lastFrames = 0;
         checking = finalCheck = false;
         commanded = nativeStream;
@@ -418,18 +420,20 @@ final class PocketSession {
             return;
         }
         lastFrames = count;
-        List<byte[]> tail = input.recentFrames(VoiceEndpointDetector.WINDOW_FRAMES);
+        int windowFrames=endpoint.windowFrames();
+        List<byte[]> tail = input.recentFrames(windowFrames);
         checking = true;
         final boolean boost=rearInput;
         work.execute(() -> {
-            VoiceEndpointDetector.Window measured = measure(tail, VoiceEndpointDetector.WINDOW_MS, (count-tail.size())*20,boost);
+            VoiceEndpointDetector.Window measured = measure(tail, windowFrames*20, (count-tail.size())*20,boost);
             ui.post(() -> {
                 if (!listening(token)) return;
                 checking = false;
                 if (finalCheck) return;
                 boolean started = endpoint.hasHeardSpeech();
                 if (endpoint.sampleClip(measured,count,input.acceptedCount())) {
-                    finishInput(false,"말끝 감지");
+                    finishInput(false,tapTranslation ? String.format(java.util.Locale.KOREA,
+                            "말끝 감지 · 무음 약 %.2f초",measured.quietMs/1000.0) : "말끝 감지");
                     return;
                 }
                 if (!started && endpoint.hasHeardSpeech()) onSpeechStarted();

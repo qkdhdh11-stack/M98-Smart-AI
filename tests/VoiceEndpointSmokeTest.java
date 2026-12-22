@@ -127,8 +127,52 @@ public final class VoiceEndpointSmokeTest {
         check(!d.sampleClip(new VoiceEndpointDetector.Window(true,30,false),164,164),"resumed speech");
         check(d.sampleClip(new VoiceEndpointDetector.Window(true,1000,false),214,214),"end after real pause");
     }
+    // Two bursts of synthetic voiced PCM separated by a speaking pause. Use
+    // the same rolling tail size and scheduled checks as the pocket service.
+    private static void touchPause(int rate,int gap,int lag){
+        VoiceEndpointDetector d=VoiceEndpointDetector.touchInterpretation();
+        int firstEnd=1820, secondStart=firstEnd+gap, lastEnd=secondStart+1360;
+        byte[] pcm=new byte[(lastEnd+3000)*rate/500];
+        Random noise=new Random(867);
+        for(int i=0;i<pcm.length/2;i++){
+            int ms=i*1000/rate;
+            double t=i/(double)rate, v=noise.nextGaussian()*15;
+            if((ms>=580 && ms<firstEnd) || (ms>=secondStart && ms<lastEnd)){
+                double angle=2*Math.PI*(165*t+6*t*t);
+                v+=(ms<firstEnd?1600:620)*(Math.sin(angle)+.4*Math.sin(2*angle)+.3*Math.sin(3*angle));
+            }
+            pcm[i*2]=(byte)(int)v;
+            pcm[i*2+1]=(byte)((int)v>>8);
+        }
+        int stop=-1;
+        for(int ms=480;ms<=lastEnd+2800;ms+=d.nextPollMs()+lag){
+            int frames=ms/20;
+            int from=Math.max(0,frames-d.windowFrames());
+            byte[] tail=java.util.Arrays.copyOfRange(pcm,from*rate/25,frames*rate/25);
+            VoiceEndpointDetector.Window w=VoiceEndpointDetector.analyze(tail,rate,1,d.windowFrames()*20,from*20);
+            if(d.sampleClip(w,frames,frames+lag/20)){stop=ms;break;}
+        }
+        check(stop>=lastEnd+1700 && stop<=lastEnd+2450,
+                "touch gap="+gap+" rate="+rate+" lag="+lag+" stop="+stop+" last="+lastEnd);
+    }
+
+    private static void touchTiming(){
+        for(int rate:new int[]{16000,48000})
+            for(int pause:new int[]{1000,1250,1450,1600})
+                for(int lag:new int[]{0,80,140})touchPause(rate,pause,lag);
+        VoiceEndpointDetector d=VoiceEndpointDetector.touchInterpretation();
+        check(!d.sampleClip(new VoiceEndpointDetector.Window(true,50,false),100,100),"start");
+        check(!d.sampleClip(new VoiceEndpointDetector.Window(false,1300,false),165,165),"breath");
+        check(!d.sampleClip(new VoiceEndpointDetector.Window(false,1800,true),190,190),"new onset");
+        check(!d.sampleClip(new VoiceEndpointDetector.Window(true,20,false),200,200),"second phrase");
+        check(d.sampleClip(new VoiceEndpointDetector.Window(false,1900,false),295,295),"actual end");
+        check(!d.sample(false) && !d.sample(false) && !d.sample(false),"packet gap");
+        check(d.sample(false),"bounded stall");
+        System.out.println("Touch interpretation: 24 pause scenarios, resumption and packet gaps passed");
+    }
     public static void main(String[] args) {
         startRace();
+        touchTiming();
         for(int rate:new int[]{16000,48000})
             for(int hz:new int[]{400,440,880,1000})
                 for(int onset:new int[]{-1,0,180,360,1500,2200})

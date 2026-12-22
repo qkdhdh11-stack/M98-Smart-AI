@@ -10,8 +10,12 @@ final class VoiceEndpointDetector {
     static final int POLL_MS=480;
     private final int endMs;
     VoiceEndpointDetector(){this(false);}
-    // Leave room for a breath during a rear-button question or a partner's sentence.
-    VoiceEndpointDetector(boolean conversational){endMs=conversational?1250:980;}
+    VoiceEndpointDetector(boolean conversational){this(conversational?1250:980);}
+    private VoiceEndpointDetector(int endMs){this.endMs=endMs;}
+    // Touch translation needs room for a pause before a quantity or a name.
+    // The decoded tail must span the entire silence threshold plus codec padding.
+    static VoiceEndpointDetector touchInterpretation(){return new VoiceEndpointDetector(1800);}
+    int windowFrames(){return endMs>WINDOW_MS?(endMs+200)/20:WINDOW_FRAMES;}
     private static final int CUE_MS=500;
     private boolean pastCue, rechecking;
     // Stream-relative timestamps. A first short sound is provisional. Keep
@@ -81,7 +85,7 @@ final class VoiceEndpointDetector {
     private boolean heardSpeech;
     private int silentWindows;
 
-    // Keep the 3-poll grace period for a stalled Bluetooth stream. Missing packets are
+    // Allow at least three polls and the full end threshold for a stalled stream. Missing packets are
     // not the same as measured silence. The normal streaming path uses sample(Window).
     boolean sample(boolean voiced) {
         nextPoll=POLL_MS;
@@ -92,7 +96,7 @@ final class VoiceEndpointDetector {
         } else if (heardSpeech) {
             ++silentWindows;
         }
-        return heardSpeech && silentWindows >= 3;
+        return heardSpeech && silentWindows >= 3 && silentWindows*POLL_MS>=endMs;
     }
 
     static final class Window {
