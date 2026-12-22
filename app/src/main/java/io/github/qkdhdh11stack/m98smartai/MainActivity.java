@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
     private LinearLayout photoLibraryList;
     private TextView photoLibraryStatus;
 
-    private boolean glassesSelection;
+    private boolean glassesSelection, bluetoothSelection;
     private String voicePhotoQuestion;
     private AlertDialog glassesChooser;
     private static final int PHOTO_PICK_REQUEST = 1901;
@@ -2163,7 +2163,7 @@ public class MainActivity extends Activity {
             photoAnswerView.setText(photoNote);
         } else {
             photoAnswerView.setText(PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true)
-                    ? "안경으로 찍으면 자동으로 설명해요. 직접 고른 사진은 아래 버튼을 눌러 주세요."
+                    ? "안경 앞버튼은 블루투스 미리보기로 바로 설명해요. 위의 ‘안경 촬영’은 Wi-Fi로 고화질 원본을 받아요."
                     : "설명을 들으려면 사진을 확인하고 아래 버튼을 눌러 주세요.");
         }
         reading(lower,photoAnswerView,"",17);
@@ -2565,7 +2565,7 @@ public class MainActivity extends Activity {
                     if (disposed || isFinishing()) { result.preview.recycle(); return; }
                     loadingPickedPhoto = false;
                     selectedJpeg = result.jpeg;
-                    glassesSelection = false;
+                    glassesSelection = bluetoothSelection = false;
                     previewOnly = retryCapture = false;
                     photoAnswerView.setVisibility(View.VISIBLE);
                     photoAnswerView.setText("아래 버튼을 누르면 사진을 설명해 줄게.");
@@ -2619,7 +2619,7 @@ public class MainActivity extends Activity {
         if (photoBusy || !appForeground || !hasBluetoothPermission()) return;
         voicePhotoQuestion = question;
         voicePhotoPending = true;
-        conversationView.setText("안경 원본 확인 중…");
+        conversationView.setText(alreadyCaptured?"블루투스 미리보기 받는 중…":"안경 원본 확인 중…");
         beginPhoto(true, alreadyCaptured);
         if (!photoBusy) { voicePhotoPending = false; voicePhotoQuestion = null; }
     }
@@ -2885,7 +2885,7 @@ public class MainActivity extends Activity {
     private void describeSelectedPhoto(String spoken) {
         releaseHeldLink();
         byte[] captured = selectedJpeg;
-        final boolean fromGlasses = glassesSelection;
+        final boolean fromGlasses = glassesSelection, fromPreview=bluetoothSelection;
         if (captured == null || loadingPickedPhoto || visionInProgress || previewOnly || photoBusy) {
             log("먼저 사진을 선택하거나 안경 사진 복원을 완료해 줘.");
             return;
@@ -2908,11 +2908,12 @@ public class MainActivity extends Activity {
         new Thread(() -> {
             try {
                 if (featureScreen == 0 && visionTurn != dialogueGeneration) return;
-                String answer = fromGlasses ? visionClient.describeOriginal(captured,prompt)
+                String answer = fromPreview ? visionClient.describePreview(captured,prompt)
+                        : fromGlasses ? visionClient.describeOriginal(captured,prompt)
                         : visionClient.describe(captured, prompt);
                 main.post(() -> {
                     if (disposed || (featureScreen == 0 && visionTurn != dialogueGeneration)) return;
-                    photoStatus.setText("설명 완료");
+                    photoStatus.setText(fromPreview ? "블루투스 미리보기 · 설명 완료" : "설명 완료");
                     conversationView.setText("사진 분석: " + answer);
                     photoAnswerView.setText(answer);
                     if (featureScreen == 4) photoAnswerView.setVisibility(View.VISIBLE);
@@ -4116,14 +4117,17 @@ public class MainActivity extends Activity {
         }
         if (source.equals(PHOTO_NOTIFY) && bytes.length > 4 &&
                 (bytes[0] & 255) == 0x52 && (bytes[1] & 255) == 0x58) {
-            final int session = photoGeneration;
-            photoPackets++;
-            long received = android.os.SystemClock.elapsedRealtime();
-            BleJpegAssembler.Result image = photoAssembler.accept(bytes);
-            main.post(() -> {
-                if (disposed || target != gatt || session != photoGeneration) return;
-                transfer.chunk(session, received, image != null);
-                if (image != null) onBlePhoto(image, session);
+            // Process the shutter event, assembler reset and frames in arrival order.
+            byte[] frame=bytes.clone();
+            long received=android.os.SystemClock.elapsedRealtime();
+            main.post(()->{
+                if(disposed || target!=gatt || !appForeground || !photoBusy || !afterShutter)return;
+                int session=photoGeneration;
+                if(!transfer.current(session))return;
+                photoPackets++;
+                BleJpegAssembler.Result image=photoAssembler.accept(frame);
+                transfer.chunk(session,received,image!=null);
+                if(image!=null)onBlePhoto(image,session);
             });
             return;
         }
@@ -4222,7 +4226,7 @@ public class MainActivity extends Activity {
         }
         wifiImportRequestedAt = tappedAt;
         boolean fast = capture && (voicePhotoPending || (fastPhotoToggle != null && fastPhotoToggle.isChecked()));
-        boolean reuse = fast && linkHeld && wifiImportRequestedAt < heldUntil &&
+        boolean reuse = !fromGlasses && fast && linkHeld && wifiImportRequestedAt < heldUntil &&
                 wifiImporter.canReuse() && hasMediaPermission();
         if (reuse) {
             main.removeCallbacks(releaseHeld);
@@ -4234,7 +4238,7 @@ public class MainActivity extends Activity {
                 PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true))) shot.requireWritten();
         externalShutter = fromGlasses;
         final int session = ++photoGeneration;
-        transfer.start(session, pairedPhotoNetwork(), !capture);
+        transfer.start(session, fromGlasses?null:pairedPhotoNetwork(), !capture);
         afterShutter = capture;
         if (capture) retryCapture = false;
         setPhotoBusy(true);
@@ -4279,7 +4283,15 @@ public class MainActivity extends Activity {
         long when = android.os.SystemClock.elapsedRealtime();
         transfer.shutter(session, when);
         shot.shutter(when);
-        if (!externalShutter && !sendCommand(new byte[]{0x22, 0x31}, "사진 촬영")) {
+        if(externalShutter){
+            photoStatus.setText("블루투스 미리보기 받는 중…");
+            main.postDelayed(()->{
+                if(transfer.current(session) && waitingForShot && externalShutter)
+                    failPhoto(photoPackets>0?PocketShot.PARTIAL:PocketShot.NO_PREVIEW);
+            },PocketShot.CAPTURE_LIMIT_MS);
+            return;
+        }
+        if (!sendCommand(new byte[]{0x22, 0x31}, "사진 촬영")) {
             failPhoto("안경에 촬영 요청을 보내지 못했어. 다시 눌러 줘.");
             return;
         }
@@ -4305,7 +4317,7 @@ public class MainActivity extends Activity {
             if (!photoBusy && !visionInProgress) beginPhoto(true, true);
             return;
         }
-        if (!photoBusy || !afterShutter || shot == null) return;
+        if (!photoBusy || !afterShutter || shot == null || externalShutter) return;
         if (event == GlassesControls.Event.CAPTURE_DONE) captureWritten(photoGeneration);
         if (event == GlassesControls.Event.CAPTURE_ACK && shot.acknowledge()
                 && waitingForShot && hasMediaPermission()) {
@@ -4319,7 +4331,7 @@ public class MainActivity extends Activity {
     }
 
     private void captureWritten(int session) {
-        if (disposed || !transfer.current(session) || !photoBusy || !afterShutter || shot == null) return;
+        if (disposed || !transfer.current(session) || !photoBusy || !afterShutter || shot == null || externalShutter) return;
         // Mark the file ready even when a previously opened connection is in use.
         boolean first = shot.written();
         if (!first || !shot.needsCompletion() || !waitingForShot) return;
@@ -4342,7 +4354,7 @@ public class MainActivity extends Activity {
     }
 
     private void requestWifiPhotoImport() {
-        if (!photoBusy || disposed || mediaRequested || requestingPhotoPermission) return;
+        if (externalShutter || !photoBusy || disposed || mediaRequested || requestingPhotoPermission) return;
         waitingForShot = false;
         if (!isConnected || writeCharacteristic == null || !appForeground) {
             failPhoto("안경을 연결한 뒤 원본을 가져와 줘.");
@@ -4406,7 +4418,7 @@ public class MainActivity extends Activity {
     }
 
     private void showPhoto(byte[] jpeg, Bitmap preview, boolean small) {
-        glassesSelection = true;
+        glassesSelection = true; bluetoothSelection = false;
         selectedJpeg = jpeg;
         previewOnly = small;
         photoPreview.setImageBitmap(preview);
@@ -4420,6 +4432,23 @@ public class MainActivity extends Activity {
         if (disposed || session != photoGeneration || !appForeground) return;
         boolean full = OriginalPhoto.fullSize(image.width, image.height);
         if (!photoBusy || !afterShutter) return;
+        if(externalShutter){
+            if(!waitingForShot || !transfer.current(session) ||
+                    !PocketShot.validPreview(image.jpeg,image.width,image.height))return;
+            boolean spoken=voicePhotoPending;
+            voicePhotoPending=false;
+            voicePhotoQuestion=null;
+            finishWifiTransferSafely(false);
+            if(!spoken)showPhoto(image.jpeg,image.bitmap,false);
+            else {glassesSelection=true;selectedJpeg=image.jpeg;previewOnly=false;}
+            bluetoothSelection=true;
+            photoStatus.setTextColor(Mint.GREEN);
+            photoStatus.setText("블루투스 미리보기 · "+image.width+"×"+image.height);
+            photoAnswerView.setText("미리보기가 도착했어요. 고화질 사진은 ‘Wi-Fi 원본 가져오기’를 눌러 주세요.");
+            if(PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true))
+                describeSelectedPhoto(PocketShot.PROMPT);
+            return;
+        }
         if (shot != null && shot.waitingForCompletion()) {
             if (OriginalPhoto.complete(image.jpeg))
                 main.postDelayed(() -> captureWritten(session),FastCapture.PREVIEW_GRACE_MS);
@@ -4486,7 +4515,7 @@ public class MainActivity extends Activity {
                             resetTalkButton();
                             return;
                         }
-                        glassesSelection = true;
+                        glassesSelection = true; bluetoothSelection = false;
                         previewOnly = false;
                         selectedJpeg = jpeg;
                         describeSelectedPhoto(prompt);
@@ -4507,7 +4536,7 @@ public class MainActivity extends Activity {
                         String setup = "";
                         if (PocketMode.enabled(this) && PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true))
                             setup = pairedPhotoNetwork().isEmpty() ?
-                                    "\n안경 Wi-Fi 이름을 확인하지 못해 잠금 중 자동 수신은 보류돼." :
+                                    "\n안경 Wi-Fi 이름을 확인하지 못했어. 앞버튼 미리보기는 블루투스로 받아." :
                                     "\n주머니 모드에 안경 Wi-Fi 이름을 저장했어.";
                         photoAnswerView.setText(timing + setup + (linkHeld ?
                                 "\n12초 안에 다시 찍으면 연결을 재사용해." :
@@ -4527,6 +4556,7 @@ public class MainActivity extends Activity {
 
     private void failPhoto(String reason) {
         if (disposed || !photoBusy) return;
+        boolean bluetooth=externalShutter;
         if (voicePhotoPending) {
             voicePhotoPending = false;
             voicePhotoQuestion = null;
@@ -4537,6 +4567,16 @@ public class MainActivity extends Activity {
         finishWifiTransferSafely(false);
         photoStatus.setTextColor(Color.rgb(255, 193, 115));
         photoStatus.setText(reason);
+        if(bluetooth){
+            String tip=PocketShot.PARTIAL.equals(reason) || PocketShot.NO_PREVIEW.equals(reason)
+                    ? PocketShot.failureSpeech(reason,false)
+                    : reason==null?"블루투스 사진을 받지 못했어.":reason;
+            photoWifiButton.setText(GET_ORIGINAL);
+            photoAnswerView.setText(tip);
+            if(appForeground && isConnected && speechOutput!=null &&
+                    PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true))speechOutput.speak(tip);
+            return;
+        }
         photoWifiButton.setText(featureScreen == 7 ? "안경에서 사진 골라 받기" : "원본 다시 받기");
         if (featureScreen == 4) {
             String current = selectedJpeg == null ? "" :
@@ -4554,6 +4594,7 @@ public class MainActivity extends Activity {
                 shot != null && shot.fast && mediaRequested && wifiImporter.canReuse();
         if (shot != null) shot.stop();
         shot = null;
+        externalShutter=false;
         transfer.finish(photoGeneration, android.os.SystemClock.elapsedRealtime(), received);
         ++photoGeneration;
         waitingForShot = false;

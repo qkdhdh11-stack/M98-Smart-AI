@@ -10,7 +10,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 
-/** A single, requested original in memory. Never save, delete or trigger a shutter. */
+/** One requested image in memory. Only voice capture may open Wi-Fi. Never save, delete or trigger a shutter. */
 final class PocketPhotos implements EyevueWifiImporter.Listener {
     private static final String AP = "approved_media_name", OWNER = "approved_media_owner";
     private static final String LAST = "approved_media_last";
@@ -24,7 +24,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
     private long lastPacketAt;
     private byte[] pendingOriginal;
     private long openedAt, requestedAt;
-    private boolean allowSetup;
+    private boolean allowSetup, previewOnly;
     private String approved, owner;
     private int token;
     private long lastShot;
@@ -72,14 +72,15 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         cpu.setReferenceCounted(false);
     }
 
-    void shutter() {
+    void shutter(boolean frontButton) {
         long now = SystemClock.elapsedRealtime();
         if (lastShot != 0 && now - lastShot < 400L) return;
         lastShot = now;
         cancel();
         owner = PocketMode.prefs(context).getString(GlassesBackgroundService.KEY_MAC,"");
-        approved = trusted(context,owner);
-        allowSetup = unlocked();
+        previewOnly=frontButton;
+        approved=frontButton?"":trusted(context,owner);
+        allowSetup=!frontButton && unlocked();
         int id = ++token;
         shot = new FastCapture(true,false,now);
         shot.requireWritten();
@@ -103,6 +104,11 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
             timer.postDelayed(()->checkCompletion(id,false),FastCapture.PREVIEW_GRACE_MS+100L);
             return;
         }
+        if(previewOnly){
+            String reason=packets>0?PocketShot.PARTIAL:PocketShot.NO_PREVIEW;
+            defer(reason+"\n촬영 응답 "+(acknowledged?"있음":"없음")+" · 사진 조각 "+packets+"개");
+            return;
+        }
         String cause=pendingOriginal!=null?PocketShot.UNCONFIRMED:
                 packets>0?PocketShot.PARTIAL:acknowledged?PocketShot.NO_COMPLETION:PocketShot.NO_RESPONSE;
         defer(cause+"\n촬영 응답 "+(acknowledged?"있음":"없음")+" · 사진 조각 "+packets+"개");
@@ -121,7 +127,24 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         shot.acknowledge();
         if(pendingOriginal!=null && host.descriptionRequested())deliver(pendingOriginal,null,true);
     }
-    void previewComplete() {
+    // The service resets the frame assembler at the physical shutter. Only
+    // completed JPEGs decoded from the active device reach this method.
+    void bleImage(byte[] jpeg,int width,int height) {
+        if(shot==null || !host.descriptionRequested() || !OriginalPhoto.complete(jpeg))return;
+        if(!previewOnly){
+            if(OriginalPhoto.fullSize(width,height))bleOriginal(jpeg);
+            else previewComplete();
+            return;
+        }
+        SharedPreferences p=PocketMode.prefs(context);
+        if(owner.isEmpty() || !owner.equalsIgnoreCase(p.getString(GlassesBackgroundService.KEY_MAC,""))
+                || !p.getBoolean(PocketMode.PHOTO_AUTO,true)){cancel();return;}
+        if(packets==0 || !PocketShot.validPreview(jpeg,width,height))return;
+        cancel();
+        host.photoState("블루투스 사진 수신 · "+width+"×"+height);
+        host.photoResult(jpeg,true);
+    }
+    private void previewComplete() {
         if (shot == null || !shot.waitingForCompletion() || previewPending) return;
         previewPending = true;
         final int id = token;
@@ -130,7 +153,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         }, FastCapture.PREVIEW_GRACE_MS);
     }
     void written() {
-        if (shot == null || !host.descriptionRequested() || !shot.written()) return;
+        if (previewOnly || shot == null || !host.descriptionRequested() || !shot.written()) return;
         final int id = token;
         if (cpu.isHeld()) cpu.release();
         cpu.acquire(PocketShot.COPY_LIMIT_MS + 1500L);
@@ -141,7 +164,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
     }
 
     private boolean eligible(int id) {
-        if (id != token || shot == null) return false;
+        if (previewOnly || id != token || shot == null) return false;
         SharedPreferences p = PocketMode.prefs(context);
         if (!host.descriptionRequested() || !p.getBoolean(PocketMode.PHOTO_AUTO,true) || owner.isEmpty()
                 || !owner.equalsIgnoreCase(p.getString(GlassesBackgroundService.KEY_MAC,""))) {
@@ -201,7 +224,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
                 ? PocketMode.prefs(context).getString(LAST,null) : null;
         importer.begin(approved,previous,shot);
     }
-    void bleOriginal(byte[] jpeg) {
+    private void bleOriginal(byte[] jpeg) {
         if(shot==null || !host.descriptionRequested() || !OriginalPhoto.complete(jpeg))return;
         if(acknowledged)deliver(jpeg,null,true);
         else if(pendingOriginal==null)pendingOriginal=jpeg;
@@ -254,6 +277,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         timer.removeCallbacksAndMessages(null);
         if (shot != null) shot.stop();
         shot = null;
+        previewOnly=false;
         pendingOriginal=null;
         packets=0;
         lastPacketAt=0;

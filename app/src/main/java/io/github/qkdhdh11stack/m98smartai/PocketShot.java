@@ -1,7 +1,7 @@
 package io.github.qkdhdh11stack.m98smartai;
 
 /**
- * One shutter, one description, one verified original. No gallery lookup.
+ * One shutter, one description, one verified image. No gallery lookup.
  * State lives only until cancellation, replacement, timeout, or first consumption.
  */
 final class PocketShot {
@@ -12,6 +12,12 @@ final class PocketShot {
     static final long COPY_LIMIT_MS = 3_000L + WIFI_SEARCH_MS + 6_000L;
     static final long DECISION_LIMIT_MS = CAPTURE_LIMIT_MS + COPY_LIMIT_MS + 1_500L;
 
+    static final String NO_PREVIEW="미리보기 수신 실패";
+    static boolean validPreview(byte[] jpeg,int width,int height){
+        return OriginalPhoto.complete(jpeg) && jpeg.length<=2_097_152 &&
+                width>0 && height>0 && width<=4096 && height<=4096;
+    }
+
     static final String NO_RESPONSE="촬영 응답 없음";
     static final String NO_COMPLETION="촬영 완료 신호 없음";
     static final String PARTIAL="사진 수신 미완료";
@@ -19,6 +25,7 @@ final class PocketShot {
 
     static String failureSpeech(String status,boolean mismatch){
         if(mismatch)return "방금 찍은 사진인지 확인할 수 없어.";
+        if(status.startsWith(NO_PREVIEW))return "블루투스 미리보기를 받지 못했어. 휴대폰 사진 설명에서 원본을 가져올 수 있어.";
         if(status.startsWith(NO_RESPONSE))return "앞버튼 신호는 받았지만 안경에서 촬영 응답이 오지 않았어.";
         if(status.startsWith(NO_COMPLETION))return "안경에서 촬영 완료 신호가 오지 않았어.";
         if(status.startsWith(PARTIAL))return "사진 데이터가 일부만 도착해서 촬영을 확인할 수 없어.";

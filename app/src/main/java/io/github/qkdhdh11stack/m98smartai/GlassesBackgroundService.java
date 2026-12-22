@@ -252,10 +252,10 @@ public final class GlassesBackgroundService extends Service implements PocketSes
         catch (RuntimeException ignored) {}
     }
     @Override public void resetCamera() { assembler.reset(); }
-    @Override public void shutterObserved() { assembler.reset(); transfer.shutter(); }
+    @Override public void shutterObserved(boolean frontButton) { assembler.reset(); transfer.shutter(frontButton); }
     @Override public void cancelTransfer() { if (transfer != null) transfer.cancel(); }
     boolean descriptionRequested() {
-        return pocket != null && armed() && pocket.waitingForOriginal() && pocket.phase == PocketMode.PHOTO;
+        return pocket != null && armed() && pocket.waitingForPhoto() && pocket.phase == PocketMode.PHOTO;
     }
     void photoResult(byte[] data,boolean matched) {
         if (pocket != null) pocket.photoResult(data,matched);
@@ -612,9 +612,7 @@ public final class GlassesBackgroundService extends Service implements PocketSes
             BleJpegAssembler.Result image = assembler.accept(value);
             if (image == null || !OriginalPhoto.complete(image.jpeg)) return;
             if (pocket == null || !armed()) return;
-            if (OriginalPhoto.fullSize(image.width,image.height)) {
-                transfer.bleOriginal(image.jpeg);
-            } else transfer.previewComplete();
+            transfer.bleImage(image.jpeg,image.width,image.height);
         });
     }
 

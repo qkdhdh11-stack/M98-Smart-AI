@@ -49,6 +49,19 @@ public final class PhotoWindowTest {
         check(PocketShot.failureSpeech("등록한 안경 Wi-Fi 연결 실패",false).contains("와이파이"));
         check(PocketShot.failureSpeech("원본 수신 시간 초과",false).contains("원본"));
         check(PocketShot.failureSpeech("새 사진 한 장을 구분하지 못했어.",true).contains("확인할 수 없어"));
+        byte[] preview = new byte[128];
+        preview[0] = preview[126] = (byte)0xff;
+        preview[1] = (byte)0xd8;
+        preview[127] = (byte)0xd9;
+        check(PocketShot.validPreview(preview,320,180));
+        check(!PocketShot.validPreview(preview,0,180));
+        check(!PocketShot.validPreview(preview,320,4097));
+        check(!PocketShot.validPreview(null,320,180));
+        check(!PocketShot.validPreview(Arrays.copyOf(preview,127),320,180));
+        preview[0] = 0;
+        check(!PocketShot.validPreview(preview,320,180));
+        String missing = PocketShot.failureSpeech(PocketShot.NO_PREVIEW+"\n촬영 응답 있음",false);
+        check(missing.contains("블루투스") && !missing.contains("와이파이"));
         System.out.println(checks+" photo checks passed");
     }
 }

@@ -20,7 +20,7 @@ final class PocketSession {
         boolean glassesAudio();
         void state(String status, boolean busy);
         void resetCamera();
-        void shutterObserved();
+        void shutterObserved(boolean frontButton);
         void cancelTransfer();
     }
     private final Context context;
@@ -84,7 +84,7 @@ final class PocketSession {
     private String photoPrompt;
     // Only non-sensitive outcome labels, never a transcript, image or network name.
     private String photoTransfer = "", photoLabel = "";
-    private boolean photoDeferred, photoMismatch;
+    private boolean photoDeferred, photoMismatch, bluetoothPhoto;
     private long photoFinishedAt = -1L;
     private long photoAnswerAt;
     private boolean waitingForPhotoPlayback;
@@ -96,13 +96,13 @@ final class PocketSession {
     boolean photoNeedsReview() { return photoDeferred && !photoNote().isEmpty(); }
     private void resetPhotoNote() {
         photoTransfer = photoLabel = "";
-        photoDeferred = photoMismatch = false;
+        photoDeferred = photoMismatch = bluetoothPhoto = false;
         photoFinishedAt = -1L;
         photoAnswerAt = -1L;
         waitingForPhotoPlayback = false;
         photoTiming = "";
     }
-    boolean waitingForOriginal() { return photoTurn != null; }
+    boolean waitingForPhoto() { return photoTurn != null; }
     int phase = IDLE;
     String question = "", answer = "";
 
@@ -159,7 +159,7 @@ final class PocketSession {
                     state("앞버튼 · 안경 촬영");
                     break;
                 }
-                describeCapture(time, PocketShot.PROMPT, "앞버튼 · 자동 설명");
+                describeCapture(time, PocketShot.PROMPT, true);
                 break;
             case LISTEN:
                 begin(false,false,"뒷버튼",true,true);
@@ -596,7 +596,7 @@ final class PocketSession {
             if (!auto && !shutter) { idle("주머니 모드에서 사진 설명을 켜 줘."); return; }
             host.resetCamera();
             if (!host.write(0x22,0x31)) { idle("안경 촬영 실패"); return; }
-            if (auto) describeCapture(now(), shutter ? PocketShot.PROMPT : q, "음성 촬영 · 자동 설명");
+            if (auto) describeCapture(now(), shutter ? PocketShot.PROMPT : q, false);
             else {
                 lastPhoto = now();
                 resetPhotoNote();
@@ -671,19 +671,20 @@ final class PocketSession {
 
     // Called after a physical shutter or an accepted camera command. Never
     // send a second shutter, start a microphone or wait for a spoken request.
-    private void describeCapture(long at, String prompt, String label) {
+    private void describeCapture(long at, String prompt, boolean frontButton) {
         resetPhotoNote();
         lastPhoto = at;
-        photoLabel = label;
-        question = label;
+        bluetoothPhoto=frontButton;
+        photoLabel=frontButton?"앞버튼 · 블루투스 자동 설명":"음성 촬영 · 자동 설명";
+        question=photoLabel;
         photoPrompt = prompt;
         answer = "";
         phase = PHOTO;
         int token = ++generation;
         photoTurn = PocketShot.forCapture();
-        state("방금 찍은 원본 확인 중");
+        state(frontButton?"블루투스 미리보기 받는 중":"방금 찍은 원본 확인 중");
         limit(token, PocketShot.DECISION_LIMIT_MS);
-        host.shutterObserved();
+        host.shutterObserved(frontButton);
     }
 
     void photoResult(byte[] original, boolean matched) {
@@ -711,13 +712,15 @@ final class PocketSession {
         if (closed || phase != PHOTO || photoTurn != null) return;
         final int token = ++generation;
         final String prompt = photoPrompt;
+        final boolean bluetooth=bluetoothPhoto;
         phase = THINKING;
         state("사진 설명 준비 중");
         limit(token,30000L);
         work.execute(() -> {
             try {
                 if (!valid(token)) return;
-                String result = new GeminiVisionClient(context).describeOriginal(jpeg,prompt);
+                GeminiVisionClient vision=new GeminiVisionClient(context);
+                String result=bluetooth?vision.describePreview(jpeg,prompt):vision.describeOriginal(jpeg,prompt);
                 ui.post(() -> {
                     if (!valid(token)) return;
                     photoAnswerAt = now();
@@ -726,7 +729,7 @@ final class PocketSession {
                 });
             } catch (Exception error) {
                 ui.post(() -> {
-                    if (valid(token)) speak("원본은 받았지만 사진 설명을 가져오지 못했어.");
+                    if (valid(token)) speak("사진은 받았지만 설명을 가져오지 못했어.");
                 });
             }
         });
@@ -769,8 +772,8 @@ final class PocketSession {
             if (waitingForPhotoPlayback && photoFinishedAt >= lastPhoto) {
                 waitingForPhotoPlayback = false;
                 photoTiming = String.format(java.util.Locale.KOREA,
-                        "\n촬영부터 첫 재생 %.2f초\n원본 도착 %.2f초 · AI 설명 %.2f초 · 음성 준비 %.2f초",
-                        (started-lastPhoto)/1000d,(photoFinishedAt-lastPhoto)/1000d,
+                        "\n촬영부터 첫 재생 %.2f초\n%s 도착 %.2f초 · AI 설명 %.2f초 · 음성 준비 %.2f초",
+                        (started-lastPhoto)/1000d,bluetoothPhoto?"블루투스 사진":"원본",(photoFinishedAt-lastPhoto)/1000d,
                         (photoAnswerAt-photoFinishedAt)/1000d,
                         (started-photoAnswerAt)/1000d);
             }
