@@ -114,7 +114,16 @@ final class Mint {
         mark(v,icon,color,18);
         return v;
     }
+    static void talkAction(Button b,String icon,boolean enabled,boolean stop,boolean playing) {
+        b.setEnabled(enabled);
+        int bg=enabled ? (stop?STOP_BG:GREEN) : SOFT;
+        int fg=enabled ? (stop?STOP:INK) : MUTED;
+        style(b,icon,bg,fg,17,playing?12:22,true);
+    }
     static void style(Button b,String icon,int bg,int fg,int sp,int pad) {
+        style(b,icon,bg,fg,sp,pad,false);
+    }
+    private static void style(Button b,String icon,int bg,int fg,int sp,int pad,boolean explicitColors) {
         Context c=b.getContext();
         b.setAllCaps(false);
         b.setIncludeFontPadding(false);
@@ -123,13 +132,19 @@ final class Mint {
         b.setMinHeight(0); b.setMinimumHeight(0);
         b.setGravity(Gravity.CENTER);
         b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        b.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},
-                new int[]{bg==GREEN?0xff55736d:0xff84939d,fg}));
-        GradientDrawable normal=round(c,bg,17);
-        normal.setColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},
-                new int[]{bg==GREEN?0xff293f40:CARD,bg}));
         b.setBackgroundTintList(null);
-        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x35ffffff),normal,round(c,TEXT,17)));
+        if (explicitColors) {
+            // The dialogue renderer already resolved the button's current state.
+            b.setTextColor(fg);
+            b.setBackground(surface(c,bg,17));
+        } else {
+            b.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},
+                    new int[]{bg==GREEN?0xff55736d:0xff84939d,fg}));
+            GradientDrawable normal=round(c,bg,17);
+            normal.setColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},
+                    new int[]{bg==GREEN?0xff293f40:CARD,bg}));
+            b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x35ffffff),normal,round(c,TEXT,17)));
+        }
         b.setPadding(dp(c,pad),0,dp(c,pad),0);
         b.setLetterSpacing(-.018f);
         mark(b,icon,fg,sp>=16?21:18);

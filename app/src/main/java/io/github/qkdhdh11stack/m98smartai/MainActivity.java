@@ -140,9 +140,7 @@ public class MainActivity extends Activity {
             if (question.isEmpty() || question.equals(message)) aiQuestionView.setText(message);
             else aiAnswerView.setText(answer.isEmpty() || answer.equals(message) ? message : answer + "\n" + message);
         }
-        boolean ready = PocketMode.available();
-        talkButton.setEnabled(ready);
-        renderTalk(phase,ready);
+        renderTalk(phase,PocketMode.available());
     }
     private final GlassesMediaKeys mediaKeys = new GlassesMediaKeys();
     private static final long INTERPRET_IDLE_MS = 20_000L;
@@ -1779,7 +1777,6 @@ public class MainActivity extends Activity {
     private Mint.Wave mintWave;
     private Button interruptButton;
     private boolean photoSpeaking;
-    private int lastPhase = -1;
 
     private LinearLayout splitPage(String title) {
         LinearLayout page=Mint.box(this,true);
@@ -1908,15 +1905,17 @@ public class MainActivity extends Activity {
         boolean listening=phase==PocketMode.HEARING;
         boolean idle=phase==PocketMode.IDLE;
         talkButton.setText(idle?"AI 대화 시작":listening?"질문 끝내기":playing?"중지":"요청 중지");
-        if(phase==lastPhase)return;
-        lastPhase=phase;
         mintPhase.setText(idle?"대기 중":playing?"답변 중":listening?"듣는 중":phase==PocketMode.PHOTO?"촬영 중":"확인 중");
         mintWave.setVisibility(playing?View.VISIBLE:View.GONE);
         mintWave.playing(playing);
         interruptButton.setVisibility(playing?View.VISIBLE:View.GONE);
         boolean stop=!idle&&!listening;
-        Mint.style(talkButton,idle?"mic":listening?"check":"stop",stop?Mint.STOP_BG:Mint.GREEN,
-                stop?Mint.STOP:Mint.INK,17,playing?12:22);
+        // Readiness can change while the phase stays IDLE (e.g. reconnect).
+        // Keep the visible action and its actual click state under one owner.
+        boolean enabled=sharedDialogue ? connected :
+                oneButtonTalkActive || aiSpeechPlaying || closingQuestion || voiceCommandBusy ||
+                aiRequestInProgress || (connected && !playbackInProgress);
+        Mint.talkAction(talkButton,idle?"mic":listening?"check":"stop",enabled,stop,playing);
         mintTip.setText(playing?"새 질문은 ‘끼어들기’를 눌러 주세요.":listening?
                 "질문이 끝나면 잠시 쉬어 주세요.":idle?"뒷버튼이나 ‘헤이 엘리스’로 불러 주세요.":"뒷버튼을 누르면 멈춰요.");
     }
@@ -4267,7 +4266,7 @@ public class MainActivity extends Activity {
                     voicePhotoPending?PocketMode.PHOTO:
                     closingQuestion||voiceCommandBusy||aiRequestInProgress||visionInProgress?
                             PocketMode.THINKING:PocketMode.IDLE,enabled && writeCharacteristic!=null);
-        if (talkButton != null) {
+        else if (talkButton != null && !sharedDialogue) {
             talkButton.setEnabled(oneButtonTalkActive || aiSpeechPlaying || closingQuestion ||
                     voiceCommandBusy || aiRequestInProgress ||
                     (enabled && writeCharacteristic != null && !playbackInProgress));
