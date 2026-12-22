@@ -2,6 +2,10 @@ package io.github.qkdhdh11stack.m98smartai;
 
 /** Per-tap timing shared by camera notifications and the local-only Wi-Fi worker. */
 final class FastCapture {
+    // Allow the camera to finish writing before OPEN_WIFI. A complete BLE
+    // preview is a fallback for firmware without a separate CAPTURE_DONE.
+    static final long AFTER_CAPTURE_MS = 350L;
+    static final long PREVIEW_GRACE_MS = 650L;
     static final long KEEP_LINK_MS = 12_000;
     final boolean fast, reuse;
     final long tappedAt;
@@ -24,11 +28,17 @@ final class FastCapture {
         acknowledged = true;
         return fast && !reuse;
     }
-    void written() { if (shutterAt >= 0) completed = true; }
+    boolean written() {
+        if (!valid || shutterAt < 0 || completed) return false;
+        completed = true;
+        return true;
+    }
+    boolean needsCompletion() { return waitForWrite; }
+    boolean waitingForCompletion() { return waitForWrite && !completed; }
     void connected(long time) { networkAt = time; }
     void stop() { valid = false; }
     boolean valid() { return valid; }
-    boolean eligibleForParallel() { return fast && acknowledged; }
+    boolean eligibleForParallel() { return valid && fast && acknowledged && !waitingForCompletion(); }
     long waitForFile(long now, boolean havePrevious) {
         if (!valid || shutterAt < 0 || completed) return 0;
         // The caller bounds this wait with a capture deadline.

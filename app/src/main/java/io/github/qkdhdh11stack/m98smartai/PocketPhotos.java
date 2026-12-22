@@ -19,7 +19,8 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final PowerManager.WakeLock cpu;
     private final EyevueWifiImporter importer;
-    private boolean opened, requested, complete, scheduled, acknowledged;
+    private boolean opened, requested, acknowledged, nameSeen, previewPending;
+    private long openedAt, requestedAt;
     private boolean allowSetup;
     private String approved, owner;
     private int token;
@@ -82,7 +83,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         shot.shutter(now);
         cpu.acquire(PocketShot.CAPTURE_LIMIT_MS + 1500L);
         timer.postDelayed(() -> {
-            if (id == token && !complete) defer("촬영 완료 신호 없음");
+            if (id == token && shot != null && shot.waitingForCompletion()) defer("촬영 완료 신호 없음");
         },PocketShot.CAPTURE_LIMIT_MS);
     }
 
@@ -95,27 +96,26 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         // Accept an out-of-order ACK only while this capture is still active.
         if (shot == null || acknowledged) return;
         acknowledged = true;
+        // An ACK only accepts the shutter request. Do not switch radios here.
         shot.acknowledge();
-        prepareTransfer();
+    }
+    void previewComplete() {
+        if (shot == null || !shot.waitingForCompletion() || previewPending) return;
+        previewPending = true;
+        final int id = token;
+        timer.postDelayed(() -> {
+            if (id == token) written();
+        }, FastCapture.PREVIEW_GRACE_MS);
     }
     void written() {
-        if (shot == null || complete) return;
-        complete = true;
-        shot.written();
-        prepareTransfer();
-    }
-    private void prepareTransfer() {
-        if (shot == null || scheduled || !host.descriptionRequested()) return;
-        // Only warm up an already paired link, never read before the camera finishes.
-        if (!complete && (!acknowledged || approved.isEmpty())) return;
-        scheduled = true;
+        if (shot == null || !host.descriptionRequested() || !shot.written()) return;
         final int id = token;
         if (cpu.isHeld()) cpu.release();
         cpu.acquire(PocketShot.COPY_LIMIT_MS + 1500L);
         timer.postDelayed(() -> {
             if (id == token) defer("원본 수신 시간 초과");
         },PocketShot.COPY_LIMIT_MS);
-        timer.postDelayed(() -> open(id,false),approved.isEmpty() ? 320L : 120L);
+        timer.postDelayed(() -> open(id,false),FastCapture.AFTER_CAPTURE_MS);
     }
 
     private boolean eligible(int id) {
@@ -142,7 +142,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         return true;
     }
     private void open(int id,boolean retry) {
-        if (opened || !eligible(id)) return;
+        if (opened || !eligible(id) || shot.waitingForCompletion()) return;
         opened = host.write(0x39,0x30);
         if (!opened) {
             // Retry only an unqueued BLE write. Never send another shutter or
@@ -151,8 +151,11 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
             else defer("안경에 Wi-Fi 시작 요청 실패");
             return;
         }
-        host.photoState("3200×2400 원본 확인 중");
-        timer.postDelayed(() -> connect(id),approved.isEmpty() ? 1900L : 250L);
+        openedAt = SystemClock.elapsedRealtime();
+        host.photoState("안경 Wi-Fi 준비 중");
+        // A saved name identifies the glasses but does not mean the AP is up.
+        // Prefer its announcement, with a bounded fallback for silent firmware.
+        timer.postDelayed(() -> connect(id),approved.isEmpty() ? 1900L : 1200L);
     }
 
     void announced(String name) {
@@ -161,16 +164,17 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         if (approved.isEmpty() && allowSetup && unlocked()) approved = name;
         if (!approved.equals(name)) { defer("안경 Wi-Fi 이름 불일치"); return; }
         final int id = token;
-        if (allowSetup && !name.equals(trusted(context,owner))) {
-            timer.postDelayed(() -> connect(id),150L);
-        } else {
-            connect(id);
-        }
+        if (nameSeen || requested) return;
+        nameSeen = true;
+        long wait = Math.max(0L,openedAt + 450L - SystemClock.elapsedRealtime());
+        timer.postDelayed(() -> connect(id),wait);
     }
     private void connect(int id) {
         if (id != token || !opened || requested || shot == null) return;
         if (!eligible(id)) return;
         requested = true;
+        requestedAt = SystemClock.elapsedRealtime();
+        host.photoState("3200×2400 원본 확인 중");
         String previous = !approved.isEmpty() && approved.equals(trusted(context,owner))
                 ? PocketMode.prefs(context).getString(LAST,null) : null;
         importer.begin(approved,previous,shot);
@@ -200,8 +204,11 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
     }
     @Override public void failed(String message) {
         String m = message == null ? "" : message;
-        if (m.contains("[W1-S]")) defer("등록한 안경 Wi-Fi 연결 실패");
-        else if (m.contains("[W1-P]")) defer("안경 Wi-Fi 검색 중 연결 실패");
+        if (m.contains("[W1-S]")) {
+            String detail = nameSeen ? "안경 Wi-Fi 이름 수신" : "저장된 Wi-Fi 이름 사용";
+            defer("등록한 안경 Wi-Fi 연결 실패\n" + detail + String.format(java.util.Locale.KOREA,
+                    " · 연결 시도 %.1f초", (SystemClock.elapsedRealtime()-requestedAt)/1000d));
+        } else if (m.contains("[W1-P]")) defer("안경 Wi-Fi 검색 중 연결 실패");
         else if (m.contains("[W2]")) defer("수신 중 Wi-Fi 끊김");
         else if (m.contains("[W3]")) defer("새 원본을 찾지 못함");
         else if (m.contains("[W4]")) defer("원본 수신 시간 초과");
@@ -226,7 +233,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         if (shot != null) shot.stop();
         shot = null;
         releaseLink();
-        requested = complete = scheduled = acknowledged = false;
+        requested = acknowledged = nameSeen = previewPending = false;
         if (cpu.isHeld()) cpu.release();
     }
 }

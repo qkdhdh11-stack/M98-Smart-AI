@@ -3925,7 +3925,7 @@ public class MainActivity extends Activity {
             mediaRequested = true;
         } else releaseHeldLink();
         shot = new FastCapture(fast, reuse, wifiImportRequestedAt);
-        if (voicePhotoPending || (capture && featureScreen == 4 &&
+        if (fromGlasses || voicePhotoPending || (capture && featureScreen == 4 &&
                 PocketMode.prefs(this).getBoolean(PocketMode.PHOTO_AUTO,true))) shot.requireWritten();
         externalShutter = fromGlasses;
         final int session = ++photoGeneration;
@@ -3984,6 +3984,11 @@ public class MainActivity extends Activity {
             waitingForShot = false;
             if (!wifiImporter.reuse(lastImportedPhoto, shot))
                 failPhoto("이전 연결이 끊겼어. 원본 다시 받기를 눌러 줘.");
+        } else if (shot.needsCompletion()) {
+            main.postDelayed(() -> {
+                if (transfer.current(session) && waitingForShot && shot != null && shot.waitingForCompletion())
+                    failPhoto("촬영 완료 신호 없음");
+            }, PocketShot.CAPTURE_LIMIT_MS);
         } else openMediaAfterPreview(session);
     }
 
@@ -3996,19 +4001,30 @@ public class MainActivity extends Activity {
             return;
         }
         if (!photoBusy || !afterShutter || shot == null) return;
-        if (event == GlassesControls.Event.CAPTURE_DONE) shot.written();
+        if (event == GlassesControls.Event.CAPTURE_DONE) captureWritten(photoGeneration);
         if (event == GlassesControls.Event.CAPTURE_ACK && shot.acknowledge()
                 && waitingForShot && hasMediaPermission()) {
             final int session = photoGeneration;
             transfer.accelerate(session);
+            if (shot.needsCompletion()) return;
             main.postDelayed(() -> {
                 if (waitingForShot && transfer.current(session)) requestWifiPhotoImport();
             }, 120L);
         }
     }
 
+    private void captureWritten(int session) {
+        if (disposed || !transfer.current(session) || !photoBusy || !afterShutter || shot == null) return;
+        // Mark the file ready even when a previously opened connection is in use.
+        boolean first = shot.written();
+        if (!first || !shot.needsCompletion() || !waitingForShot) return;
+        main.postDelayed(() -> {
+            if (waitingForShot && transfer.current(session)) requestWifiPhotoImport();
+        },FastCapture.AFTER_CAPTURE_MS);
+    }
+
     private void openMediaAfterPreview(int session) {
-        if (!waitingForShot || disposed || !transfer.current(session)) return;
+        if (!waitingForShot || disposed || !transfer.current(session) || shot == null || shot.needsCompletion()) return;
         long wait = transfer.waitForPreview(session, android.os.SystemClock.elapsedRealtime());
         if (wait > 0) main.postDelayed(() -> openMediaAfterPreview(session), wait);
         else if (wait == 0) requestWifiPhotoImport();
@@ -4099,7 +4115,10 @@ public class MainActivity extends Activity {
         if (disposed || session != photoGeneration || !appForeground) return;
         boolean full = OriginalPhoto.fullSize(image.width, image.height);
         if (!photoBusy || !afterShutter) return;
-        if (shot != null) shot.written();
+        if (shot != null && shot.waitingForCompletion()) {
+            if (OriginalPhoto.complete(image.jpeg))
+                main.postDelayed(() -> captureWritten(session),FastCapture.PREVIEW_GRACE_MS);
+        } else if (shot != null) shot.written();
         if (voicePhotoPending) {
             if (waitingForShot) openMediaAfterPreview(session);
             return;

@@ -613,7 +613,7 @@ public final class GlassesBackgroundService extends Service implements PocketSes
             if (pocket == null || !armed()) return;
             if (OriginalPhoto.fullSize(image.width,image.height)) {
                 transfer.bleOriginal(image.jpeg);
-            } else if (pocket != null) transfer.written();
+            } else transfer.previewComplete();
         });
     }
 
