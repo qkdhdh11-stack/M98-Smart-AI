@@ -126,7 +126,7 @@ public class MainActivity extends Activity {
     private boolean interpretationMuted;
     private final StringBuilder interpretationSources = new StringBuilder();
     private final StringBuilder interpretationTargets = new StringBuilder();
-    private AlertDialog historyDialog;
+    private HistoryDialog historyDialog;
     private final WatchCommand watchCommand = new WatchCommand();
     private boolean voiceCommandBusy, closingQuestion, controlsVisible;
     private final GlassesControls hardware = new GlassesControls();
@@ -2355,37 +2355,9 @@ public class MainActivity extends Activity {
 
     private void showHistory(){
         if(historyDialog!=null)return;
-        ScrollView scroll=new ScrollView(this);
-        scroll.setBackgroundColor(Mint.CARD);
-        TextView body=Mint.text(this,"",17,Mint.TEXT,false);
-        body.setPadding(dp(18),dp(14),dp(18),dp(14));
-        body.setLineSpacing(dp(3),1);
-        body.setTextIsSelectable(true);
-        scroll.addView(body);
-        Runnable refresh=()->{
-            String text=InterpretationHistory.read(this);
-            body.setText(text.isEmpty()?"아직 저장된 통역이 없어요.":text);
-            scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
-        };
-        android.content.SharedPreferences store=InterpretationHistory.prefs(this);
-        android.content.SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->{
-            if(InterpretationHistory.KEY.equals(k))refresh.run();
-        };
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("통역 기록")
-                .setView(scroll).setPositiveButton("닫기",null)
-                .setNeutralButton("기록 지우기",null).create();
-        historyDialog=dialog;
-        dialog.setOnDismissListener(d->{
-            store.unregisterOnSharedPreferenceChangeListener(listener);
-            historyDialog=null;
-        });
-        store.registerOnSharedPreferenceChangeListener(listener);
-        dialog.show();
-        refresh.run();
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->
-                new AlertDialog.Builder(this).setMessage("폰에 저장된 통역 기록을 모두 지울까요?")
-                    .setNegativeButton("취소",null)
-                    .setPositiveButton("지우기",(d,w)->InterpretationHistory.clear(this)).show());
+        historyDialog=new HistoryDialog(this);
+        historyDialog.setOnDismissListener(d->historyDialog=null);
+        historyDialog.show();
     }
 
     private void openPacks(){

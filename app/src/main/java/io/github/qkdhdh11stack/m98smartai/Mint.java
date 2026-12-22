@@ -30,7 +30,11 @@ final class Mint {
         return config.screenHeightDp < 700 || config.screenWidthDp < 360;
     }
     static void edges(Activity a,View page, int sides,int bottom) {
-        if(Build.VERSION.SDK_INT>=30) a.getWindow().setDecorFitsSystemWindows(false);
+        edges(a.getWindow(),page,sides,bottom);
+    }
+    static void edges(android.view.Window window,View page,int sides,int bottom) {
+        Context a=page.getContext();
+        if(Build.VERSION.SDK_INT>=30) window.setDecorFitsSystemWindows(false);
         page.setBackgroundColor(BG);
         page.setOnApplyWindowInsetsListener((v,w)->{
             int l=0,r=0,t=0,b=0;
