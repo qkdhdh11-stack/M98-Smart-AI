@@ -41,7 +41,8 @@ Java_io_github_qkdhdh11stack_m98smartai_OfflineVoice_decode(JNIEnv *env,jclass,j
     const char* code=env->GetStringUTFChars(lang,nullptr);
     if(!code)return nullptr;
     std::string language(code);env->ReleaseStringUTFChars(lang,code);
-    if(whisper_lang_id(language.c_str())<0)return nullptr;
+    const bool automatic = language=="auto";
+    if(!automatic && whisper_lang_id(language.c_str())<0)return nullptr;
     try {
         std::vector<float> samples(count);
         env->GetFloatArrayRegion(pcm,0,count,samples.data());
@@ -58,6 +59,13 @@ Java_io_github_qkdhdh11stack_m98smartai_OfflineVoice_decode(JNIEnv *env,jclass,j
         p.abort_callback=&expired;p.abort_callback_user_data=&until;
         if(whisper_full(ctx,p,samples.data(),count)!=0||expired(&until))return nullptr;
         std::string result;
+        if(automatic){
+            const int id=whisper_full_lang_id(ctx);
+            if(id<0)return nullptr;
+            const char* detected=whisper_lang_str(id);
+            if(!detected)return nullptr;
+            result=std::string(detected)+"\n";
+        }
         for(int i=0;i<whisper_full_n_segments(ctx);i++){
             if(whisper_full_get_segment_no_speech_prob(ctx,i)>.88f)continue;
             if(auto* value=whisper_full_get_segment_text(ctx,i))result+=value;

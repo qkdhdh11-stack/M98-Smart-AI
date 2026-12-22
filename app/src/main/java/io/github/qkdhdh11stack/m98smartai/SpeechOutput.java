@@ -11,6 +11,8 @@ import java.util.Locale;
 /** Local Android Korean TTS. The actual playback route to M98 depends on phone BT media routing. */
 final class SpeechOutput {
     interface Listener { void status(String message); }
+    private final Context app;
+    private TranslationPlayer routed;
     private TextToSpeech tts;
     private boolean ready;
     private String currentId;
@@ -18,6 +20,7 @@ final class SpeechOutput {
     private final Handler main = new Handler(Looper.getMainLooper());
 
     SpeechOutput(Context context, Listener listener) {
+        app=context.getApplicationContext();
         this.listener = listener;
         tts = new TextToSpeech(context.getApplicationContext(), result -> {
             ready = result == TextToSpeech.SUCCESS;
@@ -53,6 +56,12 @@ final class SpeechOutput {
     private void progress(String id, String message, boolean ended) {
         main.post(() -> {
             if (id == null || !id.equals(currentId)) return;
+            if(routed!=null){
+                if(!ended)return; // Synthesis start is not playback start.
+                if("AI 음성 재생 완료".equals(message))routed.play();
+                else finishRoute(id,message);
+                return;
+            }
             if (ended) currentId = null;
             listener.status(message);
         });
@@ -67,6 +76,19 @@ final class SpeechOutput {
     // TTS is played via Android media audio routing; M98 A2DP must be selected.
     void speakInLanguage(String text, Locale language) { speakInLanguage(text,language,false); }
     void speakInLanguage(String text, Locale language,boolean offline) {
+        output(text,language,offline,null);
+    }
+
+    void interpret(String text,Locale language,boolean offline,boolean glasses){
+        output(text,language,offline,glasses);
+    }
+    private void finishRoute(String id,String status){
+        if(!id.equals(currentId))return;
+        stop();
+        listener.status(status);
+    }
+    private void output(String text,Locale language,boolean offline,Boolean glasses) {
+        if(routed!=null || (glasses!=null && currentId!=null))stop();
         if (!ready || tts == null) {
             listener.status("TTS 엔진이 준비되지 않았습니다.");
             return;
@@ -94,6 +116,14 @@ final class SpeechOutput {
             }catch(RuntimeException e){listener.status("선택한 언어의 음성팩을 확인해 주세요.");return;}
         }
         currentId = "m98-" + System.nanoTime();
+        if(glasses!=null){
+            String id=currentId;
+            routed=new TranslationPlayer(main,()->listener.status("AI 음성 재생 시작"),
+                    ()->finishRoute(id,glasses?"안경 음성 출력 실패":"휴대폰 스피커 출력 실패"),
+                    ()->finishRoute(id,"AI 음성 재생 완료"));
+            routed.synthesize(app,tts,id,text,glasses);
+            return;
+        }
         int code = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, currentId);
         if (code != TextToSpeech.SUCCESS) {
             currentId = null;
@@ -104,11 +134,12 @@ final class SpeechOutput {
     boolean hasUtterance() { return currentId != null; }
     void stop() {
         currentId = null;
+        if(routed!=null){routed.close();routed=null;}
         if (tts != null) tts.stop();
     }
     void close() {
-        currentId = null;
-        if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
+        stop();
+        if (tts != null) { tts.shutdown(); tts = null; }
         ready = false;
     }
 }

@@ -55,7 +55,7 @@ final class PocketSession {
     final ReplyTiming timing = new ReplyTiming();
     // One explicit foreign turn. Only a Korean control turn may execute a command.
     private String nextForeign, hearingForeign;
-    private boolean offlineResponse;
+    private boolean offlineResponse, translatedReply, rearInput;
     private PocketShot photoTurn;
     private String photoPrompt;
     // Only non-sensitive outcome labels, never a transcript, image or network name.
@@ -137,7 +137,10 @@ final class PocketSession {
                 }
                 describeCapture(time, PocketShot.PROMPT, "앞버튼 · 자동 설명");
                 break;
-            case LISTEN: begin(false,false,"뒷버튼",true); break;
+            case LISTEN:
+                begin(false,false,"뒷버튼",true);
+                rearInput=phase==HEARING;
+                break;
             case NATIVE_LISTEN: begin(false,true,"음성 호출",false); break;
             case STOP:
                 if (phase == HEARING && !wakeOnly) {
@@ -225,6 +228,7 @@ final class PocketSession {
 
     private void begin(boolean next, boolean nativeStream, String trigger, boolean manual) {
         if (closed || phase != IDLE || !enabled(context)) return;
+        rearInput=false;
         wakeOnly = next;
         triggerLabel=trigger;
         earlyNote="";
@@ -399,6 +403,7 @@ final class PocketSession {
         final int token = ++generation;
         phase = THINKING;
         state("음성 확인 중");
+        final boolean rear=rearInput;
         final String foreign=hearingForeign;
         hearingForeign=null;
         limit(token, 56000L);
@@ -424,9 +429,27 @@ final class PocketSession {
                     Travel.Text translated=Travel.translate(context,activeClient,heard,foreign,"ko",true);
                     ui.post(()->{
                         if(!valid(token))return;
+                        translatedReply=true;
                         question=heard;
                         offlineResponse=true;
                         speak(translated.value);
+                    });
+                    return;
+                }
+                if(rear){
+                    RearTurn result=Travel.rear(context,activeClient,a,()->valid(token));
+                    ui.post(()->{
+                        if(!valid(token))return;
+                        if(result.source.isEmpty()){inputFailed("질문이나 상대방의 말을 알아듣지 못했어.");return;}
+                        if(!result.translated()){
+                            handle(result.source,captureEnd,measured.quietMs);
+                            return;
+                        }
+                        watch.clear();
+                        question=result.source;
+                        translatedReply=true;
+                        offlineResponse=result.local;
+                        speak(result.translation);
                     });
                     return;
                 }
@@ -436,6 +459,7 @@ final class PocketSession {
                 ui.post(()->{
                     if(!valid(token))return;
                     if(foreign!=null){offlineResponse=true;speak(Travel.error(error));}
+                    else if(rear && error instanceof java.io.IOException)inputFailed(Travel.error(error));
                     else inputFailed("음성을 인식하지 못했어.");
                 });
             }
@@ -652,7 +676,9 @@ final class PocketSession {
         boolean mediaReady = media.update(context,true,true,this::mediaButton);
         signals.begin(mediaReady);
         state(mediaReady ? "답변 중 · 뒷버튼으로 중지" : "답변 중 · 미디어 제어 준비 실패");
-        if(offlineResponse || !Travel.online(context,false))speech.speakInLanguage(answer,java.util.Locale.KOREAN,true);
+        if(translatedReply)speech.interpret(answer,java.util.Locale.KOREAN,
+                offlineResponse || !Travel.online(context,false),true);
+        else if(offlineResponse || !Travel.online(context,false))speech.speakInLanguage(answer,java.util.Locale.KOREAN,true);
         else speech.speak(answer);
     }
 
@@ -703,6 +729,7 @@ final class PocketSession {
         hearingForeign=null;
         nextForeign=null;
         photoPrompt=null;
+        translatedReply=rearInput=false;
         offlineResponse=false;
         ++generation;
         ui.removeCallbacksAndMessages(null);

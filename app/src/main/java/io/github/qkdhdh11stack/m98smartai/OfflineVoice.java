@@ -39,5 +39,17 @@ final class OfflineVoice {
         if(text==null)throw new IOException("오프라인 음성 인식을 마치지 못했어요.");
         return TravelPolicy.clean(new String(text,StandardCharsets.UTF_8));
     }
+    // The tag and transcription must come from the same decode under the model lock.
+    static synchronized String[] detect(Context c,OpusPcmDecoder.Result clip)throws IOException{
+        float[] audio=TravelPolicy.mono(clip.pcm,clip.sampleRate,clip.channelCount);
+        if(audio==null)return new String[]{"",""};
+        prepare(c);
+        byte[] data=decode(audio,"auto");
+        if(data==null)throw new IOException("안경 음성의 언어를 확인하지 못했어요.");
+        String[] parts=new String(data,StandardCharsets.UTF_8).split("\n",2);
+        if(parts.length!=2)return new String[]{"",""};
+        parts[1]=TravelPolicy.clean(parts[1]);
+        return parts;
+    }
     private OfflineVoice(){}
 }

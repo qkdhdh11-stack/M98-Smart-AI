@@ -182,19 +182,50 @@ final class Travel {
             catch(Exception failed){weak();}
         }
         if (cloud!=null) {
-            if (!OfflineQuickAnswer.timerRequest(WakePhrase.parse(cloud).command)) return cloud;
-            // Only a clear current-time question can replace a suspected timer
-            // misrecognition. Never promote a second-pass watch/camera command.
-            try {
-                String retry=OfflineVoice.recognize(c,audio.pcm,audio.sampleRate,audio.channelCount,"ko");
-                if (OfflineQuickAnswer.clockQuestion(WakePhrase.parse(retry).command)) return retry;
-            } catch (Exception unavailable) {
-                // The local timer response is truthful even if recognition fails.
-            }
-            return cloud;
+            return checkClock(c,audio,cloud);
         }
         return OfflineVoice.recognize(c,audio.pcm,audio.sampleRate,audio.channelCount,"ko");
     }
+    private static String checkClock(Context c,OpusPcmDecoder.Result audio,String cloud){
+        if (!OfflineQuickAnswer.timerRequest(WakePhrase.parse(cloud).command)) return cloud;
+        // Only a clear current-time question can replace a suspected timer
+        // misrecognition. Never promote a second-pass watch/camera command.
+        try {
+            String retry=OfflineVoice.recognize(c,audio.pcm,audio.sampleRate,audio.channelCount,"ko");
+            if (OfflineQuickAnswer.clockQuestion(WakePhrase.parse(retry).command)) return retry;
+        } catch (Exception unavailable) {
+            // The local timer response is truthful even if recognition fails.
+        }
+        return cloud;
+    }
+
+    static RearTurn rear(Context c,GeminiClient client,OpusPcmDecoder.Result audio,
+                         java.util.function.BooleanSupplier current)throws Exception{
+        if(!current.getAsBoolean())return RearTurn.quiet();
+        String preferred=PocketMode.prefs(c).getString(PocketMode.WATCH_LANG,"zh");
+        if(!local(c) && client.hasKey()){
+            try {
+                String hint=WatchLanguages.label(preferred);
+                RearTurn heard=GeminiAudioTranscriber.rear(client,audio,hint==null?"외국어":hint);
+                if(heard.translated() || heard.source.isEmpty())return heard;
+                return RearTurn.question(checkClock(c,audio,heard.source));
+            } catch(Exception failed) {
+                if(current.getAsBoolean())weak();
+            }
+        }
+        if(!current.getAsBoolean())return RearTurn.quiet();
+        String[] detected=OfflineVoice.detect(c,audio);
+        String lang=detected[0], text=detected[1];
+        if(text.isEmpty() || !current.getAsBoolean())return RearTurn.quiet();
+        if("ko".equals(lang))return RearTurn.identified(lang,text,"",true);
+        for(String code:WatchLanguages.CODES){
+            if(!TravelPolicy.language(code).equals(lang))continue;
+            Text result=translate(c,client,text,code,"ko",true,current);
+            return RearTurn.identified(code,text,result.value,true);
+        }
+        throw new IOException("이 언어의 오프라인 통역을 지원하지 않아요.");
+    }
+
     static String error(Exception e){
         return e instanceof IOException && e.getMessage()!=null ? e.getMessage() :
             "오프라인 통역을 준비하지 못했어요. 언어팩을 확인해 주세요.";
