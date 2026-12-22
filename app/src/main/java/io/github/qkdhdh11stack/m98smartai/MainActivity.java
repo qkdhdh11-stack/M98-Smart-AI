@@ -2341,12 +2341,11 @@ public class MainActivity extends Activity {
         boolean retry=!active && action==TypedTranslation.Action.RETRY;
         String label=stopping?"통역 중지":waiting?"번역 중…":retry?"다시 번역":
                 action==TypedTranslation.Action.PLAY?"번역문 읽기":"통역 시작";
-        interpretationMainButton.setEnabled(!waiting);
         interpretationMainButton.setText(label);
         interpretationMainButton.setContentDescription(!active && action==TypedTranslation.Action.PLAY ?
                 direction.targetName()+" 번역문 읽기":label);
-        Mint.style(interpretationMainButton,stopping?"stop":retry?"refresh":action==TypedTranslation.Action.MIC?"mic":"sound",
-                stopping?Mint.STOP_BG:Mint.GREEN,stopping?Mint.STOP:Mint.INK,17,22);
+        String icon=stopping?"stop":retry?"refresh":action==TypedTranslation.Action.MIC?"mic":"sound";
+        Mint.talkAction(interpretationMainButton,icon,!waiting,stopping,false);
         if(mintTip!=null)mintTip.setText(active && partnerTurn?"상대방 음성 → 안경으로 번역 듣기":
                 active?"내 음성 → 폰 스피커 · 아래칸은 상대방 음성":
                 "위칸은 글 또는 마이크 · 아래칸은 상대방 음성");
