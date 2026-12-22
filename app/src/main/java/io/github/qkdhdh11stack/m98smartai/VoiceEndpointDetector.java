@@ -8,7 +8,10 @@ final class VoiceEndpointDetector {
     static final int WINDOW_FRAMES = 65;
     static final int WINDOW_MS = WINDOW_FRAMES * 20;
     static final int POLL_MS=480;
-    private static final int END_MS=980;
+    private final int endMs;
+    VoiceEndpointDetector(){this(false);}
+    // Leave room for a breath during a rear-button question or a partner's sentence.
+    VoiceEndpointDetector(boolean conversational){endMs=conversational?1250:980;}
     private static final int CUE_MS=500;
     private boolean pastCue, rechecking;
     // Stream-relative timestamps. A first short sound is provisional. Keep
@@ -61,6 +64,11 @@ final class VoiceEndpointDetector {
             pending=false;
             return frames>atEnd;
         }
+        // Some firmware sends a partial burst with no END. Two unchanged snapshots
+        // share the same one-retry budget as an explicit early END.
+        boolean stalled(int previous,int frames,long elapsed) {
+            return !pending && previous==frames && canResume(frames,elapsed);
+        }
         boolean canResume(int frames,long elapsed) {
             if(!manual || retried || frames>=35 || elapsed>=2500)return false;
             retried=true;
@@ -105,9 +113,9 @@ final class VoiceEndpointDetector {
         silentWindows=0;
         if(w.speech)heardSpeech=true;
         if(!heardSpeech)return false;
-        if(w.quietMs<END_MS){
+        if(w.quietMs<endMs){
             onsetGrace=false;
-            nextPoll=Math.max(90,Math.min(POLL_MS,END_MS-w.quietMs));
+            nextPoll=Math.max(90,Math.min(POLL_MS,endMs-w.quietMs));
             return false;
         }
         if(w.possibleOnset && !onsetGrace) {

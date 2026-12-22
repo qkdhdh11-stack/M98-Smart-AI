@@ -25,7 +25,7 @@ public final class PocketTest {
         ok(keys.key(REAR_KEY,4800,false,false,false) == LISTEN);
         ok(keys.key(REAR_KEY,6900,true,false,true) == STOP);
         ok(keys.touch(7500,false,false) == PocketControls.Step.NONE);
-        ok(keys.touch(8000,true,false) == INTERRUPT);
+        ok(keys.touch(8000,true,false) == PocketControls.Step.NONE);
         ok(keys.touch(8010,true,false) == PocketControls.Step.NONE);
         ok(keys.touch(9010,true,true) == STOP);
         ok(keys.key(INVOKE,10500,true,false,true) == STOP);

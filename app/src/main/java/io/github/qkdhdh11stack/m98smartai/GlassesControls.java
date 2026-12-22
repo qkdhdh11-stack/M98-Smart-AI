@@ -15,7 +15,7 @@ final class GlassesControls {
         return (byte) sum == p[p.length-1];
     }
 
-    // Observed on the M98 during taps. Never make this a general wake or stop key.
+    // Candidate only. Explicitly opted-in pocket sessions may use this for translation.
     static boolean fcCandidate(byte[] p) {
         return valid(p) && p.length == 7 && (p[4] & 255) == 0xfc;
     }
@@ -69,10 +69,8 @@ final class GlassesControls {
             }
         }
 
-        void touchAccepted() { add("터치로 끼어들기 (FC)"); }
-
         void media(boolean stop, boolean ignored) {
-            add(ignored ? "미디어 신호 중복" : stop ? "미디어 중지" : "미디어 끼어들기");
+            add(ignored ? "미디어 신호 중복" : stop ? "미디어 중지" : "미디어 재생 신호");
         }
 
         String summary() {

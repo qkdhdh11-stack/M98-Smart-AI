@@ -18,6 +18,9 @@ public final class RearTurnTest {
             check(RearTurn.identified("ja","送って","워치로 보내줘",local).translated());
             check(RearTurn.identified("th","สวัสดี","안녕하세요",local).translated());
         }
+        check(RearTurn.identified("zh-CN","你好","안녕하세요",false).translated());
+        check(RearTurn.identified("ko_KR","오늘 날씨","오늘 날씨",false).source.equals("오늘 날씨"));
+        empty("en-US","Take a photo","");
         empty("zh","<noise>","안녕하세요");
         empty("ko","最近的地铁站在哪里？","");
         empty("en","Take a picture","");

@@ -164,7 +164,7 @@ final class Mint {
         sheet.addView(text(a,"안경 버튼 안내",21,TEXT,true));
         String[][] options={{"camera","앞버튼","주머니 모드에서 자동 설명을 켜면, 앞버튼을 누를 때마다 안경 사진을 Gemini에 보내 설명해요. 따로 말할 필요 없어요."},
                 {"mic","뒷버튼","한 번 누르고 시작음이 끝나면 말해 주세요. 한국어로 물으면 AI가 답하고, 상대방이 외국어로 말하면 안경에서 한국어로 읽어 줘요. 한 번에 한 문장씩 듣고, 재생 중 다시 누르면 멈춰요."},
-                {"wave","터치로 끼어들기","답변을 듣다가 안경을 한 번 톡 누르면 답변을 멈추고 안경 마이크로 새 질문을 받아요. 폰에서는 ‘끼어들기’를 눌러 주세요."},
+                {"wave","터치로 통역","주머니 모드 대기 중 안경을 한 번 터치하고 시작음 뒤에 상대방이 말하면 한국어로 읽어 줘요. 폰이 잠겨 있어도 대화 통역의 ‘기록’에 원문과 번역이 남아요."},
                 {"watch","워치 전송","“물 한 잔 주세요. 워치로 보내줘”라고 말하세요. 직전 말을 보내려면 답변이 끝난 후 다시 호출해서 “워치로 보내줘”라고 하세요."},
                 {"send","날씨와 길찾기","홈에서 위치를 켜고 “현재 날씨는?” 또는 “서울역까지 길 안내해 줘”라고 해 보세요."},
                 {"logo","헤이 엘리스","안경의 음성 호출어예요. 잠금 상태에서는 주머니 모드를 켜 주세요."}};
@@ -173,7 +173,7 @@ final class Mint {
             sheet.addView(text(a,row[2],14,TEXT,false),gap(a,-1,-2,0,5));
             if ("wave".equals(row[0])) {
                 Switch tap=new Switch(a);
-                tap.setText("이 안경에서 터치 한 번으로 끼어들기");
+                tap.setText("이 안경에서 터치로 통역 (시험)");
                 tap.setTextColor(GREEN);
                 tap.setTextSize(15);
                 tap.setMinHeight(dp(a,48));
@@ -183,7 +183,7 @@ final class Mint {
                 tap.setEnabled(paired);
                 tap.setOnCheckedChangeListener((button,on)->PocketMode.setTapEnabled(a,on));
                 sheet.addView(tap,gap(a,-1,-2,0,4));
-                sheet.addView(text(a,paired ? "주머니 모드에서 쓰는 시험 기능이에요. 손대지 않아도 답변이 멈추면 꺼 주세요."
+                sheet.addView(text(a,paired ? "대기 중 터치 신호를 보내는 안경에서만 돼요. 온라인에서는 음성을 Gemini로 보내요. 저절로 시작하면 꺼 주세요. 답변 중 끼어들기는 폰 버튼을 이용하세요."
                         : "먼저 내 안경을 연결해 주세요.",13,HINT,false),gap(a,-1,-2,0,2));
                 String signals=PocketMode.replySignals();
                 if (!signals.isEmpty()) sheet.addView(text(a,signals,13,HINT,false),gap(a,-1,-2,0,7));

@@ -23,8 +23,9 @@ final class RearTurn {
         String text=TravelPolicy.clean(original);
         String ko=TravelPolicy.clean(output);
         if(text.isEmpty())return quiet();
+        if(code!=null)code=code.trim().toLowerCase(java.util.Locale.ROOT).split("[-_]",2)[0];
         if("ko".equals(code)) {
-            if(!korean(text) || !ko.isEmpty())return quiet();
+            if(!korean(text) || (!ko.isEmpty() && !ko.equals(text)))return quiet();
             return question(text);
         }
         if(code==null || !code.matches("[a-z]{2,3}") || "und".equals(code)

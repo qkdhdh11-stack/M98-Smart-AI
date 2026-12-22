@@ -37,7 +37,7 @@ public final class ControlsTest {
         check(signals.summary().contains("기타 신호 FC"));
         signals.begin(true);
         signals.media(false,false);
-        check(signals.summary().contains("끼어들기") && signals.summary().contains("기타 신호 FC"));
+        check(signals.summary().contains("미디어 재생 신호") && signals.summary().contains("기타 신호 FC"));
         signals.begin(false);
         check(signals.summary().contains("준비 실패") && !signals.summary().contains("기타 신호 FC"));
         signals.begin(true);

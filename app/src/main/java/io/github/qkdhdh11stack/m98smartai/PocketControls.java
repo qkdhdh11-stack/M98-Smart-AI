@@ -2,7 +2,7 @@ package io.github.qkdhdh11stack.m98smartai;
 
 /** Pure input arbitration. No key event may simulate a second camera shutter. */
 final class PocketControls {
-    enum Step { NONE, CAMERA_KEY, LISTEN, NATIVE_LISTEN, STOP, INTERRUPT, END }
+    enum Step { NONE, CAMERA_KEY, LISTEN, NATIVE_LISTEN, STOP, INTERPRET, END }
     private long lastRear = -1, lastNative = -1, lastTouch = -1, lastPhoto = -1;
     private static boolean within(long now, long prior, long interval) {
         return prior >= 0 && now >= prior && now - prior < interval;
@@ -34,21 +34,20 @@ final class PocketControls {
         }
     }
 
-    private boolean playingReply;
-    void playbackStarted() { playingReply = true; }
-    void playbackEnded() { playingReply = false; }
-
-    Step replyTouch(byte[] packet, long now, boolean enabled) {
-        if (!enabled || !playingReply || !GlassesControls.fcCandidate(packet)) return Step.NONE;
-        Step action = touch(now, true, false);
-        if (action == Step.INTERRUPT) playingReply = false;
-        return action;
+    // FC has only been observed on this device family. Opt in per device and
+    // ignore repeats, control bursts and every non-idle phase.
+    Step interpretationTap(byte[] packet,long now,boolean enabled,boolean idle) {
+        if(!enabled || !idle || !GlassesControls.fcCandidate(packet)
+                || within(now,lastTouch,1400) || within(now,lastRear,600)
+                || within(now,lastNative,600) || within(now,lastPhoto,900))return Step.NONE;
+        lastTouch=now;
+        return Step.INTERPRET;
     }
 
     Step touch(long now, boolean speaking, boolean stopOnly) {
-        if (!speaking || within(now, lastTouch, 420) || within(now, lastRear, 350)) return Step.NONE;
+        if (!stopOnly || !speaking || within(now, lastTouch, 420) || within(now, lastRear, 350)) return Step.NONE;
         lastTouch = now;
-        return stopOnly ? Step.STOP : Step.INTERRUPT;
+        return Step.STOP;
     }
 
     static String compact(String text) {

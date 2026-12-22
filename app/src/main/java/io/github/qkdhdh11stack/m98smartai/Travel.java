@@ -207,8 +207,11 @@ final class Travel {
             try {
                 String hint=WatchLanguages.label(preferred);
                 RearTurn heard=GeminiAudioTranscriber.rear(client,audio,hint==null?"외국어":hint);
-                if(heard.translated() || heard.source.isEmpty())return heard;
-                return RearTurn.question(checkClock(c,audio,heard.source));
+                if(!current.getAsBoolean())return RearTurn.quiet();
+                if(heard.translated())return heard;
+                if(!heard.source.isEmpty())return RearTurn.question(checkClock(c,audio,heard.source));
+                // A successful but empty response is not a network failure. Recheck
+                // this same clip locally without opening a second microphone session.
             } catch(Exception failed) {
                 if(current.getAsBoolean())weak();
             }
