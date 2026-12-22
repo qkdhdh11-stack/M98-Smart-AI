@@ -85,7 +85,32 @@ final class PocketMode {
     static boolean visible() { return view.get() != null; }
     static boolean available() { return current != null && current.mediaReady(); }
     static boolean waitingForAudio() { return current != null && !current.mediaReady(); }
-    static String captureNote() { return current==null ? "" : current.captureNote; }
+    // One last capture per purpose, independent of the service session. Only
+    // store the endpoint summary, never a recording, transcript or API error.
+    private static String captureKey(boolean touch){
+        return touch?"last_touch_capture":"last_question_capture";
+    }
+    static String rememberCapture(Context c,boolean touch,String summary){
+        SharedPreferences p=prefs(c);
+        String device=p.getString(GlassesBackgroundService.KEY_MAC,"");
+        if(device.isEmpty())return summary;
+        String key=captureKey(touch);
+        String stamp=new java.text.SimpleDateFormat("MM.dd HH:mm:ss",java.util.Locale.KOREA)
+                .format(new java.util.Date());
+        String note=stamp+"\n"+summary;
+        p.edit().putString(key+"_device",device).putString(key,note).apply();
+        return note;
+    }
+    static String captureNote(Context c,boolean touch){
+        SharedPreferences p=prefs(c);
+        String key=captureKey(touch);
+        String device=p.getString(GlassesBackgroundService.KEY_MAC,"");
+        if(device.isEmpty() || !device.equalsIgnoreCase(p.getString(key+"_device","")))return "";
+        String note=p.getString(key,"");
+        if(!note.isEmpty() && current!=null && current.captureNote.startsWith(note+"\n"))
+            return current.captureNote;
+        return note;
+    }
     static String replyTiming() { return current==null ? "" : current.timing.summary(); }
     static String replySignals() { return current==null ? "" : current.signals.summary(); }
     static String photoNote() { return current == null ? "" : current.photoNote(); }

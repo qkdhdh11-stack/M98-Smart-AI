@@ -172,6 +172,8 @@ final class Mint {
                 {"watch","워치 전송","“물 한 잔 주세요. 워치로 보내줘”라고 말하세요. 직전 말을 보내려면 답변이 끝난 후 다시 호출해서 “워치로 보내줘”라고 하세요."},
                 {"send","날씨와 길찾기","홈에서 위치를 켜고 “현재 날씨는?” 또는 “서울역까지 길 안내해 줘”라고 해 보세요."},
                 {"logo","헤이 엘리스","안경의 음성 호출어예요. 잠금 상태에서는 주머니 모드를 켜 주세요."}};
+        TextView touchNote=text(a,"",14,TEXT,false);
+        TextView questionNote=text(a,"",14,TEXT,false);
         for(String[] row:options) {
             sheet.addView(label(a,row[0],row[1],GREEN),gap(a,-1,-2,0,17));
             sheet.addView(text(a,row[2],14,TEXT,false),gap(a,-1,-2,0,5));
@@ -189,15 +191,22 @@ final class Mint {
                 sheet.addView(tap,gap(a,-1,-2,0,4));
                 sheet.addView(text(a,paired ? "대기 중 터치 신호를 보내는 안경에서만 돼요. 온라인에서는 음성을 Gemini로 보내요. 저절로 시작하면 꺼 주세요. 답변 중 끼어들기는 폰 버튼을 이용하세요."
                         : "먼저 내 안경을 연결해 주세요.",13,HINT,false),gap(a,-1,-2,0,2));
+                sheet.addView(label(a,"wave","최근 터치 통역",GREEN),gap(a,-1,-2,0,13));
+                sheet.addView(touchNote,gap(a,-1,-2,0,5));
                 String signals=PocketMode.replySignals();
                 if (!signals.isEmpty()) sheet.addView(text(a,signals,13,HINT,false),gap(a,-1,-2,0,7));
             }
         }
-        String capture=PocketMode.captureNote();
-        if (!capture.isEmpty()) {
-            sheet.addView(label(a,"mic","최근 질문 듣기",GREEN),gap(a,-1,-2,0,17));
-            sheet.addView(text(a,capture,14,TEXT,false),gap(a,-1,-2,0,5));
-        }
+        sheet.addView(label(a,"mic","최근 질문 듣기",GREEN),gap(a,-1,-2,0,17));
+        sheet.addView(questionNote,gap(a,-1,-2,0,5));
+        Runnable refresh=()->{
+            String tap=PocketMode.captureNote(a,true);
+            String question=PocketMode.captureNote(a,false);
+            touchNote.setText(tap.isEmpty()?"아직 터치 통역 수신 정보가 없어요.":tap);
+            questionNote.setText(question.isEmpty()?"아직 음성 질문 수신 정보가 없어요.":question);
+        };
+        android.content.SharedPreferences store=PocketMode.prefs(a);
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->refresh.run();
         String timing=PocketMode.replyTiming();
         if (!timing.isEmpty()) {
             sheet.addView(label(a,"wave","최근 음성 답변 시간",GREEN),gap(a,-1,-2,0,17));
@@ -209,7 +218,10 @@ final class Mint {
         scroll.addView(sheet);
         AlertDialog dialog=new AlertDialog.Builder(a).setView(scroll).create();
         exit.setOnClickListener(v->dialog.dismiss());
+        dialog.setOnDismissListener(d->store.unregisterOnSharedPreferenceChangeListener(listener));
         dialog.show();
+        store.registerOnSharedPreferenceChangeListener(listener);
+        refresh.run();
         if(dialog.getWindow()!=null)dialog.getWindow().setBackgroundDrawable(round(a,CARD,24));
     }
     static void open(Activity a,int id) {

@@ -71,6 +71,7 @@ final class PocketSession {
     private void describeEnd(String reason) {
         captureNote = String.format(java.util.Locale.KOREA,
                 "%s · 수신 약 %.2f초 · %s%s",triggerLabel,input.acceptedCount()*.02,reason,earlyNote);
+        captureNote=PocketMode.rememberCapture(context,tapTranslation,captureNote);
     }
 
     private final WatchCommand watch = new WatchCommand();
