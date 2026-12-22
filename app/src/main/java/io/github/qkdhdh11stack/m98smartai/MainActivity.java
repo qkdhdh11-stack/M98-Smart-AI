@@ -2856,17 +2856,9 @@ public class MainActivity extends Activity {
                 String recognized=rear ? result.source : Travel.hear(this,gemini,audio);
                 main.post(() -> {
                     if (!disposed && appForeground && turn == dialogueGeneration) {
-                        if (recognized.isEmpty()) {
-                            if(rear)updateAiCards("말을 알아듣지 못했어.","뒷버튼을 누르고 한 번 더 말해 줘.");
+                        if (recognized.isEmpty() || (rear && result.translated())) {
+                            if(rear)updateAiCards("한국어 질문을 알아듣지 못했어.","AI 질문은 뒷버튼, 외국어 통역은 주머니 모드에서 터치해 줘.");
                             else discardQuietInput();
-                            return;
-                        }
-                        if(rear && result.translated()){
-                            watchCommand.clear();
-                            InterpretationHistory.add(this,"안경 · 뒷버튼",recognized,"한국어",result.translation);
-                            updateAiCards(recognized,result.translation);
-                            if(speechOutput!=null)speechOutput.interpret(result.translation,
-                                    java.util.Locale.KOREAN,result.local,true);
                             return;
                         }
                         log("음성 질문 인식 완료");

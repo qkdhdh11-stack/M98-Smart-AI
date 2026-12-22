@@ -490,33 +490,40 @@ final class PocketSession {
                     });
                     return;
                 }
-                if(rear){
-                    boolean same=early!=null && early.matches(clip.size(),measured.quietMs,measured.possibleOnset);
-                    if(early!=null && !same)early.cancel();
-                    RearTurn result;
-                    try{result=Travel.rear(context,activeClient,a,()->valid(token),same?early:null,!translateOnly);}
-                    finally{if(early!=null)early.cancel();}
+                if(translateOnly){
+                    RearTurn result=Travel.interpretTouch(context,activeClient,a,()->valid(token));
                     ui.post(()->{
                         if(!valid(token))return;
-                        if(result.source.isEmpty()){inputFailed("질문이나 상대방의 말을 알아듣지 못했어.");return;}
+                        if(result.source.isEmpty()){inputFailed("통역할 말을 알아듣지 못했어.");return;}
                         if(!result.translated()){
-                            if(translateOnly){
-                                question=result.source;
-                                answer="외국어로 말해 주세요. 한국어 질문은 뒷버튼을 눌러 주세요.";
-                                idle("터치 통역 · 한국어 감지");
-                                return;
-                            }
-                            timing.recognition(result.recognition);
-                            handle(result.source,captureEnd,measured.quietMs);
+                            question=result.source;
+                            answer="터치는 외국어 통역용이에요. AI 질문은 뒷버튼을 눌러 주세요.";
+                            idle("터치 통역 · 한국어 감지");
                             return;
                         }
                         watch.clear();
                         question=result.source;
                         translatedReply=true;
                         offlineResponse=result.local;
-                        InterpretationHistory.add(context,translateOnly?"안경 · 터치":"안경 · 뒷버튼",
-                                result.source,"한국어",result.translation);
+                        InterpretationHistory.add(context,"안경 · 터치",result.source,"한국어",result.translation);
                         speak(result.translation);
+                    });
+                    return;
+                }
+                if(rear){
+                    boolean same=early!=null && early.matches(clip.size(),measured.quietMs,measured.possibleOnset);
+                    if(early!=null && !same)early.cancel();
+                    RearTurn result;
+                    try{result=Travel.rear(context,activeClient,a,()->valid(token),same?early:null);}
+                    finally{if(early!=null)early.cancel();}
+                    ui.post(()->{
+                        if(!valid(token))return;
+                        if(result.source.isEmpty() || result.translated()){
+                            inputFailed("한국어 질문을 알아듣지 못했어. 외국어 통역은 안경을 터치해 줘.");
+                            return;
+                        }
+                        timing.recognition(result.recognition);
+                        handle(result.source,captureEnd,measured.quietMs);
                     });
                     return;
                 }
