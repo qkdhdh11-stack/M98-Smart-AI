@@ -11,6 +11,7 @@ import java.util.concurrent.*;
 /** Started explicitly from a visible screen. GPS subscriptions exist only during an active walk. */
 public final class WalkService extends Service implements LocationListener {
     static final String STOP="m98.walk.stop",PATH="/m98/walk/v1";
+    static final String START_FIX="m98.walk.startFix";
     private static final String CHANNEL="m98_walking";
     private static final int ID=1079;
     static volatile boolean running;
@@ -53,7 +54,8 @@ public final class WalkService extends Service implements LocationListener {
         if(running)return START_NOT_STICKY;
         Location dest=LocationAnswers.point(intent.getDoubleExtra("lat",0),intent.getDoubleExtra("lon",0));
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,"안경 도보 안내",NotificationManager.IMPORTANCE_LOW));
-        status="도보 경로 확인 중";
+        final Location mapFix=intent.getParcelableExtra(START_FIX);
+        status="출발 위치 확인 중";
         try {
             if(Build.VERSION.SDK_INT>=29)startForeground(ID,notice(status),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
             else startForeground(ID,notice(status));
@@ -66,19 +68,38 @@ public final class WalkService extends Service implements LocationListener {
                 status="한국어 음성 설정을 확인해 주세요.";stopSelf();
             }else if(ending && "AI 음성 재생 완료".equals(m))stopSelf();
         });
-        ui.postDelayed(()->{if(route==null&&!ending)finish("경로를 불러오지 못했어.");},30000L);
+        ui.postDelayed(()->{if(route==null&&!ending)finish("경로를 불러오지 못했어.");},35000L);
         ui.postDelayed(()->finish("안내 시간을 마쳤어. 필요하면 다시 시작해 줘."),3*3600000L);
         worker.execute(()->{
+            final Location start;
+            try {
+                start=LocationAnswers.walkStart(this,mapFix,()->session==token);
+            }catch(InterruptedException cancelled){
+                Thread.currentThread().interrupt();return;
+            }catch(RuntimeException failure){
+                ui.post(()->{if(session==token)finish(LocationAnswers.UNAVAILABLE);});return;
+            }
+            if(session!=token)return;
+            if(start==null){
+                ui.post(()->{if(session==token)finish("정확한 출발 위치를 받지 못했어. 내 위치를 다시 눌러 줘.");});
+                return;
+            }
             try{
-                Location start=LocationAnswers.fix(this,true,()->session==token);
-                if(session!=token)return;
-                if(start==null){ui.post(()->finish(LocationAnswers.UNAVAILABLE));return;}
                 if(start.distanceTo(dest)<30){ui.post(()->finish("목적지 근처야. 입구를 확인해 줘."));return;}
                 if(start.distanceTo(dest)>15000){ui.post(()->finish("가까운 도보 목적지를 선택해 줘."));return;}
-                if(!LocationControls.enabled(this)||session!=token)return;
+                if(session!=token)return;
+                if(!LocationControls.enabled(this) || !LocationControls.fine(this) || manager==null ||
+                        (Build.VERSION.SDK_INT>=28 && !manager.isLocationEnabled())){
+                    ui.post(()->{if(session==token)finish(LocationAnswers.UNAVAILABLE);});return;
+                }
+                ui.post(()->{if(session==token)status("도보 경로 확인 중");});
                 WalkRoute result=LocationAnswers.route(start,dest);
                 ui.post(()->{if(session==token&&!ending)begin(result,start);});
-            }catch(Exception unavailable){ui.post(()->{if(session==token)finish("도보 경로를 찾지 못했어. 지도에서 확인해 줘.");});}
+            }catch(LocationAnswers.RouteFailure failure){
+                ui.post(()->{if(session==token)finish(failure.getMessage());});
+            }catch(Exception unavailable){
+                ui.post(()->{if(session==token)finish("도보 경로 정보를 읽지 못했어. 지도에서 확인해 줘.");});
+            }
         });
         return START_NOT_STICKY;
     }

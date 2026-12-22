@@ -283,8 +283,15 @@ public final class DirectionsActivity extends Activity {
                 List<Address> list=LocationAnswers.places(c,q,null);
                 main.post(()->{
                     if(id!=revision||!visible||isFinishing()||isDestroyed()||tracking)return;
-                    if(list.isEmpty()){hint.setText("주소 후보가 없어요. Google 지도에서 검색하거나 주소를 더 자세히 적어 주세요.");return;}
-                    if(list.size()==1){choose(list.get(0),label(list.get(0)));return;}
+                    if(list.isEmpty()){
+                        hint.setText(DestinationMatch.library(q)?"충남도서관 위치 확인 실패 · 홍성군 도청대로 577":
+                                "도로명과 건물 번호로 다시 검색해 주세요.");
+                        return;
+                    }
+                    Address first=list.get(0);
+                    if(list.size()==1 && DestinationMatch.confident(q,first.getAddressLine(0),first.getFeatureName())){
+                        choose(first,label(first));return;
+                    }
                     String[] labels=new String[list.size()];
                     for(int i=0;i<labels.length;i++)labels[i]=label(list.get(i));
                     hint.setText("목록에서 목적지를 선택해 주세요.");
@@ -298,6 +305,7 @@ public final class DirectionsActivity extends Activity {
     private String label(Address a){
         String addr=a.getAddressLine(0),n=a.getFeatureName();
         if(addr==null)addr=String.format(Locale.US,"%.5f, %.5f",a.getLatitude(),a.getLongitude());
+        if(DestinationMatch.library(query()) && !addr.contains("도서관"))return "충남도서관 · "+addr;
         return n!=null&&!addr.contains(n)?n+" · "+addr:addr;
     }
     private void external(Uri uri){
@@ -322,19 +330,36 @@ public final class DirectionsActivity extends Activity {
         if(chosen==null){search();return;}
         if(!LocationControls.enabled(this)||!LocationControls.fine(this)){location.show();return;}
         if(!WalkService.bluetooth(this)){toast("안경을 휴대폰의 미디어 오디오로 연결해 주세요.");return;}
+        // If the map point aged while searching, refresh during the confirmation.
+        if(pinEnabled() && locate.isEnabled() && !LocationAnswers.fresh(here,true))locateOnce();
         new AlertDialog.Builder(this).setTitle("안경 도보 안내 시작")
             .setMessage(label(chosen)+"\n\nOpenStreetMap 도보 경로를 사용해요. 출발지와 목적지를 경로 서버로 보내고 안내 중에만 GPS를 사용해요. 워치에는 내 위치를 기준으로 경로선을 보내요.\n\n블루투스 출력 기기를 안경으로 선택해 주세요. 도보용 보조 안내예요. 실제 보행로와 신호를 우선해 주세요.")
             .setNegativeButton("취소",null).setPositiveButton("시작",(d,i)->{
                 if(chosen==null)return;
                 try{
-                    startForegroundService(new Intent(this,WalkService.class)
-                        .putExtra("lat",chosen.getLatitude()).putExtra("lon",chosen.getLongitude()));
+                    Intent walkIntent=new Intent(this,WalkService.class)
+                            .putExtra("lat",chosen.getLatitude()).putExtra("lon",chosen.getLongitude());
+                    if(canShowPin() && precisePin && LocationAnswers.fresh(here,true))
+                        walkIntent.putExtra(WalkService.START_FIX,new Location(here));
+                    startForegroundService(walkIntent);
                     opening=tracking=true;hint.setText("위치 확인 중");
                     main.postDelayed(()->{opening=false;refresh();},1500L);
                 }catch(RuntimeException unavailable){toast("위치 권한과 GPS 설정을 확인해 주세요.");}
             }).show();
     }
     private void refresh(){
+        if(here!=null && locate.isEnabled()){
+            if(!canShowPin() || deviceLocationOff()){
+                here=null;
+                showFix(pinEnabled()?"위치 갱신 필요 · 내 위치 재시도":"");
+                renderMap();
+            }else if(precisePin && !recent && !LocationAnswers.fresh(here,true)){
+                recent=true;
+                reportPoint();
+                if(mapReady && map!=null)map.evaluateJavascript(
+                    "document.getElementById('label').textContent='최근 위치'",null);
+            }
+        }
         boolean active=WalkService.running||opening;
         if(tracking && !active)hint.setText(WalkService.status.isEmpty()?"안내를 마쳤어요.":WalkService.status);
         tracking=active;

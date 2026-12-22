@@ -77,14 +77,24 @@ final class LocationAnswers {
         Location l=new Location("destination");l.setLatitude(lat);l.setLongitude(lon);return l;
     }
     static boolean fresh(Location l,boolean precise) {
-        if(l==null||!l.hasAccuracy()||l.getAccuracy()>(precise?40:6000))return false;
+        if(l==null || !l.hasAccuracy() || !Float.isFinite(l.getAccuracy()) ||
+                l.getAccuracy()<0 || l.getAccuracy()>(precise?40:6000) ||
+                !Double.isFinite(l.getLatitude()) || Math.abs(l.getLatitude())>90 ||
+                !Double.isFinite(l.getLongitude()) || Math.abs(l.getLongitude())>180)return false;
         long age=SystemClock.elapsedRealtime()-l.getElapsedRealtimeNanos()/1000000L;
         return age>=0 && age<=(precise?15000:180000);
     }
     static Location fix(Context c,boolean precise,BooleanSupplier active) throws InterruptedException {
-        if(!active.getAsBoolean()||!LocationControls.enabled(c))return null;
+        return fix(c,precise,active,null,precise?11000L:7500L);
+    }
+    static Location walkStart(Context c,Location mapFix,BooleanSupplier active) throws InterruptedException {
+        return fix(c,true,active,mapFix,18000L);
+    }
+    private static Location fix(Context c,boolean precise,BooleanSupplier active,Location mapFix,long timeout) throws InterruptedException {
+        if(!active.getAsBoolean() || !LocationControls.enabled(c) || (precise && !LocationControls.fine(c)))return null;
         LocationManager lm=c.getSystemService(LocationManager.class);
         if(lm==null || (Build.VERSION.SDK_INT>=28&&!lm.isLocationEnabled()))return null;
+        if(mapFix!=null && fresh(mapFix,true))return mapFix;
         BlockingQueue<Location> result=new ArrayBlockingQueue<>(1);
         List<CancellationSignal> signals=new ArrayList<>();
         LocationListener receiver=new LocationListener(){
@@ -113,14 +123,14 @@ final class LocationAnswers {
                     }else lm.requestSingleUpdate(provider,receiver,Looper.getMainLooper());
                 }catch(RuntimeException unavailable){}
             }
-            long start=SystemClock.elapsedRealtime(),end=start+(precise?11000:7500);
+            long start=SystemClock.elapsedRealtime(),end=start+timeout;
             boolean retry=precise;
             while(active.getAsBoolean() && SystemClock.elapsedRealtime()<end) {
                 Location l=result.poll(250,TimeUnit.MILLISECONDS);
                 if(fresh(l,precise) && active.getAsBoolean() && LocationControls.enabled(c))return l;
                 // A one-shot provider may only return an old or imprecise fix.
                 // Listen for better samples within the original deadline.
-                if(retry && SystemClock.elapsedRealtime()-start>=2500){
+                if(retry && SystemClock.elapsedRealtime()-start>=750){
                     retry=false;
                     if(!active.getAsBoolean() || !LocationControls.enabled(c) || !LocationControls.fine(c))return null;
                     for(String provider:providers)try{
@@ -141,20 +151,26 @@ final class LocationAnswers {
         List<Address> hits=new ArrayList<>();
         if(!Geocoder.isPresent() || name==null || name.trim().isEmpty())return hits;
         Geocoder geo=new Geocoder(c,Locale.KOREA);
-        List<Address> found=null;
-        if(near!=null) {
+        boolean library=DestinationMatch.library(name);
+        String lookup=library?DestinationMatch.LIBRARY_ADDRESS:name;
+        if(near!=null){
             double lat=near.getLatitude(),lon=near.getLongitude();
-            found=geo.getFromLocationName(name,5,Math.max(-90,lat-.35),Math.max(-180,lon-.5),
-                    Math.min(90,lat+.35),Math.min(180,lon+.5));
+            collect(name,hits,geo.getFromLocationName(lookup,5,Math.max(-90,lat-.35),Math.max(-180,lon-.5),
+                    Math.min(90,lat+.35),Math.min(180,lon+.5)));
         }
-        if(found==null||found.isEmpty())found=geo.getFromLocationName(name,5);
+        if(hits.isEmpty())collect(name,hits,geo.getFromLocationName(lookup,5));
+        if(library && hits.isEmpty())collect(name,hits,geo.getFromLocationName("충남도서관",5));
+        if(near!=null)hits.sort(Comparator.comparingDouble(a->near.distanceTo(point(a.getLatitude(),a.getLongitude()))));
+        return hits;
+    }
+    private static void collect(String name,List<Address> hits,List<Address> found){
         if(found!=null)for(Address a:found)if(a!=null && a.hasLatitude() && a.hasLongitude()){
+            if(!DestinationMatch.accepts(name,a.getAddressLine(0),a.getFeatureName(),a.getCountryName(),
+                    a.getAdminArea(),a.getSubAdminArea(),a.getLocality(),a.getSubLocality()))continue;
             boolean duplicate=false;
             for(Address other:hits)if(meters(a,other)<20)duplicate=true;
             if(!duplicate)hits.add(a);
         }
-        if(near!=null)hits.sort(Comparator.comparingDouble(a->near.distanceTo(point(a.getLatitude(),a.getLongitude()))));
-        return hits;
     }
     static String weatherUrl(double lat,double lon) {
         return String.format(Locale.US,"https://api.open-meteo.com/v1/forecast?latitude=%.2f&longitude=%.2f",lat,lon)
@@ -176,20 +192,29 @@ final class LocationAnswers {
                 Math.round(daily.getJSONArray("temperature_2m_max").getDouble(index))+"도. 최대 강수 확률은 "+
                 daily.getJSONArray("precipitation_probability_max").getInt(index)+"퍼센트야.";
     }
+    static final class RouteFailure extends IOException {
+        RouteFailure(String reason){super(reason);}
+    }
     private static long lastRoute=-2000;
     static WalkRoute route(Location here,Location to) throws Exception {
         synchronized(LocationAnswers.class){
             long now=SystemClock.elapsedRealtime();
-            if(now-lastRoute<1100)throw new IOException();
+            if(now-lastRoute<1100)throw new RouteFailure("잠시 후 다시 경로를 검색해 줘.");
             lastRoute=now;
         }
         // FOSSGIS chooses the walking profile by server prefix. The v1 path parameter is fixed.
         String url=String.format(Locale.US,"https://routing.openstreetmap.de/routed-foot/route/v1/driving/%.5f,%.5f;%.5f,%.5f?steps=true&overview=false&geometries=geojson&alternatives=false",
             here.getLongitude(),here.getLatitude(),to.getLongitude(),to.getLatitude());
-        JSONObject json=fetch(url);
-        if(!"Ok".equals(json.optString("code")))throw new IOException();
+        JSONObject json;
+        try { json=fetch(url); }
+        catch(SocketTimeoutException timeout){throw new RouteFailure("도보 경로 서버 응답이 늦어. 잠시 후 다시 시도해 줘.");}
+        catch(IOException error){throw new RouteFailure("경로 서버에서 응답을 받지 못했어. 인터넷 연결을 확인해 줘.");}
+        if(!"Ok".equals(json.optString("code")))throw new RouteFailure("연결되는 도보 경로가 없어. 다른 입구를 선택해 줘.");
         JSONArray via=json.getJSONArray("waypoints");
-        if(via.getJSONObject(0).getDouble("distance")>50||via.getJSONObject(1).getDouble("distance")>70)throw new IOException();
+        if(via.getJSONObject(0).getDouble("distance")>50)
+            throw new RouteFailure("출발지 근처에 연결되는 보행로가 없어. 내 위치를 다시 확인해 줘.");
+        if(via.getJSONObject(1).getDouble("distance")>70)
+            throw new RouteFailure("목적지가 보행로에서 멀어. 건물 입구를 목적지로 선택해 줘.");
         JSONObject route=json.getJSONArray("routes").getJSONObject(0);
         WalkRoute path=new WalkRoute(route.getDouble("duration"));
         JSONArray steps=route.getJSONArray("legs").getJSONObject(0).getJSONArray("steps");
