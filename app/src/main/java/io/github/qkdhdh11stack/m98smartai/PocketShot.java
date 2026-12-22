@@ -12,6 +12,21 @@ final class PocketShot {
     static final long COPY_LIMIT_MS = 3_000L + WIFI_SEARCH_MS + 6_000L;
     static final long DECISION_LIMIT_MS = CAPTURE_LIMIT_MS + COPY_LIMIT_MS + 1_500L;
 
+    static final String NO_RESPONSE="촬영 응답 없음";
+    static final String NO_COMPLETION="촬영 완료 신호 없음";
+    static final String PARTIAL="사진 수신 미완료";
+    static final String UNCONFIRMED="촬영 확인 신호 부족";
+
+    static String failureSpeech(String status,boolean mismatch){
+        if(mismatch)return "방금 찍은 사진인지 확인할 수 없어.";
+        if(status.startsWith(NO_RESPONSE))return "앞버튼 신호는 받았지만 안경에서 촬영 응답이 오지 않았어.";
+        if(status.startsWith(NO_COMPLETION))return "안경에서 촬영 완료 신호가 오지 않았어.";
+        if(status.startsWith(PARTIAL))return "사진 데이터가 일부만 도착해서 촬영을 확인할 수 없어.";
+        if(status.startsWith(UNCONFIRMED))return "방금 찍은 사진인지 확인할 수 없어.";
+        if(status.contains("Wi-Fi"))return "안경 와이파이로 사진을 가져오지 못했어.";
+        return "사진 원본을 받지 못했어.";
+    }
+
     static final String PROMPT = "방금 찍은 사진에서 가장 중요한 대상이 무엇인지 한 문장으로 설명해 줘. 확실하지 않으면 추측하지 마.";
     static PocketShot forCapture() {
         PocketShot shot = new PocketShot();

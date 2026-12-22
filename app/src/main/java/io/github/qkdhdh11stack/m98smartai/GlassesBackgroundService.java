@@ -608,6 +608,7 @@ public final class GlassesBackgroundService extends Service implements PocketSes
                 return;
             }
             if (!PHOTO.equals(source) || value.length < 5) return;
+            if(pocket!=null && armed() && value[0]==0x52 && value[1]==0x58)transfer.photoPacket();
             BleJpegAssembler.Result image = assembler.accept(value);
             if (image == null || !OriginalPhoto.complete(image.jpeg)) return;
             if (pocket == null || !armed()) return;

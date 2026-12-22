@@ -703,7 +703,7 @@ final class PocketSession {
         } else if (result == PocketShot.Result.MISSING) {
             photoTurn.cancel();
             photoTurn = null;
-            speak(photoMismatch ? "방금 찍은 사진인지 확인할 수 없어." : "사진 원본을 받지 못했어.");
+            speak(PocketShot.failureSpeech(photoTransfer,photoMismatch));
         }
     }
 

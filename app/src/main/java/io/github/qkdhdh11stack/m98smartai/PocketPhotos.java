@@ -20,6 +20,9 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
     private final PowerManager.WakeLock cpu;
     private final EyevueWifiImporter importer;
     private boolean opened, requested, acknowledged, nameSeen, previewPending;
+    private int packets;
+    private long lastPacketAt;
+    private byte[] pendingOriginal;
     private long openedAt, requestedAt;
     private boolean allowSetup;
     private String approved, owner;
@@ -82,9 +85,27 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         shot.requireWritten();
         shot.shutter(now);
         cpu.acquire(PocketShot.CAPTURE_LIMIT_MS + 1500L);
-        timer.postDelayed(() -> {
-            if (id == token && shot != null && shot.waitingForCompletion()) defer("촬영 완료 신호 없음");
-        },PocketShot.CAPTURE_LIMIT_MS);
+        timer.postDelayed(()->checkCompletion(id,true),PocketShot.CAPTURE_LIMIT_MS);
+    }
+
+    void photoPacket(){
+        if(shot==null || !shot.waitingForCompletion())return;
+        packets++;
+        lastPacketAt=SystemClock.elapsedRealtime();
+    }
+
+    private void checkCompletion(int id,boolean allowTail){
+        if(id!=token || shot==null || !shot.waitingForCompletion())return;
+        // If the JPEG just arrived, let the pending preview grace timer finish.
+        // Do not re-open the shutter or start Wi-Fi on a partial frame.
+        if(allowTail && (previewPending || (packets>0 &&
+                SystemClock.elapsedRealtime()-lastPacketAt<=FastCapture.PREVIEW_GRACE_MS))){
+            timer.postDelayed(()->checkCompletion(id,false),FastCapture.PREVIEW_GRACE_MS+100L);
+            return;
+        }
+        String cause=pendingOriginal!=null?PocketShot.UNCONFIRMED:
+                packets>0?PocketShot.PARTIAL:acknowledged?PocketShot.NO_COMPLETION:PocketShot.NO_RESPONSE;
+        defer(cause+"\n촬영 응답 "+(acknowledged?"있음":"없음")+" · 사진 조각 "+packets+"개");
     }
 
     private boolean unlocked() {
@@ -98,6 +119,7 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         acknowledged = true;
         // An ACK only accepts the shutter request. Do not switch radios here.
         shot.acknowledge();
+        if(pendingOriginal!=null && host.descriptionRequested())deliver(pendingOriginal,null,true);
     }
     void previewComplete() {
         if (shot == null || !shot.waitingForCompletion() || previewPending) return;
@@ -180,9 +202,9 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         importer.begin(approved,previous,shot);
     }
     void bleOriginal(byte[] jpeg) {
-        if (shot != null && acknowledged && OriginalPhoto.complete(jpeg)) {
-            deliver(jpeg,null,true);
-        }
+        if(shot==null || !host.descriptionRequested() || !OriginalPhoto.complete(jpeg))return;
+        if(acknowledged)deliver(jpeg,null,true);
+        else if(pendingOriginal==null)pendingOriginal=jpeg;
     }
     @Override public void status(String message) {}
     @Override public void idleLinkLost() {}
@@ -232,6 +254,9 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         timer.removeCallbacksAndMessages(null);
         if (shot != null) shot.stop();
         shot = null;
+        pendingOriginal=null;
+        packets=0;
+        lastPacketAt=0;
         releaseLink();
         requested = acknowledged = nameSeen = previewPending = false;
         if (cpu.isHeld()) cpu.release();
