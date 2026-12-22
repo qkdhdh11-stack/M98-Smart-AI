@@ -4,8 +4,16 @@ package io.github.qkdhdh11stack.m98smartai;
 final class RearTurn {
     final String source, translation;
     final boolean local;
+    final String recognition;
+    RearTurn via(String path){
+        return new RearTurn(source,translation,local,path);
+    }
 
     private RearTurn(String source,String translation,boolean local) {
+        this(source,translation,local,local?"휴대폰":"온라인");
+    }
+    private RearTurn(String source,String translation,boolean local,String path){
+        this.recognition=path;
         this.source=source;
         this.translation=translation;
         this.local=local;
@@ -26,7 +34,7 @@ final class RearTurn {
         if(code!=null)code=code.trim().toLowerCase(java.util.Locale.ROOT).split("[-_]",2)[0];
         if("ko".equals(code)) {
             if(!korean(text) || (!ko.isEmpty() && !ko.equals(text)))return quiet();
-            return question(text);
+            return new RearTurn(text,"",local);
         }
         if(code==null || !code.matches("[a-z]{2,3}") || "und".equals(code)
                 || !korean(ko) || ko.equals(text))return quiet();

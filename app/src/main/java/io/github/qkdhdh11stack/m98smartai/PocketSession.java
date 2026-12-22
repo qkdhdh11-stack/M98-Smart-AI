@@ -37,6 +37,29 @@ final class PocketSession {
     private GeminiClient client;
     private ToneGenerator cue;
     private VoiceEndpointDetector endpoint;
+    private ShortRecognition.Preview preview;
+    private boolean attemptedPreview;
+    private void discardPreview(){
+        if(preview!=null)preview.cancel();
+        preview=null;
+    }
+    private void previewQuestion(int count,VoiceEndpointDetector.Window window){
+        if(!rearInput || tapTranslation || window==null || !window.speech)return;
+        if(preview!=null && !preview.matches(count,window.quietMs,window.possibleOnset))discardPreview();
+        if(attemptedPreview || !ShortRecognition.Preview.eligible(count,window.quietMs,window.possibleOnset))return;
+        attemptedPreview=true;
+        List<byte[]> buffered=input.snapshot();
+        if(buffered.size()<count)return;
+        final List<byte[]> frames=buffered.subList(0,count);
+        preview=ShortRecognition.Preview.start(count,()->{
+            if(Travel.local(context) || Thread.currentThread().isInterrupted())return null;
+            OpusPcmDecoder.Result decoded=OpusPcmDecoder.withPlaybackGain(OpusPcmDecoder.decode(frames),2f);
+            synchronized(OfflineVoice.class){
+                if(Thread.currentThread().isInterrupted())return null;
+                return OfflineVoice.detect(context,decoded);
+            }
+        });
+    }
     private volatile int generation;
     private volatile boolean closed;
     private boolean commanded, wakeOnly, checking, finalCheck;
@@ -236,6 +259,7 @@ final class PocketSession {
 
     private void begin(boolean next, boolean nativeStream, String trigger, boolean manual, boolean rear) {
         if (closed || phase != IDLE || !enabled(context)) return;
+        discardPreview();attemptedPreview=false;
         rearInput=rear;
         wakeOnly = next;
         triggerLabel=trigger;
@@ -375,7 +399,7 @@ final class PocketSession {
 
     private void onSpeechStarted() {
         final int turn = generation;
-        final boolean foreign = hearingForeign != null;
+        final boolean foreign = hearingForeign != null || (rearInput && !tapTranslation);
         work.execute(() -> {
             if (valid(turn)) Travel.prepareVoice(context,foreign);
         });
@@ -409,6 +433,7 @@ final class PocketSession {
                     return;
                 }
                 if (!started && endpoint.hasHeardSpeech()) onSpeechStarted();
+                if(endpoint.hasHeardSpeech())previewQuestion(count,measured);
                 ui.postDelayed(() -> poll(token), endpoint.nextPollMs());
             });
         });
@@ -430,6 +455,7 @@ final class PocketSession {
         phase = THINKING;
         state("음성 확인 중");
         final boolean rear=rearInput, translateOnly=tapTranslation;
+        final ShortRecognition.Preview early=preview;
         final String foreign=hearingForeign;
         hearingForeign=null;
         limit(token, 56000L);
@@ -465,7 +491,11 @@ final class PocketSession {
                     return;
                 }
                 if(rear){
-                    RearTurn result=Travel.rear(context,activeClient,a,()->valid(token));
+                    boolean same=early!=null && early.matches(clip.size(),measured.quietMs,measured.possibleOnset);
+                    if(early!=null && !same)early.cancel();
+                    RearTurn result;
+                    try{result=Travel.rear(context,activeClient,a,()->valid(token),same?early:null,!translateOnly);}
+                    finally{if(early!=null)early.cancel();}
                     ui.post(()->{
                         if(!valid(token))return;
                         if(result.source.isEmpty()){inputFailed("질문이나 상대방의 말을 알아듣지 못했어.");return;}
@@ -476,6 +506,7 @@ final class PocketSession {
                                 idle("터치 통역 · 한국어 감지");
                                 return;
                             }
+                            timing.recognition(result.recognition);
                             handle(result.source,captureEnd,measured.quietMs);
                             return;
                         }
@@ -758,6 +789,7 @@ final class PocketSession {
     }
 
     private void clear(boolean sendStop) {
+        discardPreview();
         timing.cancel();
         waitingForPhotoPlayback = false;
         hearingForeign=null;

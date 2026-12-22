@@ -201,26 +201,63 @@ final class Travel {
 
     static RearTurn rear(Context c,GeminiClient client,OpusPcmDecoder.Result audio,
                          java.util.function.BooleanSupplier current)throws Exception{
+        return rear(c,client,audio,current,null,true);
+    }
+    static RearTurn rear(Context c,GeminiClient client,OpusPcmDecoder.Result audio,
+                         java.util.function.BooleanSupplier current,ShortRecognition.Preview preview,boolean quickAllowed)throws Exception{
         if(!current.getAsBoolean())return RearTurn.quiet();
-        String preferred=PocketMode.prefs(c).getString(PocketMode.WATCH_LANG,"zh");
+        String[] detected=null;
+        String source="휴대폰";
         if(!local(c) && client.hasKey()){
-            try {
-                String hint=WatchLanguages.label(preferred);
-                RearTurn heard=GeminiAudioTranscriber.rear(client,audio,hint==null?"외국어":hint);
+            String preferred=PocketMode.prefs(c).getString(PocketMode.WATCH_LANG,"zh");
+            String label=WatchLanguages.label(preferred);
+            String hint=label==null?"외국어":label;
+            long durationMs=audio.pcm.length*1000L/(2L*audio.sampleRate*audio.channelCount);
+            RearTurn heard=null;
+            if(quickAllowed && durationMs<=6000){
+                String[] early=preview==null?null:preview.ready();
+                if(early!=null && "ko".equals(early[0]) && OfflineQuickAnswer.shortQuestion(early[1]))
+                    return RearTurn.identified("ko",early[1],"",true).via("휴대폰 · 미리 인식");
+                ShortRecognition.Result result=ShortRecognition.run(
+                        ()->GeminiAudioTranscriber.rear(client,audio,hint),
+                        ()->preview==null?OfflineVoice.detect(c,audio):preview.result(),
+                        current,preview==null?ShortRecognition.DELAY_MS:0);
                 if(!current.getAsBoolean())return RearTurn.quiet();
-                if(heard.translated())return heard;
-                if(!heard.source.isEmpty())return RearTurn.question(checkClock(c,audio,heard.source));
-                // A successful but empty response is not a network failure. Recheck
-                // this same clip locally without opening a second microphone session.
-            } catch(Exception failed) {
-                if(current.getAsBoolean())weak();
+                if(result.failure)weak();
+                heard=result.online;
+                detected=result.detected;
+                if(heard==null && result.quick() && !result.failure)
+                    source=preview==null?"휴대폰 빠른 인식":"휴대폰 · 미리 인식";
+                else source="온라인 후 휴대폰";
+            }else{
+                try{heard=GeminiAudioTranscriber.rear(client,audio,hint);}
+                catch(Exception failed){if(current.getAsBoolean())weak();}
+                source="온라인 후 휴대폰";
+            }
+            if(!current.getAsBoolean())return RearTurn.quiet();
+            if(heard!=null && heard.translated())return heard;
+            if(heard!=null && !heard.source.isEmpty()){
+                if(!OfflineQuickAnswer.timerRequest(WakePhrase.parse(heard.source).command))return heard;
+                if(detected!=null){
+                    if("ko".equals(detected[0]) && OfflineQuickAnswer.clockQuestion(detected[1]))
+                        return RearTurn.identified("ko",detected[1],"",true).via("휴대폰 시각 재확인");
+                    return heard;
+                }
+                String checked=checkClock(c,audio,heard.source);
+                return RearTurn.question(checked).via("온라인 · 타이머 확인");
             }
         }
         if(!current.getAsBoolean())return RearTurn.quiet();
-        String[] detected=OfflineVoice.detect(c,audio);
+        if(preview!=null){
+            // A partial recording must never become an action, watch message or translation.
+            String[] early=detected!=null?detected:preview.result();
+            detected=early!=null && "ko".equals(early[0]) && OfflineQuickAnswer.shortQuestion(early[1])?early:null;
+        }
+        if(!current.getAsBoolean())return RearTurn.quiet();
+        if(detected==null)detected=OfflineVoice.detect(c,audio);
         String lang=detected[0], text=detected[1];
         if(text.isEmpty() || !current.getAsBoolean())return RearTurn.quiet();
-        if("ko".equals(lang))return RearTurn.identified(lang,text,"",true);
+        if("ko".equals(lang))return RearTurn.identified(lang,text,"",true).via(source);
         for(String code:WatchLanguages.CODES){
             if(!TravelPolicy.language(code).equals(lang))continue;
             Text result=translate(c,client,text,code,"ko",true,current);

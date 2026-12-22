@@ -7,7 +7,8 @@ final class ReplyTiming {
     private long capture, recognized, ready;
     private int quiet;
     private boolean pending, local;
-    private String last="";
+    private String last="", recognition="";
+    void recognition(String path){recognition=path;}
 
     void prepare(long end, int silence, long heard, long answer, boolean onPhone) {
         pending=end>=0 && silence>=0 && end<=heard && heard<=answer;
@@ -19,7 +20,7 @@ final class ReplyTiming {
         local=onPhone;
     }
 
-    void cancel() { pending=false; }
+    void cancel() { pending=false; recognition=""; }
 
     void started(long at) {
         if (!pending || at<ready) return;
@@ -28,6 +29,8 @@ final class ReplyTiming {
                 "말끝부터 재생 시작까지 약 %.2f초\n말끝 대기 %.2f초 · 음성 인식 %.2f초\n답변 준비 %.2f초 (%s) · 음성 준비 %.2f초",
                 (at-capture+quiet)/1000.0, quiet/1000.0, (recognized-capture)/1000.0,
                 (ready-recognized)/1000.0, local?"휴대폰":"온라인", (at-ready)/1000.0);
+        if(!recognition.isEmpty())last+="\n음성 인식 방식 · "+recognition;
+        recognition="";
     }
 
     String summary() { return last; }

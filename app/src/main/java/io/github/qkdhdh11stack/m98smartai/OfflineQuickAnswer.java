@@ -85,6 +85,13 @@ final class OfflineQuickAnswer {
         }
     }
 
+    static boolean shortQuestion(String spoken){
+        if(spoken==null || spoken.length()>100)return false;
+        String clean=compact(spoken);
+        return clockQuestion(spoken) || DATE.matcher(clean).matches() ||
+                CLOCK_AND_DAY.matcher(clean).matches() || count(spoken)!=null;
+    }
+
     static String answer(String spoken, int glassesBattery) {
         if (spoken == null) return null;
         String sequence=count(spoken);
