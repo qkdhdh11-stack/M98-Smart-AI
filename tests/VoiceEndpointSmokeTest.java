@@ -149,14 +149,51 @@ public final class VoiceEndpointSmokeTest {
             int frames=ms/20;
             int from=Math.max(0,frames-d.windowFrames());
             byte[] tail=java.util.Arrays.copyOfRange(pcm,from*rate/25,frames*rate/25);
-            VoiceEndpointDetector.Window w=VoiceEndpointDetector.analyze(tail,rate,1,d.windowFrames()*20,from*20);
+            VoiceEndpointDetector.Window w=VoiceEndpointDetector.analyze(tail,rate,1,d.windowFrames()*20,from*20,true);
             if(d.sampleClip(w,frames,frames+lag/20)){stop=ms;break;}
         }
         check(stop>=lastEnd+1700 && stop<=lastEnd+2450,
                 "touch gap="+gap+" rate="+rate+" lag="+lag+" stop="+stop+" last="+lastEnd);
     }
 
+    // A steady harmonic alone used to keep the microphone open to 25 s.
+    // Continue across a 1.6 s pause, including a quieter final number.
+    private static void motor(int rate,int hz,int level,int lag,boolean speak){
+        VoiceEndpointDetector d=VoiceEndpointDetector.touchInterpretation();
+        int stop=-1;
+        byte[] pcm=new byte[rate*16];
+        Random noise=new Random(711);
+        for(int i=0;i<pcm.length/2;i++){
+            double t=i/(double)rate, b=2*Math.PI*hz*t;
+            double v=16*noise.nextGaussian()+level*(Math.sin(b)+.55*Math.sin(2*b)+.25*Math.sin(3*b));
+            if(speak && ((t>=.7 && t<2.7) || (t>=4.3 && t<4.95))){
+                double a=2*Math.PI*(180*t+7*t*t);
+                v+=(t<3?1300:450)*(Math.sin(a)+.4*Math.sin(2*a)+.3*Math.sin(3*a));
+            }
+            pcm[2*i]=(byte)(int)v;
+            pcm[2*i+1]=(byte)((int)v>>8);
+        }
+        for(int ms=480;ms<7990;ms+=d.nextPollMs()+lag){
+            int frames=ms/20,from=Math.max(0,frames-d.windowFrames());
+            byte[] tail=java.util.Arrays.copyOfRange(pcm,from*rate/25,frames*rate/25);
+            byte[] original=tail.clone();
+            VoiceEndpointDetector.Window w=VoiceEndpointDetector.analyze(
+                    tail,rate,1,d.windowFrames()*20,from*20,true);
+            check(java.util.Arrays.equals(original,tail),"touch must not alter samples");
+            if(d.sampleClip(w,frames,frames+lag/20)){stop=ms;break;}
+        }
+        String test="motor "+hz+" level="+level+" rate="+rate+" lag="+lag+" stop="+stop;
+        if(speak)check(stop>=6650 && stop<=7600,test);
+        else check(!d.hasHeardSpeech() && stop<0,"motor alone "+test);
+    }
+
     private static void touchTiming(){
+        for(int rate:new int[]{16000,48000})
+            for(int hz:new int[]{100,120,147})
+                for(int level:new int[]{120,220})
+                    for(int lag:new int[]{0,140})
+                        for(boolean speak:new boolean[]{false,true})motor(rate,hz,level,lag,speak);
+        System.out.println("48 touch checks with steady motors and quieter second phrases passed");
         for(int rate:new int[]{16000,48000})
             for(int pause:new int[]{1000,1250,1450,1600})
                 for(int lag:new int[]{0,80,140})touchPause(rate,pause,lag);

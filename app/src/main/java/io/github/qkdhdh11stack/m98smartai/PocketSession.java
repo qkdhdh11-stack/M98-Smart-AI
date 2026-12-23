@@ -374,7 +374,7 @@ final class PocketSession {
         List<byte[]> tail = input.recentFrames(45);
         if (tail.isEmpty()) { inputFailed("안경 음성 신호 없음"); return; }
         work.execute(() -> {
-            VoiceEndpointDetector.Window last = measure(tail,800,Math.max(0,framesAtDeadline-tail.size())*20,false);
+            VoiceEndpointDetector.Window last = measure(tail,800,Math.max(0,framesAtDeadline-tail.size())*20,false,false);
             ui.post(() -> {
                 if (!listening(token) || !finalCheck) return;
                 finalCheck = false;
@@ -392,11 +392,11 @@ final class PocketSession {
         },400L);
     }
 
-    private static VoiceEndpointDetector.Window measure(List<byte[]> frames, int tail, int offsetMs,boolean boost) {
+    private static VoiceEndpointDetector.Window measure(List<byte[]> frames, int tail, int offsetMs,boolean boost,boolean touch) {
         try {
             OpusPcmDecoder.Result a = OpusPcmDecoder.decode(frames);
             if(boost)a=OpusPcmDecoder.withPlaybackGain(a,2f);
-            return VoiceEndpointDetector.analyze(a.pcm, a.sampleRate, a.channelCount, tail, offsetMs);
+            return VoiceEndpointDetector.analyze(a.pcm, a.sampleRate, a.channelCount, tail, offsetMs,touch);
         } catch (Exception failure) { return null; }
     }
 
@@ -424,9 +424,9 @@ final class PocketSession {
         int windowFrames=endpoint.windowFrames();
         List<byte[]> tail = input.recentFrames(windowFrames);
         checking = true;
-        final boolean boost=rearInput;
+        final boolean boost=rearInput,touch=tapTranslation;
         work.execute(() -> {
-            VoiceEndpointDetector.Window measured = measure(tail, windowFrames*20, (count-tail.size())*20,boost);
+            VoiceEndpointDetector.Window measured = measure(tail, windowFrames*20, (count-tail.size())*20,boost,touch);
             ui.post(() -> {
                 if (!listening(token)) return;
                 checking = false;
@@ -434,7 +434,8 @@ final class PocketSession {
                 boolean started = endpoint.hasHeardSpeech();
                 if (endpoint.sampleClip(measured,count,input.acceptedCount())) {
                     finishInput(false,tapTranslation ? String.format(java.util.Locale.KOREA,
-                            "말끝 감지 · 무음 약 %.2f초",measured.quietMs/1000.0) : "말끝 감지");
+                            measured.steadyTail?"말끝 감지 · 일정한 배경음 %.2f초":"말끝 감지 · 무음 약 %.2f초",
+                            measured.quietMs/1000.0) : "말끝 감지");
                     return;
                 }
                 if (!started && endpoint.hasHeardSpeech()) onSpeechStarted();

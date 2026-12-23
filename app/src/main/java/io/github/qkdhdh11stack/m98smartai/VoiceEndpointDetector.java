@@ -102,7 +102,12 @@ final class VoiceEndpointDetector {
     static final class Window {
         final boolean speech, possibleOnset;
         final int quietMs;
+        final boolean steadyTail;
         Window(boolean speech,int quietMs,boolean possibleOnset) {
+            this(speech,quietMs,possibleOnset,false);
+        }
+        Window(boolean speech,int quietMs,boolean possibleOnset,boolean steadyTail) {
+            this.steadyTail=steadyTail;
             this.speech=speech;this.quietMs=quietMs;this.possibleOnset=possibleOnset;
         }
     }
@@ -153,6 +158,10 @@ final class VoiceEndpointDetector {
 
     // Offset is relative to this question, not to the current rolling window.
     static Window analyze(byte[] pcm, int rate, int channels, int tailMs, int offsetMs) {
+        return analyze(pcm,rate,channels,tailMs,offsetMs,false);
+    }
+
+    static Window analyze(byte[] pcm,int rate,int channels,int tailMs,int offsetMs,boolean touch) {
         if (pcm == null || rate < 8000 || rate > 96000 || channels < 1 || channels > 2 ||
                 pcm.length % (2 * channels) != 0) return null;
         int stride = 2 * channels;
@@ -178,6 +187,10 @@ final class VoiceEndpointDetector {
             x2=x1;x1=value;y2=y1;y1=filtered;
             x[i]=filtered;
         }
+        // A fan or motor can pass the short pitch test on every poll. Exclude
+        // only a repeating tail from touch endpoint decisions, keeping the
+        // complete unmodified recording for recognition and translation.
+        int stableStart=touch ? steadyTailStart(x) : samples;
         int cueEnd=(CUE_MS-offsetMs)*8-(int)((long)start*8000/rate);
         int mask=0;
         boolean onset=false;
@@ -185,17 +198,52 @@ final class VoiceEndpointDetector {
         // Walk backwards to find the last confirmed speech, keeping the same 4-of-6
         // decision as the original forward scan. One 8 kHz hop is 10 ms.
         int last=(samples-256)/80*80;
-        for(int i=last;i>=0;i-=80){
+        for(int i=Math.min(last,stableStart-80);i>=0;i-=80){
             mask=((mask<<1)|(voiced(x,i,shape,i<cueEnd)?1:0))&63;
             if(i>=last-4*80 && Integer.bitCount(mask)>=2)onset=true;
             if(Integer.bitCount(mask)>=4){
                 int newest=i+(31-Integer.numberOfLeadingZeros(mask))*80;
                 int end=newest+256;
                 if(samples-end>=500*8)end=protectConsonants(x,end);
-                return new Window(true,(samples-end)/8,onset);
+                return new Window(true,(samples-end)/8,onset,stableStart<samples);
             }
         }
-        return new Window(false,samples/8,onset);
+        return new Window(false,samples/8,onset,stableStart<samples);
+    }
+
+    // At 8 kHz, compare repeated waveforms 60–75 ms apart, well
+    // beyond a single pitch period. Require one lag to fit every 40 ms
+    // slice of a 400 ms tail. Any change of pitch or level (including
+    // a quiet second phrase) stops the exclusion. Inspect recent audio first.
+    private static int steadyTailStart(double[] x) {
+        int n=x.length;
+        if(n<3200)return n;
+        int best=0;
+        double min=Double.MAX_VALUE;
+        for(int lag=480;lag<=600;lag++){
+            double diff=0;
+            for(int i=n-640;i<n;i+=2){
+                double d=x[i]-x[i-lag];
+                diff+=d*d;
+            }
+            if(diff<min){min=diff;best=lag;}
+        }
+        int start=n;
+        while(start>best){
+            int first=start-best<480?best:start-320;
+            double power=0,error=0;
+            for(int i=first;i<start;i++){
+                double a=x[i],b=x[i-best],d=a-b;
+                power+=a*a+b*b;
+                error+=d*d;
+            }
+            if(power<2.0*(start-first)*55*55 || error>power*.09)break;
+            start=first;
+        }
+        // A uniform window must not create an initial syllable from the
+        // reference samples. Keep a margin when speech precedes the hum.
+        if(start==best)return 0;
+        return n-start>=3200 ? start : n;
     }
 
     // A final unvoiced sound (e.g. s or f) has energy but little pitch. Extend the
