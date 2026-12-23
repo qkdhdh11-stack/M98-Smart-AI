@@ -4,7 +4,7 @@ package io.github.qkdhdh11stack.m98smartai;
 final class WakePhrase {
     static final String DISPLAY = "헤이 엘리스";
     private static final java.util.regex.Pattern PREFIX = java.util.regex.Pattern.compile(
-            "헤이\\s*[!！,.，。]?\\s*[엘앨]리스(?:[!！,.，。?？…\\s]+|$)");
+            "(?:헤이|(?i:hey))\\s*[!！,.，。]?\\s*(?:[엘앨]리스|(?i:alice))(?:[!！,.，。?？…\\s]+|$)");
 
     static final class Result {
         final boolean invoked;

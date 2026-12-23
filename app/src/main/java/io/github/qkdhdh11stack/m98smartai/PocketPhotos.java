@@ -106,7 +106,8 @@ final class PocketPhotos implements EyevueWifiImporter.Listener {
         }
         if(previewOnly){
             String reason=packets>0?PocketShot.PARTIAL:PocketShot.NO_PREVIEW;
-            defer(reason+"\n촬영 응답 "+(acknowledged?"있음":"없음")+" · 사진 조각 "+packets+"개");
+            defer(reason+"\n촬영 응답 "+(acknowledged?"있음":"없음")+" · 사진 조각 "+packets+"개"
+                    +"\n사진 채널 "+(host.photoReady()?"연결됨":"등록 실패"));
             return;
         }
         String cause=pendingOriginal!=null?PocketShot.UNCONFIRMED:

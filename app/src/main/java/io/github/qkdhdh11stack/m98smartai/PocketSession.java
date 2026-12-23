@@ -44,9 +44,9 @@ final class PocketSession {
         preview=null;
     }
     private void previewQuestion(int count,VoiceEndpointDetector.Window window){
-        if(!rearInput || tapTranslation || window==null || !window.speech)return;
+        if(!rearInput || tapTranslation || window==null)return;
         if(preview!=null && !preview.matches(count,window.quietMs,window.possibleOnset))discardPreview();
-        if(attemptedPreview || !ShortRecognition.Preview.eligible(count,window.quietMs,window.possibleOnset))return;
+        if(!window.speech || attemptedPreview || !ShortRecognition.Preview.eligible(count,window.quietMs,window.possibleOnset))return;
         attemptedPreview=true;
         List<byte[]> buffered=input.snapshot();
         if(buffered.size()<count)return;
@@ -159,7 +159,7 @@ final class PocketSession {
                     state("앞버튼 · 안경 촬영");
                     break;
                 }
-                describeCapture(time, PocketShot.PROMPT, true);
+                describeCapture(time, PocketShot.PROMPT, true, false);
                 break;
             case LISTEN:
                 begin(false,false,"뒷버튼",true,true);
@@ -221,6 +221,13 @@ final class PocketSession {
     void replyControl(byte[] packet) {
         if(closed)return;
         if(phase==SPEAKING){ signals.control(packet); return; }
+        // In a crowd the next voice may overlap the end. Accept only a separate
+        // tap during the same opted-in translation, never start a second turn.
+        if(phase==HEARING && tapTranslation && enabled(context) && input.acceptedCount()>=50
+                && keys.finishTap(packet,now(),PocketMode.tapEnabled(context))){
+            finishInput(false,"터치로 듣기 완료");
+            return;
+        }
         if(phase!=IDLE || !GlassesControls.fcCandidate(packet) || !enabled(context) ||
                 !bluetoothAudio() || keys.interpretationTap(packet,now(),PocketMode.tapEnabled(context),
                 true)!=PocketControls.Step.INTERPRET)return;
@@ -392,17 +399,17 @@ final class PocketSession {
         },400L);
     }
 
-    private static VoiceEndpointDetector.Window measure(List<byte[]> frames, int tail, int offsetMs,boolean boost,boolean touch) {
+    private static VoiceEndpointDetector.Window measure(List<byte[]> frames, int tail, int offsetMs,boolean boost,boolean filterHum) {
         try {
             OpusPcmDecoder.Result a = OpusPcmDecoder.decode(frames);
             if(boost)a=OpusPcmDecoder.withPlaybackGain(a,2f);
-            return VoiceEndpointDetector.analyze(a.pcm, a.sampleRate, a.channelCount, tail, offsetMs,touch);
+            return VoiceEndpointDetector.analyze(a.pcm, a.sampleRate, a.channelCount, tail, offsetMs,filterHum);
         } catch (Exception failure) { return null; }
     }
 
     private void onSpeechStarted() {
         final int turn = generation;
-        final boolean foreign = hearingForeign != null || (rearInput && !tapTranslation);
+        final boolean foreign = hearingForeign != null || rearInput;
         work.execute(() -> {
             if (valid(turn)) Travel.prepareVoice(context,foreign);
         });
@@ -424,9 +431,9 @@ final class PocketSession {
         int windowFrames=endpoint.windowFrames();
         List<byte[]> tail = input.recentFrames(windowFrames);
         checking = true;
-        final boolean boost=rearInput,touch=tapTranslation;
+        final boolean boost=rearInput;
         work.execute(() -> {
-            VoiceEndpointDetector.Window measured = measure(tail, windowFrames*20, (count-tail.size())*20,boost,touch);
+            VoiceEndpointDetector.Window measured = measure(tail, windowFrames*20, (count-tail.size())*20,boost,true);
             ui.post(() -> {
                 if (!listening(token)) return;
                 checking = false;
@@ -516,7 +523,7 @@ final class PocketSession {
                     });
                     return;
                 }
-                if(rear){
+                {
                     boolean same=early!=null && early.matches(clip.size(),measured.quietMs,measured.possibleOnset);
                     if(early!=null && !same)early.cancel();
                     RearTurn result;
@@ -529,12 +536,9 @@ final class PocketSession {
                             return;
                         }
                         timing.recognition(result.recognition);
-                        handle(result.source,captureEnd,measured.quietMs);
+                        handle(result.source,captureEnd,measured.quietMs,result.draft);
                     });
-                    return;
                 }
-                String text=Travel.hear(context,activeClient,a);
-                ui.post(() -> { if (valid(token)) handle(text,captureEnd,measured.quietMs); });
             } catch (Exception error) {
                 ui.post(()->{
                     if(!valid(token))return;
@@ -555,7 +559,7 @@ final class PocketSession {
         ui.post(() -> { if (valid(token)) idle(reason); });
     }
 
-    private void handle(String text, long captureEnd, int trailingMs) {
+    private void handle(String text, long captureEnd, int trailingMs, String draft) {
         WakePhrase.Result wake = WakePhrase.parse(DialogueTranscript.clean(text));
         String q = wake.invoked ? DialogueTranscript.clean(wake.command) : wake.command.trim();
         if (wake.invoked && q.isEmpty()) {
@@ -590,7 +594,8 @@ final class PocketSession {
             speak(WatchLanguages.label(code)+"로 한 문장 말해 줘.");
             return;
         }
-        boolean shutter = PocketControls.shutterWords(q);
+        boolean quick = PocketControls.previewWords(q);
+        boolean shutter = PocketControls.shutterWords(q) || quick;
         if (!sendWatch && (shutter || PocketControls.visualWords(q))) {
             watch.clear();
             if (lastPhoto > 0 && now()-lastPhoto < 4500L) { idle("앞 사진 처리 후 다시 말해 줘."); return; }
@@ -598,7 +603,7 @@ final class PocketSession {
             if (!auto && !shutter) { idle("주머니 모드에서 사진 설명을 켜 줘."); return; }
             host.resetCamera();
             if (!host.write(0x22,0x31)) { idle("안경 촬영 실패"); return; }
-            if (auto) describeCapture(now(), shutter ? PocketShot.PROMPT : q, false);
+            if (auto) describeCapture(now(), shutter ? PocketShot.PROMPT : q, quick, true);
             else {
                 lastPhoto = now();
                 resetPhotoNote();
@@ -655,7 +660,7 @@ final class PocketSession {
                         }
                     }
                     if(!valid(token))return;
-                    String response = local == null ? activeClient.ask(q) : local;
+                    String response = local == null ? activeClient.answerOrAsk(q,draft) : local;
                     ui.post(() -> {
                         if (!valid(token)) return;
                         timing.prepare(captureEnd,trailingMs,translating,now(),query==null && local!=null);
@@ -671,20 +676,20 @@ final class PocketSession {
 
     // Called after a physical shutter or an accepted camera command. Never
     // send a second shutter, start a microphone or wait for a spoken request.
-    private void describeCapture(long at, String prompt, boolean frontButton) {
+    private void describeCapture(long at, String prompt, boolean previewOnly, boolean voice) {
         resetPhotoNote();
         lastPhoto = at;
-        bluetoothPhoto=frontButton;
-        photoLabel=frontButton?"앞버튼 · 블루투스 자동 설명":"음성 촬영 · 자동 설명";
+        bluetoothPhoto=previewOnly;
+        photoLabel=previewOnly ? (voice?"음성 촬영 · 블루투스 미리보기":"앞버튼 · 블루투스 자동 설명") : "음성 촬영 · 자동 설명";
         question=photoLabel;
         photoPrompt = prompt;
         answer = "";
         phase = PHOTO;
         int token = ++generation;
         photoTurn = PocketShot.forCapture();
-        state(frontButton?"블루투스 미리보기 받는 중":"방금 찍은 원본 확인 중");
+        state(previewOnly?"블루투스 미리보기 받는 중":"방금 찍은 원본 확인 중");
         limit(token, PocketShot.DECISION_LIMIT_MS);
-        host.shutterObserved(frontButton);
+        host.shutterObserved(previewOnly);
     }
 
     void photoResult(byte[] original, boolean matched) {

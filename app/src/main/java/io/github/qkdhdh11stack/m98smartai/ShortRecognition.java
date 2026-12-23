@@ -14,7 +14,7 @@ final class ShortRecognition {
                 thread.setDaemon(true);
                 return thread;
             });
-    static final long DELAY_MS=450;
+    static final long DELAY_MS=180;
     private ShortRecognition(){}
 
     // At most one speculative decode per button press. All input stays on the phone.
@@ -55,6 +55,55 @@ final class ShortRecognition {
             return detected!=null && "ko".equals(detected[0])
                     && OfflineQuickAnswer.shortQuestion(detected[1]);
         }
+    }
+
+    // Only translations may win on the device. A noisy local language guess
+    // must not override an online transcript with a command or a question.
+    static RearTurn interpret(Callable<RearTurn> cloud,Callable<RearTurn> device,
+                              BooleanSupplier current,long graceMs)throws Exception {
+        if(!current.getAsBoolean())return RearTurn.quiet();
+        ExecutorCompletionService<RearTurn> queue=new ExecutorCompletionService<>(WORK);
+        Future<RearTurn> remote;
+        try{remote=queue.submit(cloud);}
+        catch(RejectedExecutionException busy){return device.call();}
+        Future<RearTurn> phone=null;
+        try{
+            Future<RearTurn> first=queue.poll(graceMs,TimeUnit.MILLISECONDS);
+            if(!current.getAsBoolean())return RearTurn.quiet();
+            if(first!=null){
+                RearTurn heard=read(first);
+                return heard!=null && !heard.source.isEmpty()?heard:device.call();
+            }
+            try{phone=queue.submit(device);}
+            catch(RejectedExecutionException busy){
+                RearTurn heard=read(remote);
+                return heard!=null && !heard.source.isEmpty()?heard:device.call();
+            }
+            while(current.getAsBoolean()){
+                Future<RearTurn> done=queue.poll(100,TimeUnit.MILLISECONDS);
+                if(done==null)continue;
+                if(done==phone && !remote.isDone()){
+                    RearTurn fallback=read(phone);
+                    if(fallback!=null && fallback.local && fallback.translated())return fallback;
+                    continue;
+                }
+                RearTurn online=read(remote);
+                if(online!=null && !online.source.isEmpty())return online;
+                try{return phone.get();}
+                catch(ExecutionException failed){
+                    if(failed.getCause() instanceof Exception)throw (Exception)failed.getCause();
+                    throw failed;
+                }
+            }
+            return RearTurn.quiet();
+        }finally{
+            remote.cancel(true);
+            if(phone!=null)phone.cancel(true);
+        }
+    }
+    private static RearTurn read(Future<RearTurn> result)throws InterruptedException {
+        try{return result.get();}
+        catch(ExecutionException | CancellationException failed){return null;}
     }
 
     private static Result network(Callable<RearTurn> call,BooleanSupplier current){

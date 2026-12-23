@@ -44,6 +44,12 @@ final class PocketControls {
         return Step.INTERPRET;
     }
 
+    boolean finishTap(byte[] packet,long now,boolean enabled) {
+        if(!enabled || lastTouch<0 || within(now,lastTouch,1600) ||
+                !GlassesControls.fcCandidate(packet))return false;
+        lastTouch=now;
+        return true;
+    }
     Step touch(long now, boolean speaking, boolean stopOnly) {
         if (!stopOnly || !speaking || within(now, lastTouch, 420) || within(now, lastRear, 350)) return Step.NONE;
         lastTouch = now;
@@ -55,6 +61,10 @@ final class PocketControls {
     }
     static boolean stopWords(String text) {
         return compact(text).matches("(?:그만|그만해|멈춰|대화종료|대화중지|답변중지|종료해줘)");
+    }
+    // Only explicit requests for a NEW preview may issue a shutter command.
+    static boolean previewWords(String text) {
+        return compact(text).matches("(?:미리보기|미리보기로|메뉴판|간판)(?:사진)?(?:을|좀)?(?:찍어줘|찍어주세요|촬영해줘)");
     }
     static boolean shutterWords(String text) {
         return compact(text).matches("(?:사진|사진을|사진한장|사진좀|사진한장만)(?:찍어|찍어줘|촬영해줘)");

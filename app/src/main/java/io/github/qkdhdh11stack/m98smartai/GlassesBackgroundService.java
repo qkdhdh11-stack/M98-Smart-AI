@@ -70,7 +70,9 @@ public final class GlassesBackgroundService extends Service implements PocketSes
     private static final String ACTION_OFF = "m98.pocket.OFF";
     private static final UUID WRITE = uuid("AA13");
     private BluetoothGattCharacteristic writer;
-    private boolean subscribed, audioReady;
+    private boolean subscribed, audioReady, photoReady;
+    private int photoRetries;
+    boolean photoReady() { return photoReady; }
     private volatile PocketSession pocket;
     private PocketPhotos transfer;
     private String notificationState;
@@ -218,7 +220,8 @@ public final class GlassesBackgroundService extends Service implements PocketSes
         releasePocket();
         writer = null;
         pendingMtu = null;
-        audioReady = subscribed = false;
+        photoRetries = 0;
+        photoReady = audioReady = subscribed = false;
         pendingSubscriptions.clear();
         assembler.reset();
     }
@@ -533,6 +536,8 @@ public final class GlassesBackgroundService extends Service implements PocketSes
                     pendingDescriptor=null;
                     if (AUDIO.equals(descriptor.getCharacteristic().getUuid()))
                         audioReady = status == BluetoothGatt.GATT_SUCCESS;
+                    if (PHOTO.equals(descriptor.getCharacteristic().getUuid()))
+                        photoReady = status == BluetoothGatt.GATT_SUCCESS;
                     enableNextSubscription(current);
                 }
             });
@@ -555,6 +560,21 @@ public final class GlassesBackgroundService extends Service implements PocketSes
         BluetoothGattDescriptor next = pendingSubscriptions.poll();
         if (next == null) {
             if (!audioReady || writer==null) { reconnect(); return; }
+            // Retry only a missing AA15 notification subscription, never the shutter.
+            if (!photoReady && photoRetries < 2) {
+                photoRetries++;
+                handler.postDelayed(() -> {
+                    if (current != gatt || !linkUp || subscribed || !selected() || !hasPermission()) return;
+                    try {
+                        BluetoothGattService service = current.getService(CONTROL);
+                        BluetoothGattCharacteristic c = service == null ? null : service.getCharacteristic(PHOTO);
+                        if (c != null && c.getDescriptor(CCCD) != null && current.setCharacteristicNotification(c,true))
+                            pendingSubscriptions.add(c.getDescriptor(CCCD));
+                    } catch (SecurityException ignored) {}
+                    enableNextSubscription(current);
+                }, 180L * photoRetries);
+                return;
+            }
             attempt = 0;
             subscribed = true;
             mediaAvailable=selectedOutput();

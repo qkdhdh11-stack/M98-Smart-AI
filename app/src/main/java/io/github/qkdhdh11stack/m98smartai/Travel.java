@@ -265,12 +265,15 @@ final class Travel {
                                    java.util.function.BooleanSupplier current)throws Exception{
         if(!current.getAsBoolean())return RearTurn.quiet();
         if(!local(c) && client.hasKey()){
-            try{
-                RearTurn heard=GeminiAudioTranscriber.touchTranslation(client,audio);
-                if(!current.getAsBoolean())return RearTurn.quiet();
-                if(!heard.source.isEmpty())return heard;
-            }catch(Exception unavailable){if(current.getAsBoolean())weak();}
+            return ShortRecognition.interpret(
+                    ()->current.getAsBoolean()?GeminiAudioTranscriber.touchTranslation(client,audio):RearTurn.quiet(),
+                    ()->interpretLocal(c,client,audio,()->current.getAsBoolean() && !Thread.currentThread().isInterrupted()),
+                    current,1800L);
         }
+        return interpretLocal(c,client,audio,current);
+    }
+    private static RearTurn interpretLocal(Context c,GeminiClient client,OpusPcmDecoder.Result audio,
+                                           java.util.function.BooleanSupplier current)throws Exception{
         if(!current.getAsBoolean())return RearTurn.quiet();
         String[] detected=OfflineVoice.detect(c,audio);
         String lang=detected[0], text=detected[1];

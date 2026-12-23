@@ -5,14 +5,25 @@ final class RearTurn {
     final String source, translation;
     final boolean local;
     final String recognition;
+    // A spoken answer can never become a transcript, translation or action.
+    final String draft;
+    RearTurn withAnswer(String reply) {
+        if(local || translated() || source.isEmpty() || reply==null || reply.trim().isEmpty()
+                || reply.length()>600 || "null".equalsIgnoreCase(reply.trim()))return this;
+        return new RearTurn(source,translation,false,"온라인 · 질문과 답변 함께 처리",reply.trim());
+    }
     RearTurn via(String path){
-        return new RearTurn(source,translation,local,path);
+        return new RearTurn(source,translation,local,path,draft);
     }
 
     private RearTurn(String source,String translation,boolean local) {
         this(source,translation,local,local?"휴대폰":"온라인");
     }
     private RearTurn(String source,String translation,boolean local,String path){
+        this(source,translation,local,path,"");
+    }
+    private RearTurn(String source,String translation,boolean local,String path,String draft){
+        this.draft=draft;
         this.recognition=path;
         this.source=source;
         this.translation=translation;

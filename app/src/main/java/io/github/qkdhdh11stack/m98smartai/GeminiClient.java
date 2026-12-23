@@ -51,6 +51,19 @@ final class GeminiClient {
     // Package-only: reuse the user's encrypted key for a separately initiated audio request.
     String getKeyForAudioRequest() throws Exception { return getKey(); }
 
+    // Called only after dispatching local actions and verifying the active turn.
+    synchronized String answerOrAsk(String text,String draft) throws Exception {
+        if (draft == null || draft.isEmpty()) return ask(text);
+        return rememberAnswer(text,draft);
+    }
+    private String rememberAnswer(String text,String answer){
+        if (WatchCommand.unverifiedReply(text,answer)) return WatchCommand.RETRY;
+        history.add(new String[]{"user", text.trim()});
+        history.add(new String[]{"model", answer});
+        while (history.size() > MAX_HISTORY_PARTS) history.remove(0);
+        return answer;
+    }
+
     synchronized String ask(String text) throws Exception {
         if (TextUtils.isEmpty(text) || text.trim().isEmpty())
             throw new IllegalArgumentException("질문이 비어 있습니다.");
@@ -112,11 +125,7 @@ final class GeminiClient {
             }
             String answer = reply.toString().trim();
             if (answer.isEmpty()) throw new IllegalStateException("AI 텍스트 응답이 비어 있습니다.");
-            if (WatchCommand.unverifiedReply(text,answer)) return WatchCommand.RETRY;
-            history.add(new String[]{"user", text.trim()});
-            history.add(new String[]{"model", answer});
-            while (history.size() > MAX_HISTORY_PARTS) history.remove(0);
-            return answer;
+            return rememberAnswer(text,answer);
         } finally {
             connection.disconnect();
         }

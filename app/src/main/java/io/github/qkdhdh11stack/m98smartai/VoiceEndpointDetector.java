@@ -135,6 +135,22 @@ final class VoiceEndpointDetector {
         return true;
     }
 
+    // Trim only contiguous near-silence on the upload copy. Keep the initial
+    // syllable, all pauses and 360 ms after the last detectable sound on any channel.
+    static byte[] trimQuietTail(byte[] pcm,int rate,int channels) {
+        int stride=channels*2;
+        if(rate<8000 || channels<1 || channels>2 || pcm.length%stride!=0)return pcm;
+        int end=pcm.length;
+        while(end>0){
+            int v=(short)((pcm[end-2]&255)|(pcm[end-1]<<8));
+            if(Math.abs(v)>90)break;
+            end-=2;
+        }
+        if(end==0)return pcm;
+        int keep=((end+stride-1)/stride+rate*360/1000)*stride;
+        return pcm.length-keep>=stride*rate/5?java.util.Arrays.copyOf(pcm,keep):pcm;
+    }
+
     boolean hasHeardSpeech() { return heardSpeech; }
 
     // True only for an unanswered follow-up, never for an initial question or an active utterance.
@@ -161,7 +177,7 @@ final class VoiceEndpointDetector {
         return analyze(pcm,rate,channels,tailMs,offsetMs,false);
     }
 
-    static Window analyze(byte[] pcm,int rate,int channels,int tailMs,int offsetMs,boolean touch) {
+    static Window analyze(byte[] pcm,int rate,int channels,int tailMs,int offsetMs,boolean filterHum) {
         if (pcm == null || rate < 8000 || rate > 96000 || channels < 1 || channels > 2 ||
                 pcm.length % (2 * channels) != 0) return null;
         int stride = 2 * channels;
@@ -188,9 +204,9 @@ final class VoiceEndpointDetector {
             x[i]=filtered;
         }
         // A fan or motor can pass the short pitch test on every poll. Exclude
-        // only a repeating tail from touch endpoint decisions, keeping the
+        // only a repeating tail from endpoint decisions, keeping the
         // complete unmodified recording for recognition and translation.
-        int stableStart=touch ? steadyTailStart(x) : samples;
+        int stableStart=filterHum ? backgroundTail(x) : samples;
         int cueEnd=(CUE_MS-offsetMs)*8-(int)((long)start*8000/rate);
         int mask=0;
         boolean onset=false;
@@ -211,11 +227,37 @@ final class VoiceEndpointDetector {
         return new Window(false,samples/8,onset,stableStart<samples);
     }
 
+    // A motor plus crowd hiss can still pass the pitch test. Look for the
+    // same repeating pattern below the hiss on a separate low-pass copy.
+    // Require stable full-band energy too, so a new syllable wins immediately.
+    private static int backgroundTail(double[] x){
+        int n=x.length;
+        int exact=steadyTailStart(x,.09);
+        if(exact<n || n<4000)return exact;
+        double[] bass=new double[n];
+        double sum=0;
+        for(int i=0;i<n;i++){
+            sum+=x[i];
+            if(i>=10)sum-=x[i-10];
+            bass[i]=sum*.1;
+        }
+        int tail=steadyTailStart(bass,.23);
+        if(tail>=n)return n;
+        double ref=0;
+        for(int i=n-640;i<n;i++)ref+=x[i]*x[i];
+        for(int end=n;end>=tail+320;end-=320){
+            double power=0;
+            for(int j=end-320;j<end;j++)power+=x[j]*x[j];
+            if(power*2>ref*1.65 || power*2<ref*.58)return n-end>=3200?end:n;
+        }
+        return tail;
+    }
+
     // At 8 kHz, compare repeated waveforms 60–75 ms apart, well
     // beyond a single pitch period. Require one lag to fit every 40 ms
     // slice of a 400 ms tail. Any change of pitch or level (including
     // a quiet second phrase) stops the exclusion. Inspect recent audio first.
-    private static int steadyTailStart(double[] x) {
+    private static int steadyTailStart(double[] x,double tolerance) {
         int n=x.length;
         if(n<3200)return n;
         int best=0;
@@ -237,7 +279,7 @@ final class VoiceEndpointDetector {
                 power+=a*a+b*b;
                 error+=d*d;
             }
-            if(power<2.0*(start-first)*55*55 || error>power*.09)break;
+            if(power<2.0*(start-first)*55*55 || error>power*tolerance)break;
             start=first;
         }
         // A uniform window must not create an initial syllable from the

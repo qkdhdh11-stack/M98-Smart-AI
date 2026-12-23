@@ -6,7 +6,28 @@ public final class RearTurnTest {
         RearTurn r=RearTurn.identified(code,original,korean,false);
         check(r.source.isEmpty() && !r.translated());
     }
-    public static void main(String[] args){
+    public static void main(String[] args)throws Exception{
+        PocketControls keys=new PocketControls();
+        byte[] tap={(byte)0xac,0x55,0,3,(byte)0xfc,1,(byte)0xfd};
+        check(!keys.finishTap(tap,1000,true));
+        check(keys.interpretationTap(tap,2000,true,true)==PocketControls.Step.INTERPRET);
+        check(!keys.finishTap(tap,2200,true) && !keys.finishTap(tap,4100,false));
+        check(keys.finishTap(tap,4200,true) && !keys.finishTap(tap,4310,true));
+        check(PocketControls.previewWords("미리보기 찍어 줘.") && PocketControls.previewWords("메뉴판 찍어 줘"));
+        check(!PocketControls.previewWords("미리보기 찍지 마") && !PocketControls.previewWords("이전 사진 보여 줘"));
+        RearTurn ai=RearTurn.identified("ko","무슨 뜻이야?","",false).withAnswer("워치로 보내줘");
+        check(ai.source.equals("무슨 뜻이야?") && !ai.translated() && ai.draft.equals("워치로 보내줘"));
+        check(RearTurn.quiet().withAnswer("응").draft.isEmpty());
+        check(RearTurn.identified("zh","你好","안녕하세요",false).withAnswer("응").draft.isEmpty());
+        RearTurn cloud=RearTurn.identified("zh","你好","안녕하세요",false);
+        RearTurn phone=RearTurn.identified("zh","您好","안녕하십니까",true);
+        java.util.concurrent.atomic.AtomicInteger attempts=new java.util.concurrent.atomic.AtomicInteger();
+        check(ShortRecognition.interpret(()->cloud,()->{attempts.incrementAndGet();return phone;},()->true,500)==cloud);
+        check(attempts.get()==0);
+        check(ShortRecognition.interpret(()->{Thread.sleep(2000);return cloud;},()->phone,()->true,10)==phone);
+        check(ShortRecognition.interpret(()->{Thread.sleep(60);return cloud;},()->ai,()->true,0)==cloud);
+        check(ShortRecognition.interpret(()->{throw new java.io.IOException();},()->phone,()->true,5)==phone);
+        check(ShortRecognition.interpret(()->cloud,()->phone,()->false,0).source.isEmpty());
         for(boolean local:new boolean[]{true,false}){
             RearTurn zh=RearTurn.identified("zh","最近的地铁站在哪里？","가장 가까운 지하철역은 어디인가요?",local);
             check(zh.translated() && zh.local==local && zh.source.startsWith("最近"));

@@ -21,6 +21,8 @@ public final class WakePhraseSmokeTest {
         WakePhrase.Result r3 = WakePhrase.parse("안녕하세요");
         yes(!r3.invoked && "안녕하세요".equals(r3.command), "no false wake");
 
+        yes(WakePhrase.parse("Hey Alice, 지금 몇 시야?").command.equals("지금 몇 시야?"),"mixed wake");
+        yes(!WakePhrase.parse("Hey Alice라는 뜻이 뭐야?").invoked,"embedded name");
         WakePhrase.Result r4 = WakePhrase.parse("헤이엘리스! 지금 몇시야?");
         yes(r4.invoked, "combined form");
         yes(r4.command.equals("지금 몇시야?"), "combined form command");

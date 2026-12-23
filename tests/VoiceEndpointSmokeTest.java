@@ -187,7 +187,35 @@ public final class VoiceEndpointSmokeTest {
         else check(!d.hasHeardSpeech() && stop<0,"motor alone "+test);
     }
 
+    // One 950 ms pause and a quieter last phrase over mechanical hum + broadband noise.
+    private static void noisyRoom(boolean touch,int level,int hiss){
+        int rate=16000;
+        byte[] pcm=new byte[rate*2*8];
+        Random noise=new Random(77);
+        for(int i=0;i<rate*8;i++){
+            double t=i/(double)rate,a=2*Math.PI*(180*t+8*t*t),b=2*Math.PI*(120*t);
+            double v=hiss*noise.nextGaussian()+level*(Math.sin(b)+.55*Math.sin(2*b)+.25*Math.sin(3*b));
+            if(t>=.7 && t<2.7 || t>=3.65 && t<4.2)
+                v+=(t<3?1400:650)*(Math.sin(a)+.35*Math.sin(2*a)+.31*Math.sin(3*a));
+            pcm[i*2]=(byte)(int)v;
+            pcm[i*2+1]=(byte)(((int)v)>>8);
+        }
+        VoiceEndpointDetector d=touch?VoiceEndpointDetector.touchInterpretation():new VoiceEndpointDetector(true);
+        int stop=-1;
+        for(int ms=480;ms<7950;ms+=d.nextPollMs()){
+            int n=ms/20,from=Math.max(0,n-d.windowFrames());
+            VoiceEndpointDetector.Window w=VoiceEndpointDetector.analyze(
+                    java.util.Arrays.copyOfRange(pcm,from*rate/25,n*rate/25),rate,1,d.windowFrames()*20,from*20,true);
+            if(d.sampleClip(w,n,n)){stop=ms;break;}
+        }
+        check(stop>=(touch?5900:5300) && stop<6500,"mixed noise end "+stop);
+    }
+
     private static void touchTiming(){
+        for(boolean touch:new boolean[]{false,true})
+            for(int motor:new int[]{0,120,220,350})
+                for(int hiss:new int[]{16,64,128,250,440})noisyRoom(touch,motor,hiss);
+        System.out.println("40 mixed background checks with a quiet final phrase passed");
         for(int rate:new int[]{16000,48000})
             for(int hz:new int[]{100,120,147})
                 for(int level:new int[]{120,220})
@@ -209,6 +237,17 @@ public final class VoiceEndpointSmokeTest {
     }
     public static void main(String[] args) {
         startRace();
+        for(int channels:new int[]{1,2}){
+            int stride=channels*2;
+            byte[] full=new byte[2*16000*stride];
+            full[2]=111;
+            full[16000*stride-2]=125;
+            byte[] trimmed=VoiceEndpointDetector.trimQuietTail(full,16000,channels);
+            check(trimmed.length==21760*stride,"tail margin");
+            check(java.util.Arrays.equals(trimmed,java.util.Arrays.copyOf(full,trimmed.length)),"no cut inside");
+            full[full.length-2]=123;
+            check(VoiceEndpointDetector.trimQuietTail(full,16000,channels)==full,"last sound");
+        }
         touchTiming();
         for(int rate:new int[]{16000,48000})
             for(int hz:new int[]{400,440,880,1000})
