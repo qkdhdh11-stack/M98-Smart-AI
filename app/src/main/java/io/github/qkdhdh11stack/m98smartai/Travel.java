@@ -170,6 +170,10 @@ final class Travel {
         }
     }
     static Text outbound(Context c,GeminiClient g,String value,String to)throws Exception{
+        if("zh".equals(to)){
+            String exact=TravelPhrases.quickChinese(value);
+            if(exact!=null)return new Text(exact,false,true);
+        }
         return translate(c,g,value,"ko",to,false);
     }
     static String hear(Context c,GeminiClient g,OpusPcmDecoder.Result audio)throws Exception{

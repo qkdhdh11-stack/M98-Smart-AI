@@ -20,6 +20,25 @@ final class TravelPhrases {
             default:return null;
         }
     }
+    // Whole utterances only. A changed number, negation or extra clause
+    // must go through the normal translator, never a partial card match.
+    static String quickChinese(String input) {
+        if(input==null)return null;
+        String s=input.replaceAll("[\\s\\p{Zs}]+","").replaceFirst("[.?!。！？]+$","");
+        switch(s){
+            case "웨이하이공항으로가주세요":
+            case "웨이하이공항까지가주세요":
+                return "请送我去威海机场。";
+            case "공항까지택시요금이얼마인가요": return "打车到机场要多少钱？";
+            case "물한병주세요": case "물1병주세요": return "请给我一瓶水。";
+            case "물두병주세요": case "물2병주세요": return "请给我两瓶水。";
+            case "물세병주세요": case "물3병주세요": return "请给我三瓶水。";
+            case "물네병주세요": case "물4병주세요": return "请给我四瓶水。";
+            default:
+                return s.matches("[가-힣]+") ? find(s,"ko","zh") : null;
+        }
+    }
+
     static String find(String input,String from,String to){
         boolean korean="ko".equals(from);
         if(!korean && !"ko".equals(to))return null;
