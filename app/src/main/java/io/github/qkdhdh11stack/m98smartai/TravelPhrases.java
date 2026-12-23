@@ -25,6 +25,13 @@ final class TravelPhrases {
     static String quickChinese(String input) {
         if(input==null)return null;
         String s=input.replaceAll("[\\s\\p{Zs}]+","").replaceFirst("[.?!。！？]+$","");
+        // Only whole orders: leave extra ingredients and changed spice levels to the translator.
+        if(s.matches("고수[는를]?빼(고요?|주시고)[,，、]?(안맵게|맵지않게)해주세요")
+                || s.matches("(맵지않게|안맵게)해주시고[,，、]?고수[는를]?빼주세요"))
+            return "请不要放香菜，麻烦做成不辣的。";
+        if(s.matches("고수[는를]?(빼주세요|넣지말아주세요|넣지마세요)"))
+            return "请不要放香菜。";
+        if(s.matches("(안맵게|맵지않게)해주세요"))return "麻烦做成不辣的。";
         switch(s){
             case "웨이하이공항으로가주세요":
             case "웨이하이공항까지가주세요":

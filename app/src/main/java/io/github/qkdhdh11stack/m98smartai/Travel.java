@@ -151,6 +151,10 @@ final class Travel {
     static Text translate(Context c,GeminiClient g,String value,String from,String to,boolean stayLocal,
                           java.util.function.BooleanSupplier current)throws Exception{
         if(!current.getAsBoolean())throw new java.util.concurrent.CancellationException();
+        if("ko".equals(from) && "zh".equals(to)){
+            String exact=TravelPhrases.quickChinese(value);
+            if(exact!=null)return new Text(exact,false,true);
+        }
         if(!stayLocal && !local(c) && g!=null && g.hasKey()){
             try{
                 String answer=from.equals("ko")&&!to.equals("ko") ? g.translateForSpeaking(value,to)
@@ -170,10 +174,6 @@ final class Travel {
         }
     }
     static Text outbound(Context c,GeminiClient g,String value,String to)throws Exception{
-        if("zh".equals(to)){
-            String exact=TravelPhrases.quickChinese(value);
-            if(exact!=null)return new Text(exact,false,true);
-        }
         return translate(c,g,value,"ko",to,false);
     }
     static String hear(Context c,GeminiClient g,OpusPcmDecoder.Result audio)throws Exception{
