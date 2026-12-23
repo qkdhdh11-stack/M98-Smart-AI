@@ -2735,9 +2735,16 @@ public class MainActivity extends Activity {
         if (promptInput != null) promptInput.setText(question);
         updateAiCards(question, "");
         String compact = question.replaceAll("[\\s?!？！.,]", "");
+        if (WatchCommand.unclear(question)) {
+            watchCommand.clear();
+            updateAiCards(question,WatchCommand.RETRY);
+            if(speechOutput!=null)speechOutput.speak(WatchCommand.RETRY);
+            return;
+        }
         String outgoing=watchCommand.take(question,android.os.SystemClock.elapsedRealtime());
         if (outgoing!=null) {
-            sendSpeechToWatch(outgoing,captureEnd,trailingMs);
+            sendSpeechToWatch(WatchCommand.spokenSource(outgoing,
+                    PocketMode.prefs(this).getString(PocketMode.WATCH_LANG,"ja")),captureEnd,trailingMs);
             return;
         }
         if (isConversationStopRequest(question)) {
@@ -3241,7 +3248,7 @@ public class MainActivity extends Activity {
                                     if (disposed) return;
                                     if (success) RecentActivityStore.record(this, 3);
                                     if(mintWatchStatus!=null)
-                                        mintWatchStatus.setText(success?(translation.offline?"Google 번역 · 워치 전송":"워치로 전송했어요"):"워치 연결 확인");
+                                        mintWatchStatus.setText(success?(translation.offline?"Google 번역 · 워치 수신 확인":"워치 수신 확인"):"워치 수신 확인 안 됨");
                                     outboundResult.setText(success ? result : result + "\n\n" + status);
                                 }));
                     } else if (speechOutput != null) {

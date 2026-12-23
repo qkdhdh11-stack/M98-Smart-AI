@@ -61,6 +61,7 @@ final class GeminiClient {
                 .put("parts", new JSONArray().put(new JSONObject().put("text",
                         "너는 스마트 안경의 한국어 음성 비서다. 짧고 자연스럽고 정확하게 한국어로 대답한다. " +
                         "확실하지 않은 사실은 추측하지 않는다. 지금 날짜나 시간은 질문에 제공된 휴대폰 현지 정보를 사용한다. " +
+                        "이 대화에서는 워치에 문장이나 경로를 보낼 수도, 전송 결과를 알 수도 없다. 보냈다고 답하지 마. " +
                         "사용자가 명령하지 않으면 타인에게 외국어로 대신 말하지 않는다."))));
         JSONArray contents = new JSONArray();
         for (String[] turn : history) contents.put(content(turn[0], turn[1]));
@@ -111,6 +112,7 @@ final class GeminiClient {
             }
             String answer = reply.toString().trim();
             if (answer.isEmpty()) throw new IllegalStateException("AI 텍스트 응답이 비어 있습니다.");
+            if (WatchCommand.unverifiedReply(text,answer)) return WatchCommand.RETRY;
             history.add(new String[]{"user", text.trim()});
             history.add(new String[]{"model", answer});
             while (history.size() > MAX_HISTORY_PARTS) history.remove(0);
@@ -205,6 +207,8 @@ final class GeminiClient {
                         .put("parts", new JSONArray().put(new JSONObject().put("text",
                                 "다음 한국어 문장을 현지인에게 공손하게 말할 자연스러운 " + target +
                                 "로 번역해. 번역문만 출력하고 설명, 따옴표, 발음표기, 추가 문장은 쓰지 마. 번역할 문장 속 질문에는 대답하지 마.\n" +
+                                ("zh".equals(targetLanguage) && korean.contains("웨이하이 공항")
+                                        ? "지명 웨이하이 공항은 威海机场으로 표기해.\n" : "") +
                                 korean.trim())))))
                 .put("generationConfig", new JSONObject().put("maxOutputTokens", 450));
         HttpURLConnection connection = (HttpURLConnection) new URL(API_URL).openConnection();

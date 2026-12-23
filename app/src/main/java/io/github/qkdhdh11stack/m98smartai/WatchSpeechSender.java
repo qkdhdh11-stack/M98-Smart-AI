@@ -48,27 +48,21 @@ final class WatchSpeechSender {
                     listener.completed(false, "연결된 워치가 없어. Galaxy Wearable 연결 상태를 확인해 줘.");
                     return;
                 }
-                boolean legacy = WatchLanguages.legacy(code);
+                // The current watch accepts v2 for all languages, including Chinese.
+                // Do not resend on timeout: the receipt itself could have been lost.
                 int success = 0;
                 for (Node node : nodes) {
                     try {
-                        if (legacy) {
-                            Tasks.await(Wearable.getMessageClient(context)
-                                    .sendMessage(node.getId(), PATH, bytes),6,java.util.concurrent.TimeUnit.SECONDS);
-                            success++;
-                        } else {
-                            byte[] ack=Tasks.await(Wearable.getMessageClient(context).sendRequest(
-                                    node.getId(),WatchLanguages.EXTENDED_PATH,bytes),6,java.util.concurrent.TimeUnit.SECONDS);
-                            if(ack!=null && ack.length==1 && ack[0]==1)success++;
-                        }
+                        byte[] ack=Tasks.await(Wearable.getMessageClient(context).sendRequest(
+                                node.getId(),WatchLanguages.EXTENDED_PATH,bytes),6,java.util.concurrent.TimeUnit.SECONDS);
+                        if(ack!=null && ack.length==1 && ack[0]==1)success++;
                     } catch (Exception ignored) {
                         // Each target node may be independently unreachable.
                     }
                 }
                 if (success > 0)
-                    listener.completed(true, "워치에 번역을 보냈어. 워치에서 ‘말하기’를 누르면 읽어 줘.");
-                else if(!legacy)listener.completed(false,"워치 연결과 워치 앱 업데이트를 확인해 줘.");
-                else listener.completed(false, "워치 메시지 전송 실패 · 워치 앱 설치 및 연결을 확인해 줘.");
+                    listener.completed(true, "워치가 번역문을 받았어. 워치에서 ‘말하기’를 누르면 읽어 줘.");
+                else listener.completed(false,"워치 수신을 확인하지 못했어. 워치 화면과 연결 상태를 확인해 줘.");
             } catch (Exception e) {
                 listener.completed(false, "워치 전송 오류: " + e.getClass().getSimpleName());
             }

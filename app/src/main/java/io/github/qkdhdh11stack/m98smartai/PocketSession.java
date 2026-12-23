@@ -570,15 +570,16 @@ final class PocketSession {
         if (WatchCommand.unclear(q)) {
             watch.clear();
             question = q;
-            answer = "보낼 곳을 알아듣지 못해 전송하지 않았어. 문장부터 다시 말하고 끝에 ‘워치로 보내줘’라고 해 줘.";
-            idle(READY);
+            speak(WatchCommand.RETRY);
             return;
         }
         String requested=watch.take(q,now());
         boolean sendWatch=requested!=null;
         if (sendWatch && requested.isEmpty()) { speak("먼저 보낼 말을 해 줘."); return; }
         if (!sendWatch && PocketControls.stopWords(q)) { stop(); return; }
-        question = sendWatch ? requested : q;
+        final String lang = prefs(context).getString(WATCH_LANG,"ja");
+        final String source = sendWatch ? WatchCommand.spokenSource(requested,lang) : q;
+        question = source;
         answer = "";
         if(!sendWatch && TravelPolicy.listen(q)){
             watch.clear();
@@ -606,9 +607,7 @@ final class PocketSession {
             return;
         }
         if (!sendWatch) watch.remember(q,now());
-        final String source = sendWatch ? requested : q;
         final LocalQuery query = sendWatch ? null : LocalQuery.parse(q);
-        final String lang = prefs(context).getString(WATCH_LANG,"ja");
         final long translating = now();
         final int token = ++generation;
         limit(token,sendWatch ? 40000L : query!=null ? 35000L : 30000L);
@@ -631,7 +630,7 @@ final class PocketSession {
                                         WatchTiming.record(captureEnd,trailingMs,translating,sending,now(),
                                                 lang,translation.offline,translation.card);
                                         answer = translated;
-                                        idle(translation.offline?"Google 번역 · 워치 전송":"워치에 번역 문장 전송");
+                                        idle(translation.offline?"Google 번역 · 워치 수신 확인":"워치 수신 확인");
                                     }
                                     else speak(ignored);
                                 }));
