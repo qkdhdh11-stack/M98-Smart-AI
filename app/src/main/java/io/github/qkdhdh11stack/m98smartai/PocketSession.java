@@ -44,7 +44,7 @@ final class PocketSession {
         preview=null;
     }
     private void previewQuestion(int count,VoiceEndpointDetector.Window window){
-        if(!rearInput || tapTranslation || window==null)return;
+        if(tapTranslation || hearingForeign!=null || window==null)return;
         if(preview!=null && !preview.matches(count,window.quietMs,window.possibleOnset))discardPreview();
         if(!window.speech || attemptedPreview || !ShortRecognition.Preview.eligible(count,window.quietMs,window.possibleOnset))return;
         attemptedPreview=true;
@@ -52,12 +52,9 @@ final class PocketSession {
         if(buffered.size()<count)return;
         final List<byte[]> frames=buffered.subList(0,count);
         preview=ShortRecognition.Preview.start(count,()->{
-            if(Travel.local(context) || Thread.currentThread().isInterrupted())return null;
+            if(Thread.currentThread().isInterrupted())return null;
             OpusPcmDecoder.Result decoded=OpusPcmDecoder.withPlaybackGain(OpusPcmDecoder.decode(frames),2f);
-            synchronized(OfflineVoice.class){
-                if(Thread.currentThread().isInterrupted())return null;
-                return OfflineVoice.detect(context,decoded);
-            }
+            return OfflineVoice.shortKorean(context,decoded);
         });
     }
     private volatile int generation;
@@ -76,6 +73,8 @@ final class PocketSession {
 
     private final WatchCommand watch = new WatchCommand();
     private int retrySpeech;
+    private long tapCaptureEnd=-1,tapTranslated;
+    private int tapQuiet;
     final ReplyTiming timing = new ReplyTiming();
     // One explicit foreign turn. Only a Korean control turn may execute a command.
     private String nextForeign, hearingForeign;
@@ -409,9 +408,8 @@ final class PocketSession {
 
     private void onSpeechStarted() {
         final int turn = generation;
-        final boolean foreign = hearingForeign != null || rearInput;
         work.execute(() -> {
-            if (valid(turn)) Travel.prepareVoice(context,foreign);
+            if (valid(turn)) Travel.prepareVoice(context,true);
         });
         if (wakeOnly) {
             hold(27000L);
@@ -518,6 +516,9 @@ final class PocketSession {
                         question=result.source;
                         translatedReply=true;
                         offlineResponse=result.local;
+                        tapCaptureEnd=captureEnd;
+                        tapTranslated=now();
+                        tapQuiet=measured.quietMs;
                         InterpretationHistory.add(context,"안경 · 터치",result.source,"한국어",result.translation);
                         speak(result.translation);
                     });
@@ -774,6 +775,11 @@ final class PocketSession {
         if ("AI 음성 재생 시작".equals(status)) {
             long started = now();
             timing.started(started);
+            if(tapTranslation && tapCaptureEnd>=0){
+                String detail=ReplyTiming.translation(tapCaptureEnd,tapQuiet,tapTranslated,started,offlineResponse);
+                captureNote=PocketMode.appendTouchTiming(context,captureNote,detail);
+                tapCaptureEnd=-1;
+            }
             if (waitingForPhotoPlayback && photoFinishedAt >= lastPhoto) {
                 waitingForPhotoPlayback = false;
                 photoTiming = String.format(java.util.Locale.KOREA,
@@ -811,6 +817,7 @@ final class PocketSession {
     private void clear(boolean sendStop) {
         discardPreview();
         timing.cancel();
+        tapCaptureEnd=-1;
         waitingForPhotoPlayback = false;
         hearingForeign=null;
         nextForeign=null;

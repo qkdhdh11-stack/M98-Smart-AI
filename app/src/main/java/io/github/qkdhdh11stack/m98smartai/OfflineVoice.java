@@ -39,6 +39,18 @@ final class OfflineVoice {
         if(text==null)throw new IOException("오프라인 음성 인식을 마치지 못했어요.");
         return TravelPolicy.clean(new String(text,StandardCharsets.UTF_8));
     }
+    // A preview is for local, non-actionable questions only. Keep the normal
+    // multilingual decoder for the complete recording, including all commands.
+    static synchronized String[] shortKorean(Context c,OpusPcmDecoder.Result clip)throws IOException{
+        if(Thread.currentThread().isInterrupted())return null;
+        float[] audio=TravelPolicy.mono(clip.pcm,clip.sampleRate,clip.channelCount);
+        if(audio==null || audio.length>96000)return null;
+        prepare(c);
+        if(Thread.currentThread().isInterrupted())return null;
+        byte[] data=decode(audio,"ko-short");
+        if(data==null || Thread.currentThread().isInterrupted())return null;
+        return ShortRecognition.localQuestion(new String(data,StandardCharsets.UTF_8));
+    }
     // The tag and transcription must come from the same decode under the model lock.
     static synchronized String[] detect(Context c,OpusPcmDecoder.Result clip)throws IOException{
         float[] audio=TravelPolicy.mono(clip.pcm,clip.sampleRate,clip.channelCount);

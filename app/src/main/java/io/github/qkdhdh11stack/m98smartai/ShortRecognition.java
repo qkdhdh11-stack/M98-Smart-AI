@@ -16,6 +16,10 @@ final class ShortRecognition {
             });
     static final long DELAY_MS=180;
     private ShortRecognition(){}
+    static String[] localQuestion(String raw) {
+        String q=WakePhrase.parse(TravelPolicy.clean(raw)).command;
+        return OfflineQuickAnswer.shortQuestion(q) ? new String[]{"ko",q} : null;
+    }
 
     // At most one speculative decode per button press. All input stays on the phone.
     // The result has no side effects until the final recording confirms the same end.
@@ -24,7 +28,7 @@ final class ShortRecognition {
         private final Future<String[]> task;
         private Preview(int length,Future<String[]> task){this.untilMs=length;this.task=task;}
         static boolean eligible(int frames,int quiet,boolean onset){
-            return !onset && frames>=50 && frames<=250 && quiet>=360 && quiet<1200
+            return !onset && frames>=42 && frames<=250 && quiet>=260 && quiet<1200
                     && frames*20-quiet>500;
         }
         static Preview start(int frames,Callable<String[]> decoder){
@@ -67,8 +71,9 @@ final class ShortRecognition {
         try{remote=queue.submit(cloud);}
         catch(RejectedExecutionException busy){return device.call();}
         Future<RearTurn> phone=null;
+        long preferOnlineUntil=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(graceMs);
         try{
-            Future<RearTurn> first=queue.poll(graceMs,TimeUnit.MILLISECONDS);
+            Future<RearTurn> first=queue.poll(Math.min(320L,graceMs),TimeUnit.MILLISECONDS);
             if(!current.getAsBoolean())return RearTurn.quiet();
             if(first!=null){
                 RearTurn heard=read(first);
@@ -84,8 +89,13 @@ final class ShortRecognition {
                 if(done==null)continue;
                 if(done==phone && !remote.isDone()){
                     RearTurn fallback=read(phone);
-                    if(fallback!=null && fallback.local && fallback.translated())return fallback;
-                    continue;
+                    if(fallback==null || !fallback.local || !fallback.translated())continue;
+                    // Start local work early but prefer a timely online answer.
+                    long left=preferOnlineUntil-System.nanoTime();
+                    if(left>0 && queue.poll(left,TimeUnit.NANOSECONDS)==null && !remote.isDone())
+                        return current.getAsBoolean()?fallback:RearTurn.quiet();
+                    if(!remote.isDone())return current.getAsBoolean()?fallback:RearTurn.quiet();
+                    if(!current.getAsBoolean())return RearTurn.quiet();
                 }
                 RearTurn online=read(remote);
                 if(online!=null && !online.source.isEmpty())return online;

@@ -33,5 +33,12 @@ final class ReplyTiming {
         recognition="";
     }
 
+    static String translation(long end,int quiet,long translated,long started,boolean local){
+        if(end<0 || quiet<0 || translated<end || started<translated)return "";
+        return String.format(Locale.ROOT,
+                "말끝부터 재생까지 약 %.2f초 · %s\n말끝 대기 %.2f초 · 인식과 통역 %.2f초 · 음성 준비 %.2f초",
+                (started-end+quiet)/1000.0,local?"휴대폰":"온라인",quiet/1000.0,
+                (translated-end)/1000.0,(started-translated)/1000.0);
+    }
     String summary() { return last; }
 }

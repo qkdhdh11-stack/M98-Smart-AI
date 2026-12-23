@@ -28,6 +28,13 @@ public final class RearTurnTest {
         check(ShortRecognition.interpret(()->{Thread.sleep(60);return cloud;},()->ai,()->true,0)==cloud);
         check(ShortRecognition.interpret(()->{throw new java.io.IOException();},()->phone,()->true,5)==phone);
         check(ShortRecognition.interpret(()->cloud,()->phone,()->false,0).source.isEmpty());
+        java.util.concurrent.CountDownLatch localStarted=new java.util.concurrent.CountDownLatch(1);
+        check(ShortRecognition.interpret(()->{
+            check(localStarted.await(1,java.util.concurrent.TimeUnit.SECONDS));
+            return cloud;
+        },()->{localStarted.countDown();return phone;},()->true,1400)==cloud);
+        check(ShortRecognition.interpret(()->{Thread.sleep(390);return RearTurn.quiet();},
+                ()->phone,()->true,900)==phone);
         for(boolean local:new boolean[]{true,false}){
             RearTurn zh=RearTurn.identified("zh","最近的地铁站在哪里？","가장 가까운 지하철역은 어디인가요?",local);
             check(zh.translated() && zh.local==local && zh.source.startsWith("最近"));

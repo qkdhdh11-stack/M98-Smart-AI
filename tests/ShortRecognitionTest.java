@@ -22,6 +22,16 @@ public final class ShortRecognitionTest {
         check(!p.matches(210,1300,false)); // another syllable after preview
         check(!p.matches(185,1420,true));
         check(p.result()[0].equals("ko"));
+        for(String query:new String[]{"지금 몇 시야?", "오늘 날짜", "헤이 엘리스, 1부터 10까지 세어 줘."})
+            check(ShortRecognition.localQuestion(query)!=null);
+        for(String other:new String[]{"지금 몇 시야? 워치로 보내줘","지금 몇 시야 영어로","사진 찍어 줘","미리보기 찍어줘",
+                "몇 시야? 그리고 날씨는?", "시계로 보내줘", "<noise>", "지금 몇 시에 출발해?"})
+            check(ShortRecognition.localQuestion(other)==null);
+        check(ShortRecognition.Preview.eligible(48,300,false));
+        check(!ShortRecognition.Preview.eligible(48,300,true));
+        String note=ReplyTiming.translation(10000,1700,11900,12100,true);
+        check(note.contains("3.80초") && note.contains("1.90초") && note.contains("0.20초") && note.contains("휴대폰"));
+        check(ReplyTiming.translation(100,800,99,450,false).isEmpty());
         AtomicInteger api=new AtomicInteger(),device=new AtomicInteger();
         CountDownLatch held=new CountDownLatch(1),started=new CountDownLatch(1);
         ShortRecognition.Result fast=ShortRecognition.run(()->{

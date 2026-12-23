@@ -212,13 +212,13 @@ final class Travel {
         if(!current.getAsBoolean())return RearTurn.quiet();
         String[] detected=null;
         String source="휴대폰";
+        String[] prepared=preview==null?null:preview.ready();
+        if(prepared!=null && "ko".equals(prepared[0]) && OfflineQuickAnswer.shortQuestion(prepared[1]))
+            return RearTurn.identified("ko",prepared[1],"",true).via("한국어 빠른 인식 · 미리 완료");
         if(!local(c) && client.hasKey()){
             long durationMs=audio.pcm.length*1000L/(2L*audio.sampleRate*audio.channelCount);
             RearTurn heard=null;
             if(durationMs<=6000){
-                String[] early=preview==null?null:preview.ready();
-                if(early!=null && "ko".equals(early[0]) && OfflineQuickAnswer.shortQuestion(early[1]))
-                    return RearTurn.identified("ko",early[1],"",true).via("휴대폰 · 미리 인식");
                 ShortRecognition.Result result=ShortRecognition.run(
                         ()->GeminiAudioTranscriber.rearQuestion(client,audio),
                         ()->preview==null?OfflineVoice.detect(c,audio):preview.result(),
@@ -252,7 +252,9 @@ final class Travel {
         if(preview!=null){
             // A partial recording must never become an action, watch message or translation.
             String[] early=detected!=null?detected:preview.result();
-            detected=early!=null && "ko".equals(early[0]) && OfflineQuickAnswer.shortQuestion(early[1])?early:null;
+            if(early!=null && "ko".equals(early[0]) && OfflineQuickAnswer.shortQuestion(early[1]))
+                return RearTurn.identified("ko",early[1],"",true).via("한국어 빠른 인식");
+            detected=null;
         }
         if(!current.getAsBoolean())return RearTurn.quiet();
         if(detected==null)detected=OfflineVoice.detect(c,audio);

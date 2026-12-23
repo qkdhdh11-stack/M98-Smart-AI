@@ -41,6 +41,13 @@ Java_io_github_qkdhdh11stack_m98smartai_OfflineVoice_decode(JNIEnv *env,jclass,j
     const char* code=env->GetStringUTFChars(lang,nullptr);
     if(!code)return nullptr;
     std::string language(code);env->ReleaseStringUTFChars(lang,code);
+    // Only the short Korean question probe uses the smaller encoder. It
+    // must never change the context used for subsequent language detection.
+    const bool quick = language=="ko-short";
+    if(quick){
+        if(count>16000*6 || whisper_n_audio_ctx(ctx)<384)return nullptr;
+        language="ko";
+    }
     const bool automatic = language=="auto";
     if(!automatic && whisper_lang_id(language.c_str())<0)return nullptr;
     try {
@@ -55,9 +62,18 @@ Java_io_github_qkdhdh11stack_m98smartai_OfflineVoice_decode(JNIEnv *env,jclass,j
         p.print_progress=p.print_realtime=p.print_timestamps=p.print_special=false;
         p.suppress_nst=true;p.temperature=0;p.temperature_inc=0;p.greedy.best_of=1;
         p.max_tokens=180;
-        auto until=Clock::now()+std::chrono::seconds(22);
+        auto until=Clock::now()+std::chrono::milliseconds(quick?2400:22000);
         p.abort_callback=&expired;p.abort_callback_user_data=&until;
-        if(whisper_full(ctx,p,samples.data(),count)!=0||expired(&until))return nullptr;
+        std::unique_ptr<whisper_state,decltype(&whisper_free_state)> probe(
+            quick?whisper_init_state(ctx):nullptr,&whisper_free_state);
+        if(quick){
+            if(!probe || expired(&until))return nullptr;
+            // 50 encoder positions/s. 384 covers the entire <=6 s input
+            // including the padding added by TravelPolicy, with spare context.
+            p.audio_ctx=384;
+            if(whisper_full_with_state(ctx,probe.get(),p,samples.data(),count)!=0)return nullptr;
+        }else if(whisper_full(ctx,p,samples.data(),count)!=0)return nullptr;
+        if(expired(&until))return nullptr;
         std::string result;
         if(automatic){
             const int id=whisper_full_lang_id(ctx);
@@ -66,9 +82,15 @@ Java_io_github_qkdhdh11stack_m98smartai_OfflineVoice_decode(JNIEnv *env,jclass,j
             if(!detected)return nullptr;
             result=std::string(detected)+"\n";
         }
-        for(int i=0;i<whisper_full_n_segments(ctx);i++){
-            if(whisper_full_get_segment_no_speech_prob(ctx,i)>.88f)continue;
-            if(auto* value=whisper_full_get_segment_text(ctx,i))result+=value;
+        int segments=quick ? whisper_full_n_segments_from_state(probe.get()) : whisper_full_n_segments(ctx);
+        for(int i=0;i<segments;i++){
+            if(quick){
+                if(whisper_full_get_segment_no_speech_prob_from_state(probe.get(),i)>.60f)return nullptr;
+                if(auto* value=whisper_full_get_segment_text_from_state(probe.get(),i))result+=value;
+            }else{
+                if(whisper_full_get_segment_no_speech_prob(ctx,i)>.88f)continue;
+                if(auto* value=whisper_full_get_segment_text(ctx,i))result+=value;
+            }
         }
         auto a=env->NewByteArray(static_cast<jsize>(result.size()));
         if(a && !result.empty())env->SetByteArrayRegion(a,0,result.size(),reinterpret_cast<const jbyte*>(result.data()));

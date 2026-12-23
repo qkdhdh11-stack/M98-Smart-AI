@@ -101,6 +101,17 @@ final class PocketMode {
         p.edit().putString(key+"_device",device).putString(key,note).apply();
         return note;
     }
+    static String appendTouchTiming(Context c,String note,String detail){
+        if(note.isEmpty() || detail.isEmpty())return note;
+        SharedPreferences p=prefs(c);
+        String key=captureKey(true);
+        String device=p.getString(GlassesBackgroundService.KEY_MAC,"");
+        if(device.isEmpty() || !device.equalsIgnoreCase(p.getString(key+"_device",""))
+                || !note.equals(p.getString(key,"")))return note;
+        String updated=note+"\n"+detail;
+        p.edit().putString(key,updated).apply();
+        return updated;
+    }
     static String captureNote(Context c,boolean touch){
         SharedPreferences p=prefs(c);
         String key=captureKey(touch);
