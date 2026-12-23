@@ -14,6 +14,7 @@ public final class ShortRecognitionTest {
             check(!OfflineQuickAnswer.shortQuestion(s));
         check(!new ShortRecognition.Result(null,new String[]{"zh","지금 몇 시야?"},false).quick());
         check(ShortRecognition.Preview.eligible(140,500,false));
+        check(ShortRecognition.Preview.eligible(140,280,false));
         check(!ShortRecognition.Preview.eligible(140,100,false));
         check(!ShortRecognition.Preview.eligible(140,500,true));
         check(!ShortRecognition.Preview.eligible(300,500,false));
@@ -23,6 +24,17 @@ public final class ShortRecognitionTest {
         check(!p.matches(185,1420,true));
         check(p.result()[0].equals("ko"));
         AtomicInteger api=new AtomicInteger(),device=new AtomicInteger();
+        String[] shot={"ko","미리보기 찍어 줘."};
+        check(ShortRecognition.verifyPreview(shot,()->shot,()->true)==shot);
+        check(ShortRecognition.verifyPreview(shot,()->clock(),()->true)==null);
+        check(ShortRecognition.verifyPreview(shot,()->shot,()->false)==null);
+        check(!ShortRecognition.previewRequest(new String[]{"zh",shot[1]}));
+        for(String text:new String[]{"미리보기 찍어 주지 마","미리보기 찍어줘 영어로","미리보기 찍어줘 그리고","사진 찍어 줘"})
+            check(!ShortRecognition.previewRequest(new String[]{"ko",text}));
+        ShortRecognition.Result photo=ShortRecognition.run(()->{
+            Thread.sleep(2000);return RearTurn.quiet();
+        },()->ShortRecognition.verifyPreview(shot,()->shot,()->true),()->true,0);
+        check(photo.quick() && photo.online==null && photo.detected==shot);
         CountDownLatch held=new CountDownLatch(1),started=new CountDownLatch(1);
         ShortRecognition.Result fast=ShortRecognition.run(()->{
             api.incrementAndGet();started.countDown();held.await(4,TimeUnit.SECONDS);return RearTurn.question("늦은 응답");

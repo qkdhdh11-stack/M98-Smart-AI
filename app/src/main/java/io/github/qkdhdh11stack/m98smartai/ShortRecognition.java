@@ -4,8 +4,8 @@ import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 
 /**
- * One remote transcription. Only a complete Korean clock/date/count question
- * may win early on the phone. No partials, translated text, or device commands.
+ * One remote transcription. Only a complete Korean clock/date/count question or verified preview request
+ * may win early on the phone. No partials, translated text, or other device commands.
  */
 final class ShortRecognition {
     private static final ThreadPoolExecutor WORK = new ThreadPoolExecutor(
@@ -14,7 +14,7 @@ final class ShortRecognition {
                 thread.setDaemon(true);
                 return thread;
             });
-    static final long DELAY_MS=180;
+    static final long DELAY_MS=0;
     private ShortRecognition(){}
 
     // At most one speculative decode per button press. All input stays on the phone.
@@ -24,7 +24,7 @@ final class ShortRecognition {
         private final Future<String[]> task;
         private Preview(int length,Future<String[]> task){this.untilMs=length;this.task=task;}
         static boolean eligible(int frames,int quiet,boolean onset){
-            return !onset && frames>=50 && frames<=250 && quiet>=360 && quiet<1200
+            return !onset && frames>=50 && frames<=250 && quiet>=280 && quiet<1200
                     && frames*20-quiet>500;
         }
         static Preview start(int frames,Callable<String[]> decoder){
@@ -44,6 +44,20 @@ final class ShortRecognition {
         }
         String[] ready(){return task.isDone()?result():null;}
     }
+    static boolean previewRequest(String[] speech){
+        return speech!=null && speech.length==2 && "ko".equals(speech[0])
+                && speech[1]!=null && speech[1].matches("\\s*미리\\s*보기(?:로)?\\s*찍어\\s*(?:줘|주세요)[.!]?\\s*");
+    }
+
+    // A speculative transcript alone must never trigger the shutter.
+    static String[] verifyPreview(String[] partial,Callable<String[]> full,
+                                  BooleanSupplier current)throws Exception{
+        if(!previewRequest(partial))return partial;
+        if(!current.getAsBoolean() || Thread.currentThread().isInterrupted())return null;
+        String[] confirmed=full.call();
+        return current.getAsBoolean() && previewRequest(confirmed)?confirmed:null;
+    }
+
     static final class Result {
         final RearTurn online;
         final String[] detected;
@@ -52,8 +66,8 @@ final class ShortRecognition {
             this.online=online;this.detected=detected;this.failure=failure;
         }
         boolean quick(){
-            return detected!=null && "ko".equals(detected[0])
-                    && OfflineQuickAnswer.shortQuestion(detected[1]);
+            return previewRequest(detected) || (detected!=null && detected.length==2 && "ko".equals(detected[0])
+                    && detected[1]!=null && OfflineQuickAnswer.shortQuestion(detected[1]));
         }
     }
 

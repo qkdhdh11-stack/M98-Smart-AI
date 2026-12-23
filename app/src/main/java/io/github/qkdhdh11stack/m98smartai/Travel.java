@@ -221,12 +221,15 @@ final class Travel {
                     return RearTurn.identified("ko",early[1],"",true).via("휴대폰 · 미리 인식");
                 ShortRecognition.Result result=ShortRecognition.run(
                         ()->GeminiAudioTranscriber.rearQuestion(client,audio),
-                        ()->preview==null?OfflineVoice.detect(c,audio):preview.result(),
-                        current,preview==null?ShortRecognition.DELAY_MS:0);
+                        ()->preview==null?OfflineVoice.detect(c,audio):
+                                ShortRecognition.verifyPreview(preview.result(),()->OfflineVoice.detect(c,audio),current),
+                        current,ShortRecognition.DELAY_MS);
                 if(!current.getAsBoolean())return RearTurn.quiet();
                 if(result.failure)weak();
                 heard=result.online;
                 detected=result.detected;
+                if(heard==null && !result.failure && ShortRecognition.previewRequest(detected))
+                    return RearTurn.identified("ko",detected[1],"",true).via("휴대폰 · 미리보기 명령 확인");
                 if(heard==null && result.quick() && !result.failure)
                     source=preview==null?"휴대폰 빠른 인식":"휴대폰 · 미리 인식";
                 else source="온라인 후 휴대폰";
