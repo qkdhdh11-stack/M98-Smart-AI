@@ -12,17 +12,26 @@ import java.util.function.Consumer;
 final class KoreanStream extends WebSocketListener {
     static final String SETUP="""
         {"setup":{"model":"models/gemini-4-live-translate",
+         "inputAudioTranscription":{},"outputAudioTranscription":{},
          "generationConfig":{"responseModalities":["AUDIO"],
          "translationConfig":{"targetLanguageCode":"ko","echoTargetLanguage":false}}}}
         """;
     static final OkHttpClient client=new OkHttpClient.Builder().followRedirects(false)
-        .connectTimeout(5,TimeUnit.SECONDS).pingInterval(15,TimeUnit.SECONDS).build();
+        .connectTimeout(5,TimeUnit.SECONDS).pingInterval(6,TimeUnit.SECONDS).build();
     private final Consumer<String> notice;
     private final Context ctx;
     private volatile WebSocket current;
     private volatile boolean online,disposed;
-    private long retry,deadline,awaiting;
-    private final BlockingQueue<byte[]> queue=new ArrayBlockingQueue<>(20);
+    private long retry,deadline;
+    volatile long sent,returned,written;
+    volatile int drops,reconnects;
+    volatile String source="",translation="",reason="";
+    private boolean nextTurn=true;
+    private static String append(String old,String extra){
+        String s=old+extra;
+        return s.length()<=130?s:s.substring(s.length()-130);
+    }
+    private final BlockingQueue<byte[]> queue=new ArrayBlockingQueue<>(128);
     private final Thread output;
     private volatile long quietUntil;
     private long now(){return SystemClock.elapsedRealtime();}
@@ -33,7 +42,7 @@ final class KoreanStream extends WebSocketListener {
     synchronized void poll(){
         if(disposed || now()<retry)return;
         if(current!=null){
-            if((!online && now()>deadline)||(awaiting>0 && now()-awaiting>8500))drop(current,"응답 지연");
+            if(!online && now()>deadline)drop(current,"응답 지연");
             return;
         }
         try{
@@ -48,8 +57,8 @@ final class KoreanStream extends WebSocketListener {
     }
     synchronized void drop(WebSocket s,String why){
         if(current!=s||disposed)return;
-        online=false;current=null;awaiting=0;queue.clear();s.cancel();
-        notice.accept("오프라인 통역 · "+why);retry=now()+12000;
+        online=false;current=null;reconnects++;reason=why;queue.clear();s.cancel();
+        notice.accept("오프라인 통역 · "+why);retry=now()+Math.min(20000,1000L<<Math.min(4,Math.max(0,reconnects-1)));
     }
     boolean available(){return online&&!disposed;}
     public synchronized void onOpen(WebSocket s,Response r){
@@ -63,10 +72,17 @@ final class KoreanStream extends WebSocketListener {
         try{
             JSONObject msg=new JSONObject(raw);
             if(msg.has("setupComplete")){online=true;notice.accept("Gemini Live · 한국어 통역 중");return;}
-            if(msg.has("error")||msg.has("goAway")){drop(s,"세션 재연결");return;}
+            if(msg.has("error")){drop(s,"API "+msg.getJSONObject("error").optInt("code"));return;}
+            if(msg.has("goAway")){drop(s,"세션 재연결");return;}
             JSONObject sc=msg.optJSONObject("serverContent");
             if(sc==null)return;
-            awaiting=0;
+            JSONObject in=sc.optJSONObject("inputTranscription"),out=sc.optJSONObject("outputTranscription");
+            if(in!=null){
+                source=append(nextTurn?"":source,in.optString("text",""));
+                nextTurn=false;
+            }
+            if(out!=null)translation=append(translation,out.optString("text",""));
+            if(sc.optBoolean("turnComplete"))nextTurn=true;
             JSONObject turn=sc.optJSONObject("modelTurn");
             if(turn==null||now()<quietUntil)return;
             JSONArray parts=turn.getJSONArray("parts");
@@ -74,17 +90,19 @@ final class KoreanStream extends WebSocketListener {
                 JSONObject data=parts.getJSONObject(i).optJSONObject("inlineData");
                 if(data==null||!data.optString("mimeType").startsWith("audio/pcm"))continue;
                 byte[] pcm=Base64.decode(data.getString("data"),Base64.DEFAULT);
-                if(!queue.offer(pcm)){queue.poll();queue.offer(pcm);}
+                returned+=pcm.length;
+                if(!queue.offer(pcm)){drops++;queue.poll();queue.offer(pcm);}
             }
         }catch(Exception bad){drop(s,"응답 확인 필요");}
     }
-    synchronized boolean feed(byte[] pcm,boolean speech){
+    synchronized boolean feed(byte[] pcm){
         if(!available())return false;
-        if(speech && awaiting==0)awaiting=now();
+        
         String data=Base64.encodeToString(pcm,Base64.NO_WRAP);
-        if(current.queueSize()>90000 || !current.send("{\"realtimeInput\":{\"audio\":{\"data\":\""+data+"\",\"mimeType\":\"audio/pcm;rate=16000\"}}}")){
+        if(current.queueSize()>180000 || !current.send("{\"realtimeInput\":{\"audio\":{\"data\":\""+data+"\",\"mimeType\":\"audio/pcm;rate=16000\"}}}")){
             drop(current,"전송 지연");return false;
         }
+        sent+=pcm.length;
         return true;
     }
     void pauseForPhoto(boolean pause){quietUntil=pause?now()+15000:0;if(pause)queue.clear();}
@@ -110,7 +128,7 @@ final class KoreanStream extends WebSocketListener {
                         if(route!=null && route.getId()!=device.getId())throw new IllegalStateException();
                         int n=track.write(data,at,Math.min(1920,data.length-at),AudioTrack.WRITE_BLOCKING);
                         if(n<=0)throw new IllegalStateException();
-                        at+=n;
+                        at+=n;written+=n;
                     }
                     data=queue.poll(2,TimeUnit.SECONDS);
                 }
@@ -122,6 +140,6 @@ final class KoreanStream extends WebSocketListener {
     synchronized void cancel(){
         disposed=true;online=false;
         if(current!=null)current.cancel();
-        current=null;queue.clear();output.interrupt();
+        current=null;queue.clear();source=translation="";output.interrupt();
     }
 }

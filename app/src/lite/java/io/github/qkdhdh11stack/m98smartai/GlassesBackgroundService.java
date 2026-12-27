@@ -25,6 +25,17 @@ public final class GlassesBackgroundService extends Service {
     private int retries,epoch,micRetries;
     private long received;
     private Interpreter ear;
+    static volatile String liveText="";
+    private long lastRestart;
+    private int restarts;
+    private void stats(){
+        if(ear==null)return;
+        liveText=ear.report()+"\n마이크 재시작 "+restarts+"회\n\n"+ear.captions();
+    }
+    private void reopen(){
+        if(now()-lastRestart<450)return;
+        lastRestart=now();restarts++;mic(true);
+    }
     private SpeechOutput voice;
     private PowerManager.WakeLock awake;
     private SharedPreferences settings;
@@ -170,7 +181,7 @@ public final class GlassesBackgroundService extends Service {
             if(e==GlassesControls.Event.SHUTTER_KEY)front();
             if(e==GlassesControls.Event.MIC_END && buttons.on){
                 int token=buttons.session;long prior=received;
-                main.postDelayed(()->{if(buttons.accept(token)&&prior==received)mic(true);},230);
+                main.postDelayed(()->{if(buttons.accept(token)&&prior==received)reopen();},230);
             }
         });
     }
@@ -191,7 +202,7 @@ public final class GlassesBackgroundService extends Service {
         if(!buttons.rear(now()))return;
         fault=last="";
         if(!buttons.on){end();last="연속 통역 종료";display();return;}
-        mode="외국어 감지 중";int id=buttons.session;
+        restarts=0;liveText="";mode="통역 연결 중";int id=buttons.session;
         ear=new Interpreter(getApplicationContext(),msg->main.post(()->{
             if(buttons.accept(id)){mode=msg;display();}
         }),text->main.post(()->{if(buttons.accept(id))speak(text,false);}));
@@ -199,15 +210,15 @@ public final class GlassesBackgroundService extends Service {
     }
     private void monitor(int id){
         if(!buttons.accept(id))return;
-        awake.acquire(60000);
-        if(now()-received>1900){
+        awake.acquire(60000);stats();
+        if(now()-received>1150){
             if(++micRetries>4){buttons.on=false;end();fault="마이크 응답 없음 · 다시 눌러 주세요";display();return;}
-            received=now();mic(true);
+            received=now();reopen();
         }
         main.postDelayed(()->monitor(id),800);
     }
     private void end(){
-        if(ear!=null){mic(false);ear.stop();ear=null;}
+        liveText="";if(ear!=null){mic(false);ear.stop();ear=null;}
         pending.clear();if(!readingPhoto)voice.stop();
     }
     private void halt(){

@@ -42,6 +42,21 @@ public class LiteChecks {
         check(f.receive(end).length==100);
         f.receive(header);data[3]=25;f.receive(wrap(152,data));check(f.receive(end)==null);
         check(!VoiceEndpointDetector.containsSpeech(new byte[16000],16000,1,500));
+        AudioFlow flow=new AudioFlow();
+        List<Integer> order=new ArrayList<>();
+        flow.hold(new byte[]{1});flow.hold(new byte[]{2});
+        check(flow.send(new byte[]{3}, b->order.add((int)b[0])));
+        check(order.equals(Arrays.asList(1,2,3)));
+        check(!flow.send(new byte[]{4}, b->false));
+        check(flow.send(new byte[]{5}, b->order.add((int)b[0])));
+        check(order.equals(Arrays.asList(1,2,3,4,5)));
+        byte[] quiet=new byte[3200];
+        flow.level(quiet);check(flow.peak==0);
+        byte[] small={100,0};flow.level(small);check((small[0]&255)>100);
+        byte[] loud={0,-128,-1,127};flow.level(loud);check(Arrays.equals(loud,new byte[]{0,-128,-1,127}));
+        int[] forwarded={0};
+        for(int k=0;k<600;k++)flow.send(quiet,b->{forwarded[0]+=b.length;return true;});
+        check(forwarded[0]==60*32000);
         System.out.println("Passed "+count+" checks");
     }
 }

@@ -11,7 +11,15 @@ import java.util.*;
 
 public final class HomeActivity extends Activity {
     private SharedPreferences p;
-    private TextView lamp,detail,device,pack;
+    private TextView lamp,detail,device,pack,report;
+    private final Handler timer=new Handler(Looper.getMainLooper());
+    private final Runnable update=new Runnable(){
+        public void run(){
+            String v=GlassesBackgroundService.liveText;
+            report.setVisibility(v.isEmpty()?View.GONE:View.VISIBLE);
+            report.setText(v);timer.postDelayed(this,650);
+        }
+    };
     private Button connect,key;
     private final int mint=0xff71e8c2,white=0xfff5fcff,dim=0xffb3c5cd;
     private final SharedPreferences.OnSharedPreferenceChangeListener change=(s,k)->render();
@@ -43,10 +51,11 @@ public final class HomeActivity extends Activity {
             v.setPadding(dp(20)+a.left,a.top+dp(24),dp(20)+a.right,a.bottom+dp(36));return i;
         });
         scroll.addView(root);setContentView(scroll);
-        line(root,"M98 Lite",30,white);
+        line(root,"M98 Lite  1.0.1",28,white);
         device=line(root,"",15,dim);
         LinearLayout state=group(root);
         lamp=line(state,"",23,mint);detail=line(state,"",15,white);
+        report=line(state,"",14,dim);report.setVisibility(View.GONE);
         connect=action(state,"안경 연결",this::toggle);
         LinearLayout guide=group(root);
         line(guide,"앞버튼   사진 설명",18,white);
@@ -55,7 +64,7 @@ public final class HomeActivity extends Activity {
         line(guide,"외국어를 한국어로 들려줘요. 다시 누르면 멈춰요. 한국어는 건너뛰도록 설정돼요.",14,dim);
         LinearLayout settings=group(root);
         line(settings,"통역 준비",18,white);
-        line(settings,"온라인 통역 중 주변 음성과 촬영한 미리보기를 Google Gemini에 전송해요. API 비용이 발생할 수 있어요.",14,dim);
+        line(settings,"온라인 통역을 켜면 주변 소리가 무음 구간까지 계속 Gemini로 전송돼요. 앞버튼을 누르면 사진 미리보기를 보내요. API 비용이 발생할 수 있어요.",14,dim);
         key=action(settings,"Gemini 키 등록",this::editKey);
         pack=line(settings,"",14,dim);
         action(settings,"오프라인 언어팩 준비",this::packs);
@@ -63,8 +72,8 @@ public final class HomeActivity extends Activity {
         line(root,"오프라인 통역은 기기 내 Whisper와 Google 번역을 사용해요.",13,dim);
         if(p.getBoolean("enabled",false)&&allowed())start();
     }
-    protected void onResume(){super.onResume();p.registerOnSharedPreferenceChangeListener(change);render();}
-    protected void onPause(){p.unregisterOnSharedPreferenceChangeListener(change);super.onPause();}
+    protected void onResume(){super.onResume();timer.post(update);p.registerOnSharedPreferenceChangeListener(change);render();}
+    protected void onPause(){p.unregisterOnSharedPreferenceChangeListener(change);timer.removeCallbacks(update);report.setText("");super.onPause();}
     private void render(){
         boolean enabled=p.getBoolean("enabled",false),linked=enabled&&p.getBoolean("connected",false);
         String addr=p.getString("address","");
