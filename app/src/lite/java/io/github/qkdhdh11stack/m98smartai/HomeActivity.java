@@ -139,10 +139,15 @@ public final class HomeActivity extends Activity {
         action(box,"오프라인 언어팩 준비",this::packs);
         pack=line(box,"",14,dim);
         line(box,"온라인 통역 중에는 무음 구간을 포함한 주변 소리와 번역할 문장이 Gemini로 전송돼요. 앞버튼으로 찍은 사진 미리보기도 전송돼요. API 비용이 발생할 수 있어요.",14,dim);
-        line(box,"버전 1.0.11",13,dim);
+        line(box,"버전 1.0.12",13,dim);
         report=line(box,GlassesBackgroundService.liveText,14,dim);render();
         AlertDialog d=new AlertDialog.Builder(this).setTitle("설정").setView(scroll).setPositiveButton("닫기",null).create();
         d.setOnDismissListener(x->{key=null;pack=report=null;});d.show();
+    }
+    @Override protected void onStart(){
+        super.onStart();
+        // Also handle reentry from the launcher when Android reuses the task.
+        launchPending=true;
     }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);setIntent(intent);launchPending=true;
@@ -215,13 +220,17 @@ public final class HomeActivity extends Activity {
             }
         }
         if(list.isEmpty()){message("블루투스 설정에서 M98을 먼저 페어링하세요");return;}
+        if(!choose&&list.size()==1){useDevice(list.get(0));return;}
         chooser=new AlertDialog.Builder(this).setTitle("연결할 안경").setItems(labels.toArray(new String[0]),(d,i)->{
-            BluetoothDevice selected=list.get(i);
-            if(p.getBoolean("enabled",false)&&selected.getAddress().equals(saved)){start();return;}
-            p.edit().putString("address",selected.getAddress()).putString("name",selected.getName())
-                .putBoolean("enabled",true).putBoolean("connected",false).putString("light","대기").putString("state","연결 중").apply();start();
+            useDevice(list.get(i));
         }).setNegativeButton("취소",null).create();
         chooser.setOnDismissListener(d->chooser=null);chooser.show();
+    }
+    private void useDevice(BluetoothDevice selected){
+        if(p.getBoolean("enabled",false)&&selected.getAddress().equals(p.getString("address",""))){start();return;}
+        p.edit().putString("address",selected.getAddress()).putString("name",selected.getName())
+            .putBoolean("enabled",true).putBoolean("connected",false).putString("light","대기").putString("state","연결 중").apply();
+        start();
     }
     public void onRequestPermissionsResult(int id,String[] names,int[] grants){
         super.onRequestPermissionsResult(id,names,grants);

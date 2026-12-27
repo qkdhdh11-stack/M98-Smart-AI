@@ -20,6 +20,8 @@ public final class GlassesBackgroundService extends Service {
     private final ExecutorService camera=Executors.newSingleThreadExecutor();
     private final ArrayDeque<String> pending=new ArrayDeque<>();
     private BluetoothGatt link;
+    private boolean transportUp,fastAttempt;
+    private long lastFast=-30000L;
     private BluetoothGattCharacteristic writer;
     private boolean active,ready,discovering,audio,photos,photoBusy,readingPhoto,hadOutput;
     private String mac="",mode="",last="",fault="";
@@ -77,7 +79,7 @@ public final class GlassesBackgroundService extends Service {
         }
         String address=settings.getString(KEY_MAC,"");
         if(!BluetoothAdapter.checkBluetoothAddress(address)){stopSelf();return START_NOT_STICKY;}
-        if(active && address.equals(mac))return START_STICKY;
+        if(active && address.equals(mac)){wakeLink();return START_STICKY;}
         if(active)disconnect();
         active=true;mac=address;
         startForeground(87,note("연결 중"));connect();return START_STICKY;
@@ -87,16 +89,36 @@ public final class GlassesBackgroundService extends Service {
         display();
         try{
             BluetoothAdapter a=getSystemService(BluetoothManager.class).getAdapter();
-            if(a!=null&&a.isEnabled())link=a.getRemoteDevice(mac).connectGatt(this,true,callback,BluetoothDevice.TRANSPORT_LE);
+            if(a!=null&&a.isEnabled()){
+                // Remain registered for the saved pair while the glasses are off.
+                fastAttempt=output() && now()-lastFast>=30000L;
+                if(fastAttempt)lastFast=now();
+                link=a.getRemoteDevice(mac).connectGatt(this,!fastAttempt,callback,BluetoothDevice.TRANSPORT_LE);
+                BluetoothGatt attempt=link;
+                if(attempt!=null&&fastAttempt)main.postDelayed(()->{
+                    if(active&&link==attempt&&!transportUp)retry();
+                },9000);
+            }
         }catch(RuntimeException ignored){}
         if(link==null)retry();
+    }
+    // If Android reports the paired audio device before the BLE buttons are ready,
+    // allow the existing handshake to finish before doing a single direct attempt.
+    private void wakeLink(){
+        if(!active||ready||transportUp||fastAttempt||!output())return;
+        int pendingEpoch=epoch;
+        main.postDelayed(()->{
+            if(!active||epoch!=pendingEpoch||ready||transportUp||fastAttempt
+                    ||!output()||now()-lastFast<30000L)return;
+            disconnect();connect();
+        },1500);
     }
     private void retry(){
         disconnect();display();int e=epoch;
         main.postDelayed(()->{if(e==epoch)connect();},Math.min(12000,GlassesReconnect.retryMs(++retries)));
     }
     private void disconnect(){
-        halt();photoRetries=0;epoch++;ready=audio=photos=discovering=hadOutput=false;
+        halt();transportUp=fastAttempt=false;photoRetries=0;epoch++;ready=audio=photos=discovering=hadOutput=false;
         subs.clear();writer=null;last=fault="";
         BluetoothGatt old=link;link=null;
         if(old!=null)try{old.close();}catch(RuntimeException ignored){}
@@ -107,6 +129,7 @@ public final class GlassesBackgroundService extends Service {
                 if(g!=link)return;
                 if(status!=0||state==BluetoothProfile.STATE_DISCONNECTED){retry();return;}
                 if(state!=BluetoothProfile.STATE_CONNECTED)return;
+                transportUp=true;
                 try{if(!g.requestMtu(517))discover(g);}catch(RuntimeException e){retry();return;}
                 main.postDelayed(()->discover(g),1600);
                 main.postDelayed(()->{if(g==link&&!ready)retry();},12000);
@@ -165,7 +188,7 @@ public final class GlassesBackgroundService extends Service {
         public void onAudioDevicesRemoved(AudioDeviceInfo[] d){route();}
     };
     private void route(){
-        if(!ready)return;
+        if(!ready){wakeLink();return;}
         boolean available=output();
         if(hadOutput&&!available){halt();fault="안경 오디오 연결 끊김";}
         if(!hadOutput&&available)fault="";
