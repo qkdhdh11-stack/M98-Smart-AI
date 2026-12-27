@@ -55,7 +55,7 @@ public final class HomeActivity extends Activity {
             v.setPadding(dp(20)+a.left,a.top+dp(24),dp(20)+a.right,a.bottom+dp(36));return i;
         });
         scroll.addView(root);setContentView(scroll);
-        line(root,"M98 Lite  1.0.6",28,white);
+        line(root,"M98 Lite  1.0.7",28,white);
         device=line(root,"",15,dim);
         LinearLayout state=group(root);
         lamp=line(state,"",23,mint);detail=line(state,"",15,white);

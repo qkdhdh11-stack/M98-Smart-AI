@@ -26,30 +26,88 @@ final class Conversation extends Dialog {
     private TextView selectedLang,opposite,subtitle;
     private boolean typingKorean=false;
     private FrameLayout history;
-    private TextView upper,lower,modeKey,erase,listen;
-    private ScrollView upperScroll,lowerScroll;
+    private TextView modeKey,erase,listen;
+    private Side upper,lower;
+    private final class Side extends BaseAdapter {
+        final ListView panel=new ListView(owner);
+        final boolean foreign;
+        boolean auto=true;
+        Side(boolean foreign){
+            this.foreign=foreign;
+            panel.setDivider(null);panel.setAdapter(this);
+            panel.setOnScrollListener(new AbsListView.OnScrollListener(){
+                public void onScrollStateChanged(AbsListView v,int state){
+                    if(state==SCROLL_STATE_TOUCH_SCROLL)auto=false;
+                    if(state==SCROLL_STATE_IDLE && !panel.canScrollVertically(1))auto=true;
+                }
+                public void onScroll(AbsListView v,int first,int count,int total){}
+            });
+        }
+        void refresh(){
+            notifyDataSetChanged();
+            if(auto && !logMode)panel.post(()->{
+                if(auto && !logMode && isShowing()){
+                    panel.setSelection(getCount()-1);
+                    panel.post(()->{
+                        if(!auto||panel.getChildCount()==0)return;
+                        int diff=panel.getChildAt(panel.getChildCount()-1).getBottom()-panel.getHeight();
+                        if(diff>0)panel.scrollListBy(diff);
+                    });
+                }
+            });
+        }
+        public int getCount(){return Math.max(1,rows.size());}
+        public CaptionLog.Line getItem(int i){return rows.isEmpty()?null:rows.get(i);}
+        public long getItemId(int i){return rows.isEmpty()?0:getItem(i).id;}
+        public View getView(int i,View ignored,ViewGroup parent){
+            CaptionLog.Line row=getItem(i);
+            if(row==null){
+                TextView hint=text(foreign?"…":"안경 뒷버튼을 누르거나 텍스트를 입력하세요.",16,dim);
+                hint.setGravity(Gravity.CENTER);return hint;
+            }
+            boolean reply=!row.target.isEmpty();
+            String shown=foreign?(reply?row.ko:row.src):(reply?row.src:row.ko);
+            boolean translated=foreign==reply;
+            LinearLayout card=box(true);card.setPadding(dp(4),dp(4),dp(4),dp(5));
+            if(i==0||!row.session.equals(rows.get(i-1).session)){
+                TextView date=text(stamp.format(new Date(row.time)),12,dim);date.setGravity(Gravity.CENTER);
+                card.addView(date,-1,-2);
+            }
+            TextView words=text(shown.isEmpty()?"…":shown,foreign?20:17,translated?mint:white);
+            words.setBackground(surface(translated?0xff12342f:0xff1b222b));
+            words.setPadding(dp(13),dp(10),dp(13),dp(10));
+            words.setOnLongClickListener(v->{
+                if(shown.isEmpty())return false;
+                owner.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("통역",shown));
+                toast("복사했어요");return true;
+            });
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+            lp.setMargins(translated?0:dp(25),0,translated?dp(25):0,0);
+            card.addView(words,lp);
+            if(!foreign&&reply&&!row.ko.isEmpty()&&!row.ko.startsWith("번역 실패")){
+                TextView replay=button(playing==row.id?"■ 중지":"▶ "+row.target+" 재생",()->play(row));
+                replay.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);card.addView(replay,-1,-2);
+            }
+            return card;
+        }
+    }
     private boolean logMode;
     private CaptionLog.Line current;
     private void redraw(){
         adapter.notifyDataSetChanged();
-        current=rows.isEmpty()?null:rows.get(rows.size()-1);
-        CaptionLog.Line last=current;
-        if(last!=null && !last.target.isEmpty() && !last.target.equals(TextReply.names[TextReply.selected(owner)])){
-            last=null;current=null;
+        if(!logMode){upper.refresh();lower.refresh();}
+        current=null;
+        for(int i=rows.size()-1;i>=0;i--){
+            CaptionLog.Line x=rows.get(i);
+            if(!x.target.isEmpty()&&x.target.equals(TextReply.names[TextReply.selected(owner)])){
+                if(!x.ko.isEmpty()&&!x.ko.startsWith("번역 실패"))current=x;
+                break;
+            }
         }
-        boolean reply=last!=null && !last.target.isEmpty();
-        String foreign=last==null?"…":reply?last.ko:last.src;
-        String korean=last==null?"안경 뒷버튼을 누르거나\n텍스트를 입력하세요.":reply?last.src:last.ko;
-        updateLabel(upper,upperScroll,foreign.isEmpty()?"…":foreign);
-        updateLabel(lower,lowerScroll,korean.isEmpty()?"번역 중…":korean);
-        boolean canPlay=reply&&!last.ko.isEmpty()&&!last.ko.startsWith("번역 실패");
+        boolean canPlay=current!=null;
         listen.setEnabled(playing!=-1||canPlay);
         listen.setAlpha(listen.isEnabled()?1f:.4f);
         listen.setText(playing!=-1?"■  중지":"▶  재생");
-    }
-    private void updateLabel(TextView t,ScrollView scroll,String content){
-        if(content.contentEquals(t.getText()))return;
-        t.setText(content);scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
     }
     private void switchMode(){
         logMode=!logMode;
@@ -59,7 +117,7 @@ final class Conversation extends Dialog {
         directionBar.setVisibility(history.getVisibility());
         subtitle.setText(logMode?"대화 모드":"마주보기");
         modeKey.setText(logMode?"마주보기":"대화 모드");
-        if(logMode){follow=true;bottom();}else redraw();
+        if(logMode){follow=true;bottom();}else{upper.auto=lower.auto=true;redraw();}
     }
     private void input(boolean toLocal){
         int code=TextReply.selected(owner);
@@ -146,15 +204,15 @@ final class Conversation extends Dialog {
         language=button("",this::choose);label();
         LinearLayout topBar=box(false);topBar.addView(language);
         topBar.addView(new Space(owner),new LinearLayout.LayoutParams(0,1,1));
+        topBar.addView(button("↓",()->{upper.auto=true;upper.refresh();}));
         topBar.addView(button("⌨",()->input(false)));top.addView(topBar,-1,-2);
-        upperScroll=new ScrollView(owner);upperScroll.setFillViewport(true);
-        upper=text("…",22,mint);upper.setGravity(Gravity.CENTER);upper.setTypeface(null,1);
-        upper.setOnClickListener(v->input(false));upperScroll.addView(upper,-1,-2);
-        top.addView(upperScroll,new LinearLayout.LayoutParams(-1,0,1));
+        upper=new Side(true);
+        top.addView(upper.panel,new LinearLayout.LayoutParams(-1,0,1));
         face.addView(top,new LinearLayout.LayoutParams(-1,0,1));
         View divider=new View(owner);divider.setBackgroundColor(0xff52616c);face.addView(divider,-1,dp(1));
         LinearLayout low=box(true),lowBar=box(false);
         lowBar.addView(button("한국어  ▾",this::choose));
+        lowBar.addView(button("↓",()->{lower.auto=true;lower.refresh();}));
         lowBar.addView(new Space(owner),new LinearLayout.LayoutParams(0,1,1));
         listen=button("▶  재생",()->{
             if(playing!=-1){phone.stop();playing=-1;redraw();}
@@ -162,10 +220,8 @@ final class Conversation extends Dialog {
         });
         listen.setBackground(surface(0xff143932));listen.setEnabled(false);lowBar.addView(listen);
         low.addView(lowBar,-1,-2);
-        lowerScroll=new ScrollView(owner);lowerScroll.setFillViewport(true);
-        lower=text("",18,white);lower.setGravity(Gravity.CENTER);lower.setOnClickListener(v->input(true));
-        lowerScroll.addView(lower,-1,-2);
-        low.addView(lowerScroll,new LinearLayout.LayoutParams(-1,0,1));
+        lower=new Side(false);
+        low.addView(lower.panel,new LinearLayout.LayoutParams(-1,0,1));
         TextView keyboard=button("⌨   텍스트 입력",()->input(true));keyboard.setBackground(surface(0xff19262f));
         low.addView(keyboard,-1,-2);face.addView(low,new LinearLayout.LayoutParams(-1,0,1));
         page.addView(face,new LinearLayout.LayoutParams(-1,0,1));
