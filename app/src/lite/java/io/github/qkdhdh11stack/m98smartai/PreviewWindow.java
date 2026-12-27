@@ -14,7 +14,7 @@ final class PreviewWindow {
     int packets;
     boolean ack,done,waiting;
     void open(long now){
-        boolean retain=early>=0 && now>=early && now-early<=350 && !end;
+        boolean retain=early>=0 && now>=early && now-early<=350;
         if(!retain)close();
         early=-1;waiting=true;
     }
@@ -27,11 +27,18 @@ final class PreviewWindow {
         if(waiting||data==null)return;
         if(early<0||now-early>350){
             close();
-            if(data.length<5||data[0]!=82||data[1]!=88||(data[4]&255)!=151)return;
+            if(data.length<1||data[0]!=82||data.length>=2&&data[1]!=88||
+                    data.length>=5&&(data[4]&255)!=151)return;
             early=now;
         }
         consume(data);
-        if(end)close();
+        if(end&&!covered())close();
+    }
+    // Only framed RX notifications can share the control characteristic.
+    static boolean photoEnvelope(byte[] p){
+        if(p==null||p.length<5||p[0]!=82||p[1]!=88)return false;
+        int tag=p[4]&255;
+        return tag>=151&&tag<=153;
     }
     void expire(long now){if(!waiting&&early>=0&&now-early>=350)close();}
     byte[] packet(byte[] data){

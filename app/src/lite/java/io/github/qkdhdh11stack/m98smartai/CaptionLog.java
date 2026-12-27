@@ -59,14 +59,16 @@ final class CaptionLog {
         private final ArrayDeque<Part> foreign=new ArrayDeque<>();
         private Part source;
         private Runnable timer;
+        private boolean betweenTurns;
+        private long lastKoreanNanos;
         Session(){synchronized(CaptionLog.this){clear();current=this;}}
         private void resetTurn(){
             if(timer!=null)ui.removeCallbacks(timer);
-            timer=null;source=null;foreign.clear();
+            timer=null;source=null;foreign.clear();betweenTurns=false;
         }
         private void seal(){
             if(timer!=null)ui.removeCallbacks(timer);
-            timer=null;
+            timer=null;betweenTurns=false;
             if(source!=null){
                 source.inDone=true;
                 if(source.korean)request(rows.get(source.id),source.language,true,true);
@@ -91,7 +93,14 @@ final class CaptionLog {
             if(current!=this)return;
             for(String piece:segments(a))input(piece,code);
             for(String piece:segments(b))output(piece);
-            if(done){seal();resetTurn();}
+            if(done){
+                // A server turn may end in the middle of a spoken Korean sentence.
+                // Do not extend the idle deadline on empty server messages.
+                if(source!=null&&source.korean){
+                    betweenTurns=true;
+                    foreign.clear();
+                }else{seal();resetTurn();}
+            }
         }}
         private List<String> segments(String text){
             ArrayList<String> parts=new ArrayList<>();
@@ -110,14 +119,49 @@ final class CaptionLog {
             String trimmed=text.trim();
             return text.endsWith("\n")||!trimmed.isEmpty()&&".!?。！？".indexOf(trimmed.charAt(trimmed.length()-1))>=0;
         }
+        private void waitForKorean(){
+            if(timer!=null)ui.removeCallbacks(timer);
+            String text=source.in.toString().trim();
+            // Unpunctuated polite endings can settle quickly. Allow extra time
+            // for modifiers, connective endings and dependent nouns.
+            int delay=2000;
+            if(text.endsWith("요")||text.endsWith("니다")||text.endsWith("니까"))delay=900;
+            else if(text.endsWith(" 수")||text.endsWith("지")||text.endsWith("은")||
+                    text.endsWith("는")||text.endsWith("운")||text.endsWith("고")||
+                    text.endsWith("을")||text.endsWith("를")||text.endsWith(","))delay=3000;
+            timer=new Runnable(){public void run(){synchronized(CaptionLog.this){
+                if(current==Session.this&&timer==this)seal();
+            }}};
+            ui.postDelayed(timer,delay);
+        }
+        private void koreanInput(String piece){
+            StringBuilder text=source.in;
+            long now=System.nanoTime();
+            // Keep subword deltas intact. Restore word spacing where separate
+            // turns omit the leading space. A line break is not punctuation.
+            piece=piece.replace('\n',' ').replace('\r',' ');
+            if(piece.isBlank()){
+                if(text.length()>0&&!Character.isWhitespace(text.charAt(text.length()-1)))text.append(' ');
+                return;
+            }
+            if(text.length()>0 && (betweenTurns||now-lastKoreanNanos>=850_000_000L)
+                    && !Character.isWhitespace(text.charAt(text.length()-1))
+                    && Character.isLetterOrDigit(piece.charAt(0)))text.append(' ');
+            betweenTurns=false;
+            lastKoreanNanos=now;
+            text.append(piece);source.publish();
+            if(ends(piece)||text.length()>1200)seal();
+            else waitForKorean();
+        }
         private void input(String piece,String code){
             if(piece.isBlank()&&source==null)return;
             boolean hangul=Transcript.korean(piece);
             boolean words=piece.codePoints().anyMatch(Character::isLetter);
             boolean ko=hangul||code.startsWith("ko")&&source!=null&&source.korean;
+            if(source!=null&&source.korean&&words&&source.language!=TextReply.selected(app))seal();
             if(source!=null&&words&&ko!=source.korean){
                 boolean marked=code.startsWith("ko")||(!code.isEmpty()&&!code.equals("und")&&!hangul);
-                if(marked||hangul&&piece.trim().length()>1||!hangul&&piece.trim().length()>3)seal();
+                if(betweenTurns||marked||hangul&&piece.trim().length()>1||!hangul&&piece.trim().length()>3)seal();
             }
             if(source==null){
                 if(piece.isBlank())return;
@@ -127,15 +171,9 @@ final class CaptionLog {
                     if(!ko)foreign.add(source);
                 }
             }
+            if(source.korean){koreanInput(piece);return;}
             source.in.append(piece);source.publish();
-            if(ends(piece)||source.in.length()>1200){seal();return;}
-            if(source.korean){
-                if(timer!=null)ui.removeCallbacks(timer);
-                timer=new Runnable(){public void run(){synchronized(CaptionLog.this){
-                    if(current==Session.this&&timer==this)seal();
-                }}};
-                ui.postDelayed(timer,850);
-            }
+            if(ends(piece)||source.in.length()>1200)seal();
         }
         private void output(String piece){
             Part target=null;
@@ -153,6 +191,7 @@ final class CaptionLog {
         }}
     }
     synchronized void typed(String message,int language,boolean toLocal){
+        if(current!=null&&current.source!=null&&current.source.korean)current.seal();
         Line line=new Line(++serial,System.currentTimeMillis(),generation,message,"",
             toLocal?TextReply.names[language]:"");
         rows.put(line.id,line);changed();request(line,language,true,toLocal);
