@@ -43,45 +43,109 @@ final class CaptionLog {
     }
     synchronized List<Line> snapshot(){return new ArrayList<>(rows.values());}
     final class Session {
-        private final Transcript turn=new Transcript();
-        private long row;
-        private int language;
-        private boolean online;
+        private final class Part {
+            final long id=++serial,at=System.currentTimeMillis();
+            final int language=TextReply.selected(app);
+            final StringBuilder in=new StringBuilder(),out=new StringBuilder();
+            boolean inDone,outDone,korean;
+            void publish(){
+                Line line=new Line(id,at,generation,in.toString().trim(),out.toString().trim(),
+                    korean?TextReply.names[language]:"");
+                rows.put(id,line);changed();
+            }
+        }
+        // Input and translated text are independent streams. A Korean reply must
+        // never consume a late Korean translation belonging to the previous speaker.
+        private final ArrayDeque<Part> foreign=new ArrayDeque<>();
+        private Part source;
         private Runnable timer;
         Session(){synchronized(CaptionLog.this){clear();current=this;}}
-        void offline(String a,String b){synchronized(CaptionLog.this){
-            if(current!=this)return;
-            add("","",true);online=false;add(a,b,true);
-        }}
-        void live(String a,String b,boolean done){synchronized(CaptionLog.this){
-            if(current!=this)return;
-            online=true;add(a,b,done);
-        }}
         private void resetTurn(){
             if(timer!=null)ui.removeCallbacks(timer);
-            timer=null;row=0;turn.next();
+            timer=null;source=null;foreign.clear();
         }
-        private void add(String src,String ko,boolean finish){
-            if(!turn.hasText())language=TextReply.selected(app);
-            turn.add(src,ko,System.currentTimeMillis());
+        private void seal(){
             if(timer!=null)ui.removeCallbacks(timer);
             timer=null;
-            boolean done=finish||turn.full();
-            if(turn.keep()){
-                if(row==0)row=++serial;
-                boolean reverse=turn.reverse();
-                Line line=new Line(row,turn.time(),generation,turn.source(),turn.result(),
-                    reverse?TextReply.names[language]:"");
-                rows.put(row,line);changed();
-                if(reverse&&done)request(line,language,online,true);
-                else if(reverse){
-                    timer=new Runnable(){public void run(){synchronized(CaptionLog.this){
-                        if(current==Session.this&&timer==this)add("","",true);
-                    }}};
-                    ui.postDelayed(timer,850);
+            if(source!=null){
+                source.inDone=true;
+                if(source.korean)request(rows.get(source.id),source.language,true,true);
+                source=null;
+            }
+            prune();
+        }
+        private void prune(){
+            while(!foreign.isEmpty()&&(foreign.size()>24||foreign.peek().inDone&&foreign.peek().outDone))
+                foreign.remove();
+        }
+        void offline(String a,String b){synchronized(CaptionLog.this){
+            if(current!=this)return;
+            seal();resetTurn();
+            if(a.isBlank()&&b.isBlank())return;
+            Part p=new Part();p.in.append(a);p.out.append(b);
+            p.korean=Transcript.korean(a)&&b.isBlank();p.publish();
+            if(p.korean)request(rows.get(p.id),p.language,false,true);
+        }}
+        void live(String a,String b,boolean done){live(a,b,done,"");}
+        void live(String a,String b,boolean done,String code){synchronized(CaptionLog.this){
+            if(current!=this)return;
+            for(String piece:segments(a))input(piece,code);
+            for(String piece:segments(b))output(piece);
+            if(done){seal();resetTurn();}
+        }}
+        private List<String> segments(String text){
+            ArrayList<String> parts=new ArrayList<>();
+            int from=0;
+            for(int i=0;i<text.length();i++){
+                char c=text.charAt(i);
+                if("!?。！？\n".indexOf(c)>=0||c=='.'&&(i+1==text.length()||Character.isWhitespace(text.charAt(i+1)))){
+                    while(i+1<text.length()&&".?!。！？".indexOf(text.charAt(i+1))>=0)i++;
+                    parts.add(text.substring(from,i+1));from=i+1;
                 }
             }
-            if(done)resetTurn();
+            if(from<text.length())parts.add(text.substring(from));
+            return parts;
+        }
+        private boolean ends(String text){
+            String trimmed=text.trim();
+            return text.endsWith("\n")||!trimmed.isEmpty()&&".!?。！？".indexOf(trimmed.charAt(trimmed.length()-1))>=0;
+        }
+        private void input(String piece,String code){
+            if(piece.isBlank()&&source==null)return;
+            boolean hangul=Transcript.korean(piece);
+            boolean words=piece.codePoints().anyMatch(Character::isLetter);
+            boolean ko=hangul||code.startsWith("ko")&&source!=null&&source.korean;
+            if(source!=null&&words&&ko!=source.korean){
+                boolean marked=code.startsWith("ko")||(!code.isEmpty()&&!code.equals("und")&&!hangul);
+                if(marked||hangul&&piece.trim().length()>1||!hangul&&piece.trim().length()>3)seal();
+            }
+            if(source==null){
+                if(piece.isBlank())return;
+                if(!ko)for(Part p:foreign)if(p.in.length()==0){source=p;break;}
+                if(source==null){
+                    source=new Part();source.korean=ko;
+                    if(!ko)foreign.add(source);
+                }
+            }
+            source.in.append(piece);source.publish();
+            if(ends(piece)||source.in.length()>1200){seal();return;}
+            if(source.korean){
+                if(timer!=null)ui.removeCallbacks(timer);
+                timer=new Runnable(){public void run(){synchronized(CaptionLog.this){
+                    if(current==Session.this&&timer==this)seal();
+                }}};
+                ui.postDelayed(timer,850);
+            }
+        }
+        private void output(String piece){
+            Part target=null;
+            for(Part p:foreign)if(!p.outDone){target=p;break;}
+            if(target==null){
+                if(piece.isBlank()||source!=null&&source.korean)return;
+                target=new Part();foreign.add(target);
+            }
+            target.out.append(piece);target.outDone=ends(piece)||target.out.length()>1200;
+            target.publish();prune();
         }
         void finish(){synchronized(CaptionLog.this){
             if(current!=this)return;

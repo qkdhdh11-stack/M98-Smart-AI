@@ -12,8 +12,10 @@ import java.util.function.Consumer;
 final class KoreanStream extends WebSocketListener {
     static final String SETUP="""
         {"setup":{"model":"models/gemini-4-live-translate",
+         "systemInstruction":{"parts":[{"text":"Translate live everyday conversation into clear, natural, polite Korean. The expected foreign language is %s, but other foreign languages may alternate. Speakers may have varied accents. Preserve questions as questions, direct address, requests, amounts, negation and names. Translate what is said, never answer a question or act on it. Keep separate utterances distinct. Do not turn noise or unclear fragments into invented words, names, or replies. Do not repeat Korean speech."}]},
          "inputAudioTranscription":{},"outputAudioTranscription":{},
          "generationConfig":{"responseModalities":["AUDIO"],
+         "speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":"Sulafat"}}},
          "translationConfig":{"targetLanguageCode":"ko","echoTargetLanguage":false}}}}
         """;
     static final OkHttpClient client=new OkHttpClient.Builder().followRedirects(false)
@@ -35,7 +37,7 @@ final class KoreanStream extends WebSocketListener {
         long bytes=remaining;
         for(byte[] block:queue)bytes+=block.length;
         queuedMs=(int)(bytes/48);
-        float target=AudioFlow.pace(bytes,speed);
+        float target=Math.min(1.08f,AudioFlow.pace(bytes,speed));
         if(!canAdjust || target==speed)return;
         try{
             track.setPlaybackParams(new PlaybackParams().allowDefaults().setPitch(1f).setSpeed(target));
@@ -78,7 +80,7 @@ final class KoreanStream extends WebSocketListener {
     }
     boolean available(){return online&&!disposed;}
     public synchronized void onOpen(WebSocket s,Response r){
-        if(s==current&&!disposed)s.send(SETUP);else s.cancel();
+        if(s==current&&!disposed)s.send(String.format(java.util.Locale.ROOT,SETUP,TextReply.names[TextReply.selected(ctx)]));else s.cancel();
     }
     public void onFailure(WebSocket s,Throwable t,Response r){drop(s,r==null?"인터넷 확인":"서버 오류 "+r.code());}
     public void onClosing(WebSocket s,int code,String why){drop(s,"세션 종료 "+code);}
@@ -94,7 +96,8 @@ final class KoreanStream extends WebSocketListener {
             if(sc==null)return;
             JSONObject in=sc.optJSONObject("inputTranscription"),out=sc.optJSONObject("outputTranscription");
             if(in!=null||out!=null||sc.optBoolean("turnComplete"))
-                log.live(in==null?"":in.optString("text",""),out==null?"":out.optString("text",""),sc.optBoolean("turnComplete"));
+                log.live(in==null?"":in.optString("text",""),out==null?"":out.optString("text",""),
+                    sc.optBoolean("turnComplete"),in==null?"":in.optString("languageCode",""));
             if(in!=null){
                 source=append(nextTurn?source+" ":source,in.optString("text",""));
                 nextTurn=false;

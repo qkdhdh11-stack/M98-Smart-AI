@@ -14,6 +14,23 @@ final class SpeechOutput {
     private final Context app;
     private TranslationPlayer routed;
     private TextToSpeech tts;
+    private android.speech.tts.Voice fixedKorean;
+    private android.speech.tts.Voice installedVoice(Locale language){
+        boolean korean="ko".equals(language.getLanguage());
+        if(korean&&fixedKorean!=null)return fixedKorean;
+        android.speech.tts.Voice best=null;
+        int bestScore=Integer.MIN_VALUE;
+        for(android.speech.tts.Voice v:tts.getVoices()){
+            if(v.isNetworkConnectionRequired()||!v.getLocale().getLanguage().equals(language.getLanguage()))continue;
+            if(v.getFeatures()!=null && v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))continue;
+            int score=v.getQuality()+(korean&&"KR".equals(v.getLocale().getCountry())?1000:0);
+            if(best==null||score>bestScore||score==bestScore&&v.getName().compareTo(best.getName())<0){
+                best=v;bestScore=score;
+            }
+        }
+        if(korean)fixedKorean=best;
+        return best;
+    }
     private boolean ready;
     private String currentId;
     private final Listener listener;
@@ -35,7 +52,7 @@ final class SpeechOutput {
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .setUsage(AudioAttributes.USAGE_MEDIA)
                             .build());
-                    tts.setSpeechRate(1.05f);
+                    tts.setSpeechRate(1.0f);
                     tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override public void onStart(String id) {
                             progress(id, "AI 음성 재생 시작", false);
@@ -103,13 +120,7 @@ final class SpeechOutput {
         }
         if(offline) {
             try {
-                android.speech.tts.Voice selected=null;
-                for(android.speech.tts.Voice v:tts.getVoices()){
-                    if(v.isNetworkConnectionRequired() || !v.getLocale().getLanguage().equals(language.getLanguage()))continue;
-                    if(v.getFeatures()!=null && v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))continue;
-                    if(selected==null||v.getLocale().equals(language))selected=v;
-                    if(v.getLocale().equals(language))break;
-                }
+                android.speech.tts.Voice selected=installedVoice(language);
                 if(selected==null || tts.setVoice(selected)!=TextToSpeech.SUCCESS){
                     listener.status("선택한 언어의 음성팩이 필요해요.");return;
                 }

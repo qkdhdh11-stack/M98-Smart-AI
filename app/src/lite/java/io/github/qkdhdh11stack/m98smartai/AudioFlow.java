@@ -7,6 +7,18 @@ import java.util.function.Predicate;
 final class AudioFlow {
     private final ArrayDeque<byte[]> preRoll=new ArrayDeque<>();
     private float gain=1;
+    private float previous,filtered;
+    // Continuous 75 Hz high-pass. Keep every sample and avoid pumping ambient
+    // rumble up to the level of a weak syllable.
+    private void filter(byte[] block){
+        for(int i=0;i<block.length;i+=2){
+            int x=(short)((block[i]&255)|(block[i+1]<<8));
+            filtered=0.9855f*(x-previous)+0.971f*filtered;
+            previous=x;
+            int y=Math.max(-32768,Math.min(32767,Math.round(filtered)));
+            block[i]=(byte)y;block[i+1]=(byte)(y>>8);
+        }
+    }
     int peak;
     private final int[] peaks=new int[20];
     private int head,hang;
@@ -51,6 +63,7 @@ final class AudioFlow {
         return true;
     }
     void level(byte[] block){
+        if(block.length==3200)filter(block);
         int max=0;
         for(int i=0;i<block.length;i+=2)
             max=Math.max(max,Math.abs((int)(short)((block[i]&255)|(block[i+1]<<8))));
@@ -58,12 +71,12 @@ final class AudioFlow {
         peaks[head++%peaks.length]=max;
         int recent=0;for(int v:peaks)recent=Math.max(recent,v);recentPeak=recent;
         // Preserve the previous response for normal speech. Extend gain only for weak voiced blocks.
-        boolean voiced=speech(block,max) && recentPeak<6000;
+        boolean voiced=speech(block,max);
         float limit=23500f/Math.max(1,max);
-        float target=voiced?Math.min(10f,Math.max(4f,9000f/max)):(max<90?1f:4f);
+        float target=voiced?Math.min(8f,Math.max(2f,8000f/max)):(max<90?1f:Math.min(3f,1f+max/450f));
         float before=Math.min(gain,Math.max(1f,limit));
         target=Math.max(1f,Math.min(target,limit));
-        gain=target<gain?target:gain+(voiced?.48f:.18f)*(target-gain);
+        gain=max<35?1f:before+(target<before?.42f:voiced?.58f:.32f)*(target-before);
         applied=gain;
         for(int i=0;i<block.length;i+=2){
             int x=(short)((block[i]&255)|(block[i+1]<<8));
