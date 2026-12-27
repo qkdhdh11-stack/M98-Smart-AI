@@ -13,7 +13,7 @@ public final class HomeActivity extends Activity {
     private SharedPreferences p;
     private Conversation conversation;
     private boolean opened;
-    private TextView lamp,detail,device,pack,report;
+    private TextView lamp,detail,pack,report;
     private final Handler timer=new Handler(Looper.getMainLooper());
     private final Runnable update=new Runnable(){
         public void run(){
@@ -43,7 +43,7 @@ public final class HomeActivity extends Activity {
     private TextView connected,battery,local,photoDetail;
     private boolean launchPending=true,requesting;
     private AlertDialog chooser;
-    private DashboardIcon meter;
+    private LinearLayout status;
     private final int card=0xff192832;
     private LinearLayout layout(boolean row){
         LinearLayout v=new LinearLayout(this);
@@ -97,26 +97,13 @@ public final class HomeActivity extends Activity {
             v.setPadding(dp(18)+a.left,a.top+dp(10),dp(18)+a.right,a.bottom+dp(18));return i;
         });
         scroll.addView(root);setContentView(scroll);
-        LinearLayout header=layout(true);stretch(header,label("내 안경",25,white,true));
-        TextView help=label("?",20,white,true);help.setGravity(Gravity.CENTER);
-        help.setContentDescription("안경 사용법");tap(help,card,24,this::help);
-        header.addView(help,dp(48),dp(48));root.addView(header,-1,-2);gap(root,10);
-        LinearLayout hero=layout(false);
-        GradientDrawable tint=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff244947,0xff192c39});
-        tint.setCornerRadius(dp(22));hero.setBackground(new android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(0x33aaeedd),tint,null));
-        hero.setFocusable(true);hero.setOnClickListener(v->connectionOptions());
-        hero.setPadding(dp(17),dp(13),dp(17),dp(14));
-        LinearLayout top=layout(true);connected=label("",14,mint,true);stretch(top,connected);
-        device=label("",14,dim,true);top.addView(device);hero.addView(top,-1,-2);
-        ImageView art=new ImageView(this);art.setImageResource(R.drawable.mint_glasses);
-        art.setScaleType(ImageView.ScaleType.FIT_CENTER);art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        hero.addView(art,-1,dp(108));
-        LinearLayout charge=layout(true);stretch(charge,label("안경 배터리",14,dim,true));
-        battery=label("",18,white,true);charge.addView(battery);gap(charge,6);
-        meter=new DashboardIcon(this,5,mint);charge.addView(meter,dp(25),dp(25));
-        hero.addView(charge,-1,-2);root.addView(hero,-1,-2);gap(root,12);
-        LinearLayout status=layout(false);status.setPadding(dp(10),dp(10),dp(8),dp(4));
+        LinearLayout top=layout(true);
+        tap(top,0xff183331,18,this::connectionOptions);
+        top.setMinimumHeight(dp(56));top.setPadding(dp(16),dp(12),dp(16),dp(12));
+        connected=label("",16,mint,true);stretch(top,connected);
+        battery=label("",16,white,true);top.addView(battery);
+        root.addView(top,-1,-2);
+        status=layout(false);status.setPadding(dp(10),dp(10),dp(8),dp(4));
         lamp=label("",14,dim,true);detail=label("",14,dim,false);status.addView(lamp);gap(status,2);status.addView(detail);
         root.addView(status,-1,-2);
         pair(root,tile(0,"대화 통역",mint,()->openConversation(0)),
@@ -125,12 +112,10 @@ public final class HomeActivity extends Activity {
             tile(3,"사진 설명",0xffa9c4ff,this::photo));
         local=label("",15,mint,true);
         pair(root,compact(8,local,this::chooseLanguage),compact(7,label("설정",15,mint,true),this::settings));
-        gap(root,16);
-        TextView foot=label("M98 Lite  1.0.10",12,0xff8ba5ae,false);foot.setGravity(Gravity.CENTER);root.addView(foot,-1,-2);
     }
     private void help(){
         new AlertDialog.Builder(this).setTitle("안경 사용법").setMessage(
-            "앱을 열면 등록한 안경에 자동으로 연결해요. 연결 후에는 화면을 잠가도 안경 버튼을 사용할 수 있어요. 연결을 끊거나 안경을 바꾸려면 위의 안경 그림을 누르세요. 휴대폰의 블루투스에서 안경 미디어 오디오도 켜 주세요.\n\n뒷버튼 · 연속 통역\n한 번 누르면 시작해요. 다시 누르면 통역이 끝나고 대화가 모두 사라져요. 한국어를 현지어로 번역한 문장은 재생을 눌러야 휴대폰에서 읽어 줘요.\n\n앞버튼 · 사진 설명\n한 번 누르면 사진 미리보기를 받아 설명해요. 자동으로 다시 찍지 않아요.")
+            "앱을 열면 등록한 안경에 자동으로 연결해요. 연결 후에는 화면을 잠가도 안경 버튼을 사용할 수 있어요. 연결을 끊거나 안경을 바꾸려면 상단 연결 상태를 누르세요. 휴대폰의 블루투스에서 안경 미디어 오디오도 켜 주세요.\n\n뒷버튼 · 연속 통역\n한 번 누르면 시작해요. 다시 누르면 통역이 끝나고 대화가 모두 사라져요. 한국어를 현지어로 번역한 문장은 재생을 눌러야 휴대폰에서 읽어 줘요.\n\n앞버튼 · 사진 설명\n한 번 누르면 사진 미리보기를 받아 설명해요. 자동으로 다시 찍지 않아요.")
             .setPositiveButton("닫기",null).show();
     }
     private void chooseLanguage(){
@@ -149,10 +134,12 @@ public final class HomeActivity extends Activity {
     private void settings(){
         ScrollView scroll=new ScrollView(this);LinearLayout box=layout(false);
         box.setPadding(dp(18),dp(10),dp(18),dp(12));scroll.addView(box);
+        action(box,"안경 사용법",this::help);
         key=action(box,"Gemini 키",this::editKey);
         action(box,"오프라인 언어팩 준비",this::packs);
         pack=line(box,"",14,dim);
         line(box,"온라인 통역 중에는 무음 구간을 포함한 주변 소리와 번역할 문장이 Gemini로 전송돼요. 앞버튼으로 찍은 사진 미리보기도 전송돼요. API 비용이 발생할 수 있어요.",14,dim);
+        line(box,"버전 1.0.11",13,dim);
         report=line(box,GlassesBackgroundService.liveText,14,dim);render();
         AlertDialog d=new AlertDialog.Builder(this).setTitle("설정").setView(scroll).setPositiveButton("닫기",null).create();
         d.setOnDismissListener(x->{key=null;pack=report=null;});d.show();
@@ -174,15 +161,15 @@ public final class HomeActivity extends Activity {
         int level=p.getInt(DevicePower.PERCENT,-1);
         boolean valid=linked && addr.equals(p.getString(DevicePower.OWNER,"")) && PowerReadings.valid(level)
             && System.currentTimeMillis()-p.getLong(DevicePower.TIME,0)<900000;
-        connected.setText(linked?"●  연결됨":enabled?"●  연결 대기":"●  안경 연결");
+        connected.setText(linked?"●  연결됨":enabled?"●  연결 대기":"●  연결 안 됨");
         connected.setTextColor(linked?mint:enabled?0xffffd452:dim);
-        device.setText(p.getString("name","M98"));
-        battery.setText(valid?level+"%":"—");meter.charge(valid?level:-1);
+        battery.setText("배터리  "+(valid?level+"%":"—"));
         local.setText(TextReply.names[TextReply.selected(this)]+"  ▾");
         String label=enabled?p.getString("light","대기"):"대기";
+        status.setVisibility("대기".equals(label)?View.GONE:View.VISIBLE);
         lamp.setText("●  "+label);
         lamp.setTextColor(switch(label){case "작업 중"->0xffffd452;case "완료"->0xff66ed96;case "확인 필요"->0xffff9985;default->dim;});
-        String desc=!enabled?"위의 안경 그림을 눌러 연결하세요":p.getString("state","연결 중");
+        String desc=!enabled?"상단 연결 상태를 눌러 연결하세요":p.getString("state","연결 중");
         boolean photos=linked&&p.getBoolean("photos",false);
         detail.setText(desc+(linked&&!photos&&!desc.contains("채널")?"\n미리보기 채널 미연결":""));
         if(photoDetail!=null)photoDetail.setText((photos?"미리보기 채널 연결됨":"미리보기 채널 미연결")+"\n"+desc);
