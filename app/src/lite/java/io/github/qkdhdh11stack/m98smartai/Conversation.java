@@ -289,8 +289,11 @@ final class Conversation extends Dialog {
             state.setOnClickListener(v->dismiss());
             state.setTextColor(fault?0xffff9688:busy||active?0xffffd65c:"완료".equals(light)?0xff66ed96:dim);
             syncRows();
-            main.postDelayed(this,350);
+
         }
+    };
+    private final SharedPreferences.OnSharedPreferenceChangeListener stateChanged=(prefs,key)->{
+        if(!main.hasCallbacks(tick))main.post(tick);
     };
     private long epoch=-1;
     private final Runnable resetView=()->{if(isShowing())syncRows();};
@@ -315,10 +318,13 @@ final class Conversation extends Dialog {
             playing=-1;redraw();
             if(!msg.contains("완료"))toast(msg);
         }));
-        db.onReset=resetView;main.post(tick);
+        prefs.registerOnSharedPreferenceChangeListener(stateChanged);
+        db.onReset=resetView;db.onChange=resetView;main.post(tick);
     }
     protected void onStop(){
+        prefs.unregisterOnSharedPreferenceChangeListener(stateChanged);
         if(db.onReset==resetView)db.onReset=null;
+        if(db.onChange==resetView)db.onChange=null;
         rows.clear();current=null;version=-1;
         main.removeCallbacksAndMessages(null);
         if(phone!=null)phone.close();playing=-1;super.onStop();

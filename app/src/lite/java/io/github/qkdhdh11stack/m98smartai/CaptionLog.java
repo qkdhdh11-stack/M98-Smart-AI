@@ -13,7 +13,7 @@ final class CaptionLog {
         return instance;
     }
     private final Context app;
-    private CaptionLog(Context c){app=c;}
+    private CaptionLog(Context c){app=c;replies.allowCoreThreadTimeOut(true);}
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final LinkedHashMap<Long,Line> rows=new LinkedHashMap<>();
     private final ThreadPoolExecutor replies=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,
@@ -21,7 +21,12 @@ final class CaptionLog {
     private Session current;
     private long serial;
     volatile long generation,revision;
-    volatile Runnable onReset;
+    volatile Runnable onReset,onChange;
+    private void changed(){
+        revision++;
+        Runnable r=onChange;
+        if(r!=null&&!ui.hasCallbacks(r))ui.postDelayed(r,100);
+    }
     static final class Line {
         final long id,time;final String session,src,ko,target;
         Line(long id,long at,long epoch,String input,String output,String lang){
@@ -67,7 +72,7 @@ final class CaptionLog {
                 boolean reverse=turn.reverse();
                 Line line=new Line(row,turn.time(),generation,turn.source(),turn.result(),
                     reverse?TextReply.names[language]:"");
-                rows.put(row,line);revision++;
+                rows.put(row,line);changed();
                 if(reverse&&done)request(line,language,online,true);
                 else if(reverse){
                     timer=new Runnable(){public void run(){synchronized(CaptionLog.this){
@@ -86,7 +91,7 @@ final class CaptionLog {
     synchronized void typed(String message,int language,boolean toLocal){
         Line line=new Line(++serial,System.currentTimeMillis(),generation,message,"",
             toLocal?TextReply.names[language]:"");
-        rows.put(line.id,line);revision++;request(line,language,true,toLocal);
+        rows.put(line.id,line);changed();request(line,language,true,toLocal);
     }
     private void request(Line line,int language,boolean remote,boolean toLocal){
         long epoch=generation;
@@ -102,6 +107,6 @@ final class CaptionLog {
     }
     private synchronized void complete(long epoch,Line line,String answer){
         if(epoch!=generation||rows.get(line.id)!=line)return;
-        rows.put(line.id,new Line(line.id,line.time,epoch,line.src,answer,line.target));revision++;
+        rows.put(line.id,new Line(line.id,line.time,epoch,line.src,answer,line.target));changed();
     }
 }

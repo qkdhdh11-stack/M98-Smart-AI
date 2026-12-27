@@ -30,7 +30,16 @@ public final class GlassesBackgroundService extends Service {
     private long received;
     private Interpreter ear;
     static volatile String liveText="";
-    private long lastRestart;
+    private long lastRestart,checkMicAfter;
+    private int stopAttempts;
+    private final Runnable standby=()->{
+        if(!active||photoBusy||buttons.on||!fault.isEmpty())return;
+        last="";display();
+    };
+    private void completed(String message){
+        last=message;display();main.removeCallbacks(standby);
+        main.postDelayed(standby,2500);
+    }
     private int restarts;
     private void stats(){
         if(ear==null)return;
@@ -57,7 +66,7 @@ public final class GlassesBackgroundService extends Service {
         boolean busy=photoBusy||buttons.on;
         String label=!fault.isEmpty()?"확인 필요":busy?"작업 중":last.isEmpty()?"대기":"완료";
         String desc=!fault.isEmpty()?fault:photoBusy?stage:
-            buttons.on?mode:!last.isEmpty()?last:ready?(hadOutput?"버튼을 눌러 시작하세요":"안경 미디어 오디오 대기"):"안경 연결 중";
+            buttons.on?mode:!last.isEmpty()?last:ready?(hadOutput?"안경 버튼 대기 중":"안경 미디어 오디오 대기"):"안경 연결 중";
         if(photoBusy&&buttons.on)desc+=" · 통역 켜짐";
         if(photoBusy&&buttons.waiting)desc+=" · "+preview.packets+"개";
         settings.edit().putString("light",label).putString("state",desc).putBoolean("connected",ready)
@@ -116,10 +125,10 @@ public final class GlassesBackgroundService extends Service {
     }
     private void retry(){
         disconnect();display();int e=epoch;
-        main.postDelayed(()->{if(e==epoch)connect();},Math.min(12000,GlassesReconnect.retryMs(++retries)));
+        main.postDelayed(()->{if(e==epoch)connect();},GlassesReconnect.retryMs(++retries));
     }
     private void disconnect(){
-        halt();transportUp=fastAttempt=false;photoRetries=0;epoch++;ready=audio=photos=discovering=hadOutput=false;
+        main.removeCallbacks(standby);halt();transportUp=fastAttempt=false;photoRetries=0;epoch++;ready=audio=photos=discovering=hadOutput=false;
         subs.clear();writer=null;last=fault="";
         BluetoothGatt old=link;link=null;
         if(old!=null)try{old.close();}catch(RuntimeException ignored){}
@@ -224,7 +233,13 @@ public final class GlassesBackgroundService extends Service {
             if(data[4]==0x53){DevicePower.record(this,g,PowerReadings.m98(data));return;}
             if(!ready)return;
             if(data[4]==0x46){
-                if(ear!=null && OpusFrameBuffer.isAudioPacket(data)){received=now();micRetries=0;ear.offer(data);}
+                if(OpusFrameBuffer.isAudioPacket(data)){
+                    if(ear!=null){received=now();micRetries=0;ear.offer(data);}
+                    else if(!buttons.on&&stopAttempts>0&&now()>=checkMicAfter){
+                        // Retry only if actual audio still arrives after the stop command.
+                        stopAttempts--;checkMicAfter=now()+900;mic(false);
+                    }
+                }
                 return;
             }
             GlassesControls.Event e=GlassesControls.parse(data);
@@ -254,12 +269,14 @@ public final class GlassesBackgroundService extends Service {
         if(!buttons.on&&!output()){fault="안경 미디어 오디오를 연결하세요";display();return;}
         if(!buttons.rear(now()))return;
         fault=last="";
-        if(!buttons.on){end();last="연속 통역 종료";display();return;}
+        main.removeCallbacks(standby);
+        if(!buttons.on){end();completed("연속 통역 종료");return;}
+        stopAttempts=0;
         restarts=0;liveText="";mode="통역 연결 중";int id=buttons.session;
         ear=new Interpreter(getApplicationContext(),msg->main.post(()->{
             if(buttons.accept(id)){mode=msg;display();}
         }),text->main.post(()->{if(buttons.accept(id))speak(text,false);}));
-        received=now();micRetries=0;mic(true);display();monitor(id);
+        received=now();micRetries=0;mic(true);monitor(id);display();
     }
     private void monitor(int id){
         if(!buttons.accept(id))return;
@@ -271,16 +288,21 @@ public final class GlassesBackgroundService extends Service {
         main.postDelayed(()->monitor(id),800);
     }
     private void end(){
-        liveText="";if(ear!=null){mic(false);ear.stop();ear=null;}
+        liveText="";
+        if(ear!=null){
+            stopAttempts=2;checkMicAfter=now()+500;mic(false);ear.stop();ear=null;
+        }
+        if(!photoBusy&&awake.isHeld())awake.release();
         pending.clear();if(!readingPhoto)voice.stop();
     }
     private void halt(){
-        photoText="";buttons.reset();readingPhoto=photoBusy=false;end();preview.close();
+        photoText="";buttons.reset();readingPhoto=photoBusy=false;end();stopAttempts=0;preview.close();
         if(awake.isHeld())awake.release();
     }
     private void front(){
         if(!photos||!output()){photoText="";fault=!photos?"미리보기 채널 미연결":"안경 오디오 미연결";display();return;}
         if(!buttons.front(now()))return;
+        main.removeCallbacks(standby);
         if(readingPhoto){voice.stop();readingPhoto=false;if(ear!=null)ear.pause(false);}
         photoText="";preview.open(now());stage="미리보기 수신 중";photoBusy=true;last=fault="";display();
         int id=buttons.photo;
@@ -319,7 +341,7 @@ public final class GlassesBackgroundService extends Service {
         if(!done && !msg.contains("실패")&&!msg.contains("오류")&&!msg.contains("음성팩"))return;
         if(readingPhoto){
             readingPhoto=photoBusy=false;if(ear!=null)ear.pause(false);
-            if(done)last="사진 설명 완료";else fault="한국어 음성 출력 확인";display();
+            if(done)completed("사진 설명 완료");else{fault="한국어 음성 출력 확인";display();}
         }else if(!done&&buttons.on){fault="한국어 음성팩과 안경 출력 확인";display();}
         if(buttons.on&&!pending.isEmpty())speak(pending.removeFirst(),false);
     }

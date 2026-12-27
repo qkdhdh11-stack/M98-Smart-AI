@@ -20,12 +20,19 @@ public final class HomeActivity extends Activity {
             String v=GlassesBackgroundService.liveText;
             if(v.isEmpty())opened=false;
             else if(!opened && !isFinishing() && hasWindowFocus())openConversation(0);
-            if(report!=null){report.setVisibility(v.isEmpty()?View.GONE:View.VISIBLE);report.setText(v);}timer.postDelayed(this,650);
+            if(report!=null){report.setVisibility(v.isEmpty()?View.GONE:View.VISIBLE);report.setText(v);}
+            if(report!=null&&!v.isEmpty())timer.postDelayed(this,1000);
         }
     };
     private Button key;
     private final int mint=0xff71e8c2,white=0xfff5fcff,dim=0xffb3c5cd;
-    private final SharedPreferences.OnSharedPreferenceChangeListener change=(s,k)->render();
+    private final SharedPreferences.OnSharedPreferenceChangeListener change=(s,k)->{
+        render();timer.removeCallbacks(update);timer.post(update);
+    };
+    public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(focus&&p!=null){timer.removeCallbacks(update);timer.post(update);}
+    }
     private int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
     private GradientDrawable bg(int color,int radius){
         GradientDrawable g=new GradientDrawable();g.setCornerRadius(dp(radius));g.setColor(color);return g;
@@ -100,7 +107,7 @@ public final class HomeActivity extends Activity {
     }
     private void help(){
         new AlertDialog.Builder(this).setTitle("안경 사용법").setMessage(
-            "앱을 열면 등록한 안경에 자동으로 연결해요. 연결 후에는 화면을 잠가도 안경 버튼을 사용할 수 있어요. 연결을 끊거나 안경을 바꾸려면 상단 연결 상태를 누르세요. 휴대폰의 블루투스에서 안경 미디어 오디오도 켜 주세요.\n\n뒷버튼 · 연속 통역\n한 번 누르면 시작해요. 다시 누르면 통역이 끝나고 대화가 모두 사라져요. 한국어를 현지어로 번역한 문장은 재생을 눌러야 휴대폰에서 읽어 줘요.\n\n앞버튼 · 사진 설명\n한 번 누르면 사진 미리보기를 받아 설명해요. 자동으로 다시 찍지 않아요.")
+            "앱을 열면 등록한 안경에 자동으로 연결해요. 연결 후에는 화면을 잠가도 안경 버튼을 사용할 수 있어요. 연결을 끊거나 안경을 바꾸려면 상단 연결 상태를 누르세요. 휴대폰의 블루투스에서 안경 미디어 오디오도 켜 주세요.\n\n뒷버튼 · 연속 통역\n한 번 누르면 연속 통역을 시작해요. 다시 누르면 마이크가 꺼지고 대화가 지워져요. 안경은 연결된 채로 대기해요. 한국어를 현지어로 번역한 문장은 재생을 눌러야 휴대폰에서 읽어 줘요.\n\n앞버튼 · 사진 설명\n한 번 누르면 사진 미리보기를 받아 설명해요. 자동으로 다시 찍지 않아요.")
             .setPositiveButton("닫기",null).show();
     }
     private void photo(){
@@ -119,10 +126,10 @@ public final class HomeActivity extends Activity {
         action(box,"오프라인 언어팩 준비",this::packs);
         pack=line(box,"",14,dim);
         line(box,"온라인 통역 중에는 무음 구간을 포함한 주변 소리와 번역할 문장이 Gemini로 전송돼요. 앞버튼으로 찍은 사진 미리보기도 전송돼요. API 비용이 발생할 수 있어요.",14,dim);
-        line(box,"버전 1.0.13",13,dim);
+        line(box,"버전 1.0.14",13,dim);
         report=line(box,GlassesBackgroundService.liveText,14,dim);render();
         AlertDialog d=new AlertDialog.Builder(this).setTitle("설정").setView(scroll).setPositiveButton("닫기",null).create();
-        d.setOnDismissListener(x->{key=null;pack=report=null;});d.show();
+        d.setOnDismissListener(x->{key=null;pack=report=null;});d.show();timer.removeCallbacks(update);timer.post(update);
     }
     @Override protected void onStart(){
         super.onStart();
