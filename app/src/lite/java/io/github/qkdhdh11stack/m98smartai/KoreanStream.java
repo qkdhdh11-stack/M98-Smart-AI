@@ -20,6 +20,7 @@ final class KoreanStream extends WebSocketListener {
         .connectTimeout(5,TimeUnit.SECONDS).pingInterval(6,TimeUnit.SECONDS).build();
     private final Consumer<String> notice;
     private final Context ctx;
+    private final CaptionLog.Session log;
     private volatile WebSocket current;
     private volatile boolean online,disposed;
     private long retry,deadline;
@@ -49,7 +50,8 @@ final class KoreanStream extends WebSocketListener {
     private final Thread output;
     private volatile long quietUntil;
     private long now(){return SystemClock.elapsedRealtime();}
-    KoreanStream(Context c,Consumer<String> notice){
+    KoreanStream(Context c,Consumer<String> notice,CaptionLog.Session session){
+        log=session;
         ctx=c;this.notice=notice;
         output=new Thread(this::render,"m98-speaker");output.start();
     }
@@ -71,7 +73,7 @@ final class KoreanStream extends WebSocketListener {
     }
     synchronized void drop(WebSocket s,String why){
         if(current!=s||disposed)return;
-        online=false;current=null;reconnects++;reason=why;queue.clear();s.cancel();
+        log.live("","",true);online=false;current=null;reconnects++;reason=why;queue.clear();s.cancel();
         notice.accept("오프라인 통역 · "+why);retry=now()+Math.min(20000,1000L<<Math.min(4,Math.max(0,reconnects-1)));
     }
     boolean available(){return online&&!disposed;}
@@ -91,6 +93,8 @@ final class KoreanStream extends WebSocketListener {
             JSONObject sc=msg.optJSONObject("serverContent");
             if(sc==null)return;
             JSONObject in=sc.optJSONObject("inputTranscription"),out=sc.optJSONObject("outputTranscription");
+            if(in!=null||out!=null||sc.optBoolean("turnComplete"))
+                log.live(in==null?"":in.optString("text",""),out==null?"":out.optString("text",""),sc.optBoolean("turnComplete"));
             if(in!=null){
                 source=append(nextTurn?source+" ":source,in.optString("text",""));
                 nextTurn=false;

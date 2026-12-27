@@ -12,6 +12,7 @@ import com.google.android.gms.tasks.Tasks;
 /** Each press starts a new instance. All queues are bounded. */
 final class Interpreter {
     private final Context app;
+    private final CaptionLog.Session log;
     private final KoreanStream cloud;
     private final Consumer<String> status,read;
     private final Thread receiver;
@@ -37,7 +38,8 @@ final class Interpreter {
     private int tail;
     Interpreter(Context app,Consumer<String> status,Consumer<String> read){
         this.app=app;this.status=status;this.read=read;
-        cloud=new KoreanStream(app,status);
+        log=CaptionLog.get(app).new Session();
+        cloud=new KoreanStream(app,status,log);
         receiver=new Thread(this::receive,"m98-opus");receiver.start();
     }
     void pause(boolean value){cloud.pauseForPhoto(value);}
@@ -98,12 +100,13 @@ final class Interpreter {
             String[] src=OfflineVoice.detect(app,new OpusPcmDecoder.Result(data,16000,1,1));
             if(stopped||cloud.available())return;
             localSource=src[1];
+            if("ko".equals(src[0]) && Transcript.korean(src[1])){log.offline(src[1],"");return;}
             if(!Controls.foreign(src[0],src[1]))return;
             try(Translator t=translator(src[0])){
                 String result=Tasks.await(t.translate(src[1]),9,TimeUnit.SECONDS);
-                if(!stopped && !cloud.available() && result.matches("(?s).*[가-힣].*")){localResult=result;localCount++;read.accept(result);}
+                if(!stopped && !cloud.available() && result.matches("(?s).*[가-힣].*")){log.offline(src[1],result);localResult=result;localCount++;read.accept(result);}
             }
         }catch(Exception error){if(!stopped&&!cloud.available())status.accept("오프라인 언어팩을 확인하세요");}
     }
-    void stop(){stopped=true;cloud.cancel();receiver.interrupt();packets.clear();local.shutdownNow();}
+    void stop(){stopped=true;cloud.cancel();log.finish();receiver.interrupt();packets.clear();local.shutdownNow();}
 }

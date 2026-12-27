@@ -94,9 +94,21 @@ public class LiteChecks {
         levels.level(loud);for(int i=0;i<19;i++)levels.level(quiet);
         check(levels.recentPeak==32768);levels.level(quiet);check(levels.recentPeak==0);
         check(levels.applied==1f);
+        Transcript tx=new Transcript();
+        check(!tx.keep());
+        tx.add("Can I have a ","",11);tx.add("glass of water?","물 한 잔 ",12);tx.add("","주시겠어요?",14);
+        check(tx.source().equals("Can I have a glass of water?"));
+        check(tx.result().equals("물 한 잔 주시겠어요?"));
+        check(!tx.reverse() && tx.keep() && tx.time()==11);
+        tx.next();check(tx.index()==1 && !tx.hasText());
+        tx.add("물 한 잔 주세요.","",15);check(tx.reverse() && tx.keep());
+        check(!Transcript.korean("สวัสดีครับ"));check(Transcript.korean("2개 주세요"));
+        check(!Transcript.korean("Can I have water?"));
+        tx.next();tx.add("A".repeat(900),"가".repeat(720),20);check(tx.full());
         System.out.println("Passed "+count+" checks");
     }
 }
+
 
 
 
