@@ -148,7 +148,7 @@ final class Conversation extends Dialog {
         edit.requestFocus();dialog.show();win.setLayout(-1,-2);
     }
     private long version=-1,playing=-1;
-    private boolean reading,follow=true;
+    private boolean follow=true;
     Conversation(Activity a){
         super(a,android.R.style.Theme_Material_NoActionBar);
         owner=a;db=CaptionLog.get(a);prefs=PocketMode.prefs(a);
@@ -229,7 +229,7 @@ final class Conversation extends Dialog {
         list=new ListView(owner);list.setDivider(null);list.setAdapter(adapter);
         list.setVerticalScrollBarEnabled(true);list.setItemsCanFocus(true);
         body.addView(list,-1,-1);
-        empty=text("안경 뒷버튼을 눌러 시작하세요.\n\n외국어는 안경으로 들려줘요.\n한국어는 선택한 언어로 표시돼요.\n▶ 재생을 누르면 휴대폰에서 읽어 줘요.",16,dim);
+        empty=text("안경 뒷버튼을 눌러 시작하세요.\n다시 누르면 대화가 모두 사라져요.\n\n외국어는 안경으로 들려줘요.\n한국어는 선택한 언어로 표시돼요.\n▶ 재생을 누르면 휴대폰에서 읽어 줘요.",16,dim);
         empty.setOnClickListener(v->input(typingKorean));empty.setGravity(Gravity.CENTER);body.addView(empty,-1,-1);list.setEmptyView(empty);
         page.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout bottom=historyActions=box(false);bottom.setVisibility(View.GONE);
@@ -277,23 +277,29 @@ final class Conversation extends Dialog {
             boolean busy="작업 중".equals(light);
             boolean linked=prefs.getBoolean("connected",false)&&prefs.getBoolean("enabled",false);
             String status=linked?prefs.getString("state","대기"):"☰  안경 연결 및 설정";
-            state.setText(db.error?"기록 저장 공간 확인":"●  "+(busy||fault?light+" · ":"")+status);
+            state.setText("●  "+(busy||fault?light+" · ":"")+status);
             state.setOnClickListener(v->dismiss());
-            state.setTextColor(db.error||fault?0xffff9688:busy||active?0xffffd65c:"완료".equals(light)?0xff66ed96:dim);
-            if(!reading && version!=db.revision){
-                reading=true;long readVersion=db.revision;
-                int from=Math.max(0,rows.size()-40);
-                db.read(from==0?0:rows.get(from).id,result->{
-                    reading=false;
-                    if(!isShowing()||from>rows.size())return;
-                    version=readVersion;
-                    rows.subList(from,rows.size()).clear();rows.addAll(result);
-                    redraw();if(logMode&&follow)bottom();
-                });
-            }
+            state.setTextColor(fault?0xffff9688:busy||active?0xffffd65c:"완료".equals(light)?0xff66ed96:dim);
+            syncRows();
             main.postDelayed(this,350);
         }
     };
+    private long epoch=-1;
+    private final Runnable resetView=()->{if(isShowing())syncRows();};
+    private void syncRows(){
+        if(version==db.revision)return;
+        boolean reset;
+        synchronized(db){
+            reset=epoch!=db.generation;epoch=db.generation;
+            version=db.revision;rows.clear();rows.addAll(db.snapshot());
+        }
+        if(reset){
+            if(playing!=-1)phone.stop();
+            playing=-1;follow=upper.auto=lower.auto=true;
+            upper.notifyDataSetChanged();lower.notifyDataSetChanged();
+        }
+        redraw();if(logMode&&follow)bottom();
+    }
     protected void onStart(){
         super.onStart();
         phone=new SpeechOutput(owner,msg->main.post(()->{
@@ -301,14 +307,17 @@ final class Conversation extends Dialog {
             playing=-1;redraw();
             if(!msg.contains("완료"))toast(msg);
         }));
-        main.post(tick);
+        db.onReset=resetView;main.post(tick);
     }
     protected void onStop(){
+        if(db.onReset==resetView)db.onReset=null;
+        rows.clear();current=null;version=-1;
         main.removeCallbacksAndMessages(null);
         if(phone!=null)phone.close();playing=-1;super.onStop();
     }
     private void toast(String s){Toast.makeText(owner,s,Toast.LENGTH_SHORT).show();}
     private void play(CaptionLog.Line line){
+        if(epoch!=db.generation)return;
         if(playing==line.id){phone.stop();playing=-1;redraw();return;}
         if(!phone.isReady()){toast("휴대폰 음성 엔진을 확인해 주세요");return;}
         int i=Arrays.asList(TextReply.names).indexOf(line.target);if(i<0)return;
@@ -318,10 +327,10 @@ final class Conversation extends Dialog {
     }
     private void clearLog(){
         new AlertDialog.Builder(owner).setTitle("통역 기록을 모두 삭제할까요?")
-            .setMessage("삭제한 기록은 복구할 수 없어요. 통역 중이라면 이후 대화부터 다시 저장해요.")
+            .setMessage("삭제한 기록은 복구할 수 없어요. 통역 중이라면 이후 대화부터 다시 표시해요.")
             .setNegativeButton("취소",null).setPositiveButton("삭제",(d,i)->{
                 phone.stop();playing=-1;
-                db.clear(ok->{if(ok){rows.clear();version=-1;follow=true;redraw();}else toast("삭제 실패");});
+                db.clear();syncRows();
             }).show();
     }
     private final class Lines extends BaseAdapter {
@@ -350,10 +359,7 @@ final class Conversation extends Dialog {
             if(!row.src.isEmpty())card.addView(text(row.src,16,dim),-1,-2);
             if(!row.ko.isEmpty())card.addView(text(row.ko,reply?20:17,reply?mint:white),-1,-2);
             else if(reply)card.addView(text("번역 대기",14,dim),-1,-2);
-            card.setOnLongClickListener(v->{
-                owner.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("통역",row.text()));
-                toast("원문과 번역을 복사했어요");return true;
-            });
+
             return outer;
         }
     }

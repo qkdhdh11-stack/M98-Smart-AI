@@ -1,149 +1,107 @@
 package io.github.qkdhdh11stack.m98smartai;
 
-import android.content.*;
-import android.database.Cursor;
-import android.database.sqlite.*;
+import android.content.Context;
 import android.os.*;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.function.Consumer;
 
-/** App-private SQLite. All reads and writes are serialized away from audio and UI. */
-final class CaptionLog extends SQLiteOpenHelper {
+/** One in-memory conversation shared by both layouts. Never persist transcript data. */
+final class CaptionLog {
     private static CaptionLog instance;
     static synchronized CaptionLog get(Context c){
         if(instance==null)instance=new CaptionLog(c.getApplicationContext());
         return instance;
     }
     private final Context app;
-    private final ExecutorService replies=Executors.newFixedThreadPool(2);
-    private CaptionLog(Context c){super(c,"interpretations.db",null,1);app=c;}
-    public void onCreate(SQLiteDatabase db){
-        db.execSQL("CREATE TABLE lines(id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT, num INTEGER, at_ms INTEGER, src TEXT, ko TEXT, target TEXT, UNIQUE(session,num))");
-    }
-    public void onUpgrade(SQLiteDatabase db,int a,int b){}
-    private final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
+    private CaptionLog(Context c){app=c;}
     private final Handler ui=new Handler(Looper.getMainLooper());
-    private volatile long generation;
-    volatile long revision;
-    volatile boolean error;
+    private final LinkedHashMap<Long,Line> rows=new LinkedHashMap<>();
+    private final ThreadPoolExecutor replies=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(64));
+    private Session current;
+    private long serial;
+    volatile long generation,revision;
+    volatile Runnable onReset;
     static final class Line {
         final long id,time;final String session,src,ko,target;
-        Line(Cursor c){id=c.getLong(0);session=c.getString(1);time=c.getLong(2);src=c.getString(3);ko=c.getString(4);target=c.getString(5);}
-        String text(){return src+(src.isEmpty()||ko.isEmpty()?"":"\n")+ko;}
+        Line(long id,long at,long epoch,String input,String output,String lang){
+            this.id=id;time=at;session=Long.toString(epoch);src=input;ko=output;target=lang;
+        }
     }
+    synchronized void clear(){
+        generation++;
+        replies.getQueue().clear();
+        if(current!=null)current.resetTurn();
+        rows.clear();revision++;
+        Runnable callback=onReset;
+        if(callback!=null)ui.post(callback);
+    }
+    synchronized List<Line> snapshot(){return new ArrayList<>(rows.values());}
     final class Session {
-        private final String key=UUID.randomUUID().toString();
         private final Transcript turn=new Transcript();
-        private long seen=generation;
-        private boolean closed,online;
-        private ScheduledFuture<?> finishKorean;
+        private long row;
         private int language;
-        synchronized void offline(String a,String b){add("","",true);online=false;add(a,b,true);}
-        synchronized void live(String a,String b,boolean done){online=true;add(a,b,done);}
-        private ScheduledFuture<?> pending;
-        synchronized void add(String src,String ko,boolean finish){
-            if(closed)return;
-            if(seen!=generation){seen=generation;turn.next();}
+        private boolean online;
+        private Runnable timer;
+        Session(){synchronized(CaptionLog.this){clear();current=this;}}
+        void offline(String a,String b){synchronized(CaptionLog.this){
+            if(current!=this)return;
+            add("","",true);online=false;add(a,b,true);
+        }}
+        void live(String a,String b,boolean done){synchronized(CaptionLog.this){
+            if(current!=this)return;
+            online=true;add(a,b,done);
+        }}
+        private void resetTurn(){
+            if(timer!=null)ui.removeCallbacks(timer);
+            timer=null;row=0;turn.next();
+        }
+        private void add(String src,String ko,boolean finish){
             if(!turn.hasText())language=TextReply.selected(app);
             turn.add(src,ko,System.currentTimeMillis());
-            if(finishKorean!=null)finishKorean.cancel(false);
-            if(!finish && turn.reverse()){
-                int idx=turn.index();
-                finishKorean=worker.schedule(()->{synchronized(this){
-                    if(!closed && idx==turn.index() && turn.reverse())add("","",true);
-                }},850,TimeUnit.MILLISECONDS);
+            if(timer!=null)ui.removeCallbacks(timer);
+            timer=null;
+            boolean done=finish||turn.full();
+            if(turn.keep()){
+                if(row==0)row=++serial;
+                boolean reverse=turn.reverse();
+                Line line=new Line(row,turn.time(),generation,turn.source(),turn.result(),
+                    reverse?TextReply.names[language]:"");
+                rows.put(row,line);revision++;
+                if(reverse&&done)request(line,language,online,true);
+                else if(reverse){
+                    timer=new Runnable(){public void run(){synchronized(CaptionLog.this){
+                        if(current==Session.this&&timer==this)add("","",true);
+                    }}};
+                    ui.postDelayed(timer,850);
+                }
             }
-            if(finish||turn.full()){
-                if(pending!=null)pending.cancel(false);
-                pending=null;save(true);turn.next();
-            }else if(turn.hasText()&&pending==null){
-                pending=worker.schedule(()->{synchronized(this){pending=null;if(!closed)save(false);}},220,TimeUnit.MILLISECONDS);
-            }
+            if(done)resetTurn();
         }
-        private void save(boolean done){
-            if(!turn.hasText()||seen!=generation)return;
-            final long epoch=seen;
-            int index=turn.index();
-            boolean keep=turn.keep();
-            boolean reverse=turn.reverse(),remote=online;
-            String input=turn.source();int choice=language;
-            ContentValues values=new ContentValues();
-            values.put("session",key);values.put("num",index);values.put("at_ms",turn.time());
-            values.put("src",turn.source());values.put("ko",turn.result());values.put("target",reverse?TextReply.names[choice]:"");
-            worker.execute(()->{
+        void finish(){synchronized(CaptionLog.this){
+            if(current!=this)return;
+            clear();current=null;
+        }}
+    }
+    synchronized void typed(String message,int language,boolean toLocal){
+        Line line=new Line(++serial,System.currentTimeMillis(),generation,message,"",
+            toLocal?TextReply.names[language]:"");
+        rows.put(line.id,line);revision++;request(line,language,true,toLocal);
+    }
+    private void request(Line line,int language,boolean remote,boolean toLocal){
+        long epoch=generation;
+        try{
+            replies.execute(()->{
                 if(epoch!=generation)return;
-                try{
-                    SQLiteDatabase db=getWritableDatabase();
-                    String where="session=? AND num=?";
-                    String[] args={key,Integer.toString(index)};
-                    if(!keep)db.delete("lines",where,args);
-                    else if(db.update("lines",values,where,args)==0)db.insertOrThrow("lines",null,values);
-                    error=false;
-                    if(reverse&&done&&keep)replies.execute(()->{
-                        if(epoch!=generation)return;
-                        String output;
-                        try{output=TextReply.translate(app,choice,input,remote);}
-                        catch(Exception unavailable){output="번역 실패 · 연결 또는 언어팩 확인";}
-                        ContentValues result=new ContentValues();result.put("ko",output);
-                        worker.execute(()->{
-                            if(epoch!=generation)return;
-                            try{getWritableDatabase().update("lines",result,where,args);}
-                            catch(RuntimeException problem){error=true;}
-                            revision++;
-                        });
-                    });
-                }catch(RuntimeException e){error=true;}
-                revision++;
+                String answer;
+                try{answer=TextReply.translate(app,language,line.src,remote,toLocal);}
+                catch(Exception unavailable){answer="번역 실패 · 연결 또는 언어팩 확인";}
+                complete(epoch,line,answer);
             });
-        }
-        synchronized void finish(){add("","",true);closed=true;}
+        }catch(RejectedExecutionException busy){complete(epoch,line,"번역 실패 · 요청이 많아요");}
     }
-    private final String manualKey=UUID.randomUUID().toString();
-    private int serial;
-    void typed(String message,int language,boolean toLocal){
-        long epoch=generation,at=System.currentTimeMillis();
-        int number=++serial;
-        worker.execute(()->{
-            if(epoch!=generation)return;
-            ContentValues v=new ContentValues();
-            v.put("session",manualKey);v.put("num",number);v.put("at_ms",at);
-            v.put("src",message);v.put("ko","");v.put("target",toLocal?TextReply.names[language]:"");
-            try{
-                long id=getWritableDatabase().insertOrThrow("lines",null,v);
-                revision++;
-                replies.execute(()->{
-                    if(epoch!=generation)return;
-                    String answer;
-                    try{answer=TextReply.translate(app,language,message,true,toLocal);}
-                    catch(Exception unavailable){answer="번역 실패 · 연결 또는 언어팩 확인";}
-                    ContentValues update=new ContentValues();update.put("ko",answer);
-                    worker.execute(()->{
-                        if(epoch!=generation)return;
-                        try{getWritableDatabase().update("lines",update,"id=?",new String[]{Long.toString(id)});}
-                        catch(RuntimeException e){error=true;}
-                        revision++;
-                    });
-                });
-            }catch(RuntimeException failed){error=true;revision++;}
-        });
-    }
-    void read(long from,Consumer<List<Line>> callback){
-        worker.execute(()->{
-            ArrayList<Line> rows=new ArrayList<>();
-            try(Cursor c=getReadableDatabase().rawQuery(
-                "SELECT id,session,at_ms,src,ko,target FROM lines WHERE id>=? ORDER BY id",new String[]{Long.toString(from)})){
-                while(c.moveToNext())rows.add(new Line(c));
-            }catch(RuntimeException e){error=true;}
-            ui.post(()->callback.accept(rows));
-        });
-    }
-    void clear(Consumer<Boolean> complete){
-        generation++;
-        worker.execute(()->{
-            try{getWritableDatabase().delete("lines",null,null);error=false;}
-            catch(RuntimeException ex){error=true;}
-            revision++;boolean ok=!error;ui.post(()->complete.accept(ok));
-        });
+    private synchronized void complete(long epoch,Line line,String answer){
+        if(epoch!=generation||rows.get(line.id)!=line)return;
+        rows.put(line.id,new Line(line.id,line.time,epoch,line.src,answer,line.target));revision++;
     }
 }

@@ -108,5 +108,5 @@ final class Interpreter {
             }
         }catch(Exception error){if(!stopped&&!cloud.available())status.accept("오프라인 언어팩을 확인하세요");}
     }
-    void stop(){stopped=true;cloud.cancel();log.finish();receiver.interrupt();packets.clear();local.shutdownNow();}
+    void stop(){stopped=true;log.finish();cloud.cancel();receiver.interrupt();packets.clear();local.shutdownNow();}
 }

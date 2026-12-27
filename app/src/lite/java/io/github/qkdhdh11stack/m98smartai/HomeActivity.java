@@ -55,11 +55,11 @@ public final class HomeActivity extends Activity {
             v.setPadding(dp(20)+a.left,a.top+dp(24),dp(20)+a.right,a.bottom+dp(36));return i;
         });
         scroll.addView(root);setContentView(scroll);
-        line(root,"M98 Lite  1.0.7",28,white);
+        line(root,"M98 Lite  1.0.8",28,white);
         device=line(root,"",15,dim);
         LinearLayout state=group(root);
         lamp=line(state,"",23,mint);detail=line(state,"",15,white);
-        action(state,"통역 대화 · 기록 보기",this::openConversation);
+        action(state,"통역 대화 열기",this::openConversation);
         report=line(state,"",14,dim);report.setVisibility(View.GONE);
         connect=action(state,"안경 연결",this::toggle);
         LinearLayout guide=group(root);
@@ -69,7 +69,7 @@ public final class HomeActivity extends Activity {
         line(guide,"외국어를 한국어로 들려줘요. 한국어는 선택한 언어로 표시하고 ▶ 재생을 눌러야 휴대폰으로 읽어 줘요. 다시 뒷버튼을 누르면 통역이 끝나요.",14,dim);
         LinearLayout settings=group(root);
         line(settings,"통역 준비",18,white);
-        line(settings,"온라인 통역을 켜면 주변 소리가 무음 구간까지 계속 Gemini로 전송돼요. 앞버튼을 누르면 사진 미리보기를 보내요. 한국어 문장도 번역을 위해 전송하며 API 비용이 발생할 수 있어요. 원문과 번역은 이 휴대폰에 삭제할 때까지 저장돼요.",14,dim);
+        line(settings,"온라인 통역을 켜면 주변 소리가 무음 구간까지 계속 Gemini로 전송돼요. 앞버튼을 누르면 사진 미리보기를 보내요. 한국어 문장도 번역을 위해 전송하며 API 비용이 발생할 수 있어요. 뒷버튼으로 통역을 종료하면 두 화면의 대화가 모두 사라져요.",14,dim);
         key=action(settings,"Gemini 키 등록",this::editKey);
         pack=line(settings,"",14,dim);
         action(settings,"오프라인 언어팩 준비",this::packs);
