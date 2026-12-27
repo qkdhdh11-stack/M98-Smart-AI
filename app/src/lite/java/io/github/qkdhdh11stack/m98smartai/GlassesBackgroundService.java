@@ -14,7 +14,8 @@ public final class GlassesBackgroundService extends Service {
     static final UUID SERVICE=uuid("aa12"),WRITE=uuid("aa13"),AUDIO=uuid("aa14"),PHOTO=uuid("aa15"),CCC=uuid("2902");
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Controls buttons=new Controls();
-    private final M98PhotoFrames frames=new M98PhotoFrames();
+    private final PreviewWindow preview=new PreviewWindow();
+    private String stage="",photoInfo="";
     private final ArrayDeque<BluetoothGattDescriptor> subs=new ArrayDeque<>();
     private final ExecutorService camera=Executors.newSingleThreadExecutor();
     private final ArrayDeque<String> pending=new ArrayDeque<>();
@@ -52,9 +53,10 @@ public final class GlassesBackgroundService extends Service {
         if(!active)return;
         boolean busy=photoBusy||buttons.on;
         String label=!fault.isEmpty()?"확인 필요":busy?"작업 중":last.isEmpty()?"대기":"완료";
-        String desc=!fault.isEmpty()?fault:photoBusy?(buttons.waiting?"미리보기 수신 중":"사진 설명 중"):
+        String desc=!fault.isEmpty()?fault:photoBusy?stage:
             buttons.on?mode:!last.isEmpty()?last:ready?(hadOutput?"버튼을 눌러 시작하세요":"안경 미디어 오디오 대기"):"안경 연결 중";
         if(photoBusy&&buttons.on)desc+=" · 통역 켜짐";
+        if(photoBusy&&buttons.waiting)desc+=" · "+preview.packets+"개";
         settings.edit().putString("light",label).putString("state",desc).putBoolean("connected",ready)
             .putBoolean("photos",photos).apply();
         if(busy){if(!awake.isHeld())awake.acquire(60000);}
@@ -164,7 +166,8 @@ public final class GlassesBackgroundService extends Service {
             if(DevicePower.LEVEL.equals(type)){DevicePower.record(this,g,PowerReadings.standard(data));return;}
             if(PHOTO.equals(type)){
                 if(buttons.waiting){
-                    byte[] jpeg=frames.receive(data);
+                    byte[] jpeg=preview.packet(data);
+                    if(preview.packets==1||preview.packets%12==0)display();
                     if(jpeg!=null && buttons.takePreview(buttons.photo))analyze(buttons.photo,jpeg);
                 }
                 return;
@@ -178,7 +181,9 @@ public final class GlassesBackgroundService extends Service {
             }
             GlassesControls.Event e=GlassesControls.parse(data);
             if(e==GlassesControls.Event.REAR_KEY)rear();
-            if(e==GlassesControls.Event.SHUTTER_KEY)front();
+            if(e==GlassesControls.Event.CAPTURE_ACK && buttons.waiting)preview.ack=true;
+            if(e==GlassesControls.Event.CAPTURE_DONE && buttons.waiting)preview.done=true;
+            if(e==GlassesControls.Event.SHUTTER_KEY && !photoBusy)front();
             if(e==GlassesControls.Event.MIC_END && buttons.on){
                 int token=buttons.session;long prior=received;
                 main.postDelayed(()->{if(buttons.accept(token)&&prior==received)reopen();},230);
@@ -222,29 +227,41 @@ public final class GlassesBackgroundService extends Service {
         pending.clear();if(!readingPhoto)voice.stop();
     }
     private void halt(){
-        buttons.reset();readingPhoto=photoBusy=false;end();frames.reset();
+        buttons.reset();readingPhoto=photoBusy=false;end();preview.close();
         if(awake.isHeld())awake.release();
     }
     private void front(){
         if(!photos||!output()){fault=!photos?"미리보기 채널 미연결":"안경 오디오 미연결";display();return;}
         if(!buttons.front(now()))return;
         if(readingPhoto){voice.stop();readingPhoto=false;if(ear!=null)ear.pause(false);}
-        frames.reset();photoBusy=true;last=fault="";display();
+        preview.open(buttons.photo,now());stage="미리보기 수신 중";photoBusy=true;last=fault="";display();
         int id=buttons.photo;
-        main.postDelayed(()->{if(buttons.takePreview(id))failed("미리보기 수신 실패");},7500);
+        main.postDelayed(()->requestPreview(id),PreviewWindow.WAIT_MS);
+        main.postDelayed(()->{if(buttons.takePreview(id))failed(preview.failure());},9300);
         main.postDelayed(()->{if(buttons.photo==id && photoBusy)failed("사진 설명 시간 초과");},27000);
     }
+    private void requestPreview(int id){
+        if(!active||!ready||!photos||link==null||writer==null||!buttons.waiting||
+            id!=buttons.photo||!preview.claim(id,now()))return;
+        byte[] command={(byte)0xab,0x55,0,3,0x22,0x31,0x53};
+        try{
+            preview.queued=link.writeCharacteristic(writer,command,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)==BluetoothStatusCodes.SUCCESS;
+        }catch(RuntimeException unavailable){preview.queued=false;}
+        stage=preview.queued?"추가 촬영 요청 · 수신 중":"추가 요청 전송 실패 · 수신 대기";
+        display();
+    }
     private void failed(String reason){
+        preview.close();
         buttons.photo++;buttons.waiting=false;photoBusy=false;fault=reason;
         if(readingPhoto){voice.stop();readingPhoto=false;if(ear!=null)ear.pause(false);}
         display();
     }
     private void analyze(int id,byte[] jpeg){
-        display();camera.execute(()->{
+        photoInfo=preview.summary();stage="미리보기 분석 중";display();camera.execute(()->{
             if(buttons.photo!=id)return;
             try{
                 String line=PhotoReader.read(this,jpeg);
-                main.post(()->{if(id==buttons.photo)speak(line,true);});
+                main.post(()->{if(id==buttons.photo){stage="사진 설명 재생 중";display();speak(line,true);}});
             }catch(Exception e){main.post(()->{if(id==buttons.photo)failed("미리보기 분석 실패 · 키와 인터넷 확인");});}
         });
     }
@@ -265,7 +282,7 @@ public final class GlassesBackgroundService extends Service {
         if(!done && !msg.contains("실패")&&!msg.contains("오류")&&!msg.contains("음성팩"))return;
         if(readingPhoto){
             readingPhoto=photoBusy=false;if(ear!=null)ear.pause(false);
-            if(done)last="사진 설명 완료";else fault="한국어 음성 출력 확인";display();
+            if(done)last="사진 설명 완료\n"+photoInfo;else fault="한국어 음성 출력 확인";display();
         }else if(!done&&buttons.on){fault="한국어 음성팩과 안경 출력 확인";display();}
         if(buttons.on&&!pending.isEmpty())speak(pending.removeFirst(),false);
     }

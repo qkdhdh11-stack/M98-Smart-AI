@@ -51,7 +51,7 @@ public final class HomeActivity extends Activity {
             v.setPadding(dp(20)+a.left,a.top+dp(24),dp(20)+a.right,a.bottom+dp(36));return i;
         });
         scroll.addView(root);setContentView(scroll);
-        line(root,"M98 Lite  1.0.1",28,white);
+        line(root,"M98 Lite  1.0.2",28,white);
         device=line(root,"",15,dim);
         LinearLayout state=group(root);
         lamp=line(state,"",23,mint);detail=line(state,"",15,white);
@@ -59,7 +59,7 @@ public final class HomeActivity extends Activity {
         connect=action(state,"안경 연결",this::toggle);
         LinearLayout guide=group(root);
         line(guide,"앞버튼   사진 설명",18,white);
-        line(guide,"한 번 누르면 미리보기의 핵심을 읽어 줘요.",14,dim);
+        line(guide,"미리보기를 읽어 줘요. 1.1초 동안 사진 조각이 없으면 한 번 더 촬영을 요청해요.",14,dim);
         line(guide,"\n뒷버튼   연속 통역",18,white);
         line(guide,"외국어를 한국어로 들려줘요. 다시 누르면 멈춰요. 한국어는 건너뛰도록 설정돼요.",14,dim);
         LinearLayout settings=group(root);
