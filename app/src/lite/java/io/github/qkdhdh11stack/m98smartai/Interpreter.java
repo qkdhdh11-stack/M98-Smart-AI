@@ -26,9 +26,9 @@ final class Interpreter {
     private volatile int decoded,lost,errors,peak,localCount;
     private volatile String localSource="",localResult="";
     String report(){
-        return String.format(Locale.KOREA,"안경 %.1f초  ·  송신 %.1f초  ·  수신 %.1f초\n재생 %.1f초  ·  입력 %d%%  ·  오프라인 %d회\n누락 %d  ·  해독 오류 %d  ·  재연결 %d %s",
+        return String.format(Locale.KOREA,"안경 %.1f초  ·  송신 %.1f초  ·  수신 %.1f초\n재생 %.1f초  ·  최근 2초 최대 %.1f%%  ·  오프라인 %d회\n입력 증폭 %.1f배 · 재생 대기 %.1f초 · %.2f배속\n누락 %d  ·  해독 오류 %d  ·  재연결 %d %s",
             decoded/10f,cloud.sent/32000f,cloud.returned/48000f,cloud.written/48000f,
-            Math.round(peak*100f/32768),localCount,lost+cloud.drops,errors,cloud.reconnects,cloud.reason);
+            flow.recentPeak*100f/32768,localCount,flow.applied,cloud.queuedMs/1000f,cloud.speed,lost+cloud.drops,errors,cloud.reconnects,cloud.reason);
     }
     String captions(){
         String a=cloud.available()?cloud.source:localSource,b=cloud.available()?cloud.translation:localResult;

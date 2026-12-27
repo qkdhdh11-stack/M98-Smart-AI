@@ -27,6 +27,20 @@ final class KoreanStream extends WebSocketListener {
     volatile int drops,reconnects;
     volatile String source="",translation="",reason="";
     private boolean nextTurn=true;
+    volatile float speed=1f;
+    volatile int queuedMs;
+    private boolean canAdjust=true;
+    private void adjust(AudioTrack track,int remaining){
+        long bytes=remaining;
+        for(byte[] block:queue)bytes+=block.length;
+        queuedMs=(int)(bytes/48);
+        float target=AudioFlow.pace(bytes,speed);
+        if(!canAdjust || target==speed)return;
+        try{
+            track.setPlaybackParams(new PlaybackParams().allowDefaults().setPitch(1f).setSpeed(target));
+            speed=target;
+        }catch(RuntimeException unsupported){canAdjust=false;}
+    }
     private static String append(String old,String extra){
         String s=old+extra;
         return s.length()<=130?s:s.substring(s.length()-130);
@@ -78,7 +92,7 @@ final class KoreanStream extends WebSocketListener {
             if(sc==null)return;
             JSONObject in=sc.optJSONObject("inputTranscription"),out=sc.optJSONObject("outputTranscription");
             if(in!=null){
-                source=append(nextTurn?"":source,in.optString("text",""));
+                source=append(nextTurn?source+" ":source,in.optString("text",""));
                 nextTurn=false;
             }
             if(out!=null)translation=append(translation,out.optString("text",""));
@@ -122,6 +136,7 @@ final class KoreanStream extends WebSocketListener {
                 if(!track.setPreferredDevice(device))throw new IllegalStateException();
                 track.play();
                 while(data!=null && available() && now()>=quietUntil){
+                    adjust(track,data.length);
                     int at=0;
                     while(at<data.length && available() && now()>=quietUntil){
                         AudioDeviceInfo route=track.getRoutedDevice();
@@ -134,7 +149,7 @@ final class KoreanStream extends WebSocketListener {
                 }
             }catch(InterruptedException stopped){return;}
             catch(Exception error){queue.clear();notice.accept("안경 미디어 오디오를 확인하세요");}
-            finally{if(track!=null)track.release();}
+            finally{speed=1f;queuedMs=0;if(track!=null)track.release();}
         }
     }
     synchronized void cancel(){

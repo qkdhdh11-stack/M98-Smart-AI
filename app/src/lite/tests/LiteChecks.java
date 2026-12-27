@@ -84,8 +84,19 @@ public class LiteChecks {
         System.arraycopy(full,0,joined,header.length,full.length);
         System.arraycopy(end,0,joined,header.length+full.length,end.length);
         v.open(1300);check(v.packet(joined).length==100);
+        check(AudioFlow.pace(0,1f)==1f);
+        check(AudioFlow.pace(33600,1f)==1.08f);
+        check(AudioFlow.pace(72000,1.08f)==1.15f);
+        check(AudioFlow.pace(51000,1.15f)==1.15f);
+        check(AudioFlow.pace(23000,1.15f)==1.08f);
+        check(AudioFlow.pace(13000,1.08f)==1f);
+        AudioFlow levels=new AudioFlow();
+        levels.level(loud);for(int i=0;i<19;i++)levels.level(quiet);
+        check(levels.recentPeak==32768);levels.level(quiet);check(levels.recentPeak==0);
+        check(levels.applied==1f);
         System.out.println("Passed "+count+" checks");
     }
 }
+
 
 

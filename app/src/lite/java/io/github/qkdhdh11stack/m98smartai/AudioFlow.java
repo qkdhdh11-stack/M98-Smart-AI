@@ -8,6 +8,35 @@ final class AudioFlow {
     private final ArrayDeque<byte[]> preRoll=new ArrayDeque<>();
     private float gain=1;
     int peak;
+    private final int[] peaks=new int[20];
+    private int head,hang;
+    private final byte[] probe=new byte[16000];
+    private int used;
+    volatile int recentPeak;
+    volatile float applied=1;
+    // Playback backlog in 24 kHz mono PCM16 bytes, with hysteresis.
+    static float pace(long bytes,float old){
+        if(bytes>=72000 || old>=1.15f && bytes>=48000)return 1.15f;
+        if(bytes>=33600 || old>1f && bytes>=14400)return 1.08f;
+        return 1f;
+    }
+    private boolean speech(byte[] raw,int max){
+        if(raw.length!=3200)return false;
+        if(used==probe.length){
+            System.arraycopy(probe,3200,probe,0,used-3200);used-=3200;
+        }
+        int scale=Math.min(12,Math.max(1,15000/Math.max(1,max)));
+        for(int i=0;i<raw.length;i+=2){
+            int x=(short)((raw[i]&255)|(raw[i+1]<<8))*scale;
+            probe[used++]=(byte)x;probe[used++]=(byte)(x>>8);
+        }
+        if(max<35 || max>6000){hang=0;return false;}
+        byte[] samples=used==probe.length?probe:java.util.Arrays.copyOf(probe,used);
+        VoiceEndpointDetector.Window window=VoiceEndpointDetector.analyze(samples,16000,1,500,1000,true);
+        if(window!=null && window.speech && window.quietMs<150)hang=3;
+        else if(hang>0)hang--;
+        return hang>0;
+    }
     void hold(byte[] block){
         if(preRoll.size()==20)preRoll.removeFirst();
         preRoll.addLast(block);
@@ -26,12 +55,19 @@ final class AudioFlow {
         for(int i=0;i<block.length;i+=2)
             max=Math.max(max,Math.abs((int)(short)((block[i]&255)|(block[i+1]<<8))));
         peak=max;
-        float ceiling=Math.min(4f,23500f/Math.max(1,max));
-        float target=max<90?1f:Math.max(1f,ceiling);
-        gain=target<gain?target:gain+.18f*(target-gain);
+        peaks[head++%peaks.length]=max;
+        int recent=0;for(int v:peaks)recent=Math.max(recent,v);recentPeak=recent;
+        // Preserve the previous response for normal speech. Extend gain only for weak voiced blocks.
+        boolean voiced=speech(block,max) && recentPeak<6000;
+        float limit=23500f/Math.max(1,max);
+        float target=voiced?Math.min(10f,Math.max(4f,9000f/max)):(max<90?1f:4f);
+        float before=Math.min(gain,Math.max(1f,limit));
+        target=Math.max(1f,Math.min(target,limit));
+        gain=target<gain?target:gain+(voiced?.48f:.18f)*(target-gain);
+        applied=gain;
         for(int i=0;i<block.length;i+=2){
             int x=(short)((block[i]&255)|(block[i+1]<<8));
-            int y=Math.min(32767,Math.max(-32768,Math.round(x*gain)));
+            int y=Math.min(32767,Math.max(-32768,Math.round(x*(before+(gain-before)*Math.min(1f,(i+2f)/Math.min(320,block.length))))));
             block[i]=(byte)y;block[i+1]=(byte)(y>>8);
         }
     }
