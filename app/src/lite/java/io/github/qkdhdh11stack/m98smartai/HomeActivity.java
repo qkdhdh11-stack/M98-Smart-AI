@@ -40,7 +40,7 @@ public final class HomeActivity extends Activity {
         b.setBackground(bg(0xff204540,14));b.setOnClickListener(v->go.run());
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(50));lp.topMargin=dp(10);box.addView(b,lp);return b;
     }
-    private TextView connected,battery,local,photoDetail;
+    private TextView connected,battery,photoDetail;
     private boolean launchPending=true,requesting;
     private AlertDialog chooser;
     private LinearLayout status;
@@ -63,30 +63,17 @@ public final class HomeActivity extends Activity {
             android.content.res.ColorStateList.valueOf(0x33aaeedd),bg(color,r),null));
         v.setFocusable(true);v.setOnClickListener(x->click.run());
     }
-    private LinearLayout tile(int symbol,String name,int color,Runnable click){
-        LinearLayout v=layout(false);tap(v,card,19,click);v.setContentDescription(name);
-        v.setMinimumHeight(dp(86));v.setGravity(Gravity.CENTER_VERTICAL);
-        v.setPadding(dp(16),dp(13),dp(14),dp(12));
-        LinearLayout icons=layout(true);
-        icons.addView(new DashboardIcon(this,symbol,color),dp(28),dp(28));
-        stretch(icons,new Space(this));icons.addView(new DashboardIcon(this,6,dim),dp(16),dp(16));
-        v.addView(icons,-1,-2);gap(v,7);v.addView(label(name,17,white,true));
-        return v;
-    }
-    private void pair(LinearLayout root,View left,View right){
+    private void shortcut(LinearLayout root,int symbol,String name,int color,int tint,Runnable click){
         LinearLayout row=layout(true);
-        // Measure the cards themselves, not just the spacer in this scrolling row.
-        row.setBaselineAligned(false);
-        LinearLayout.LayoutParams first=new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f);
-        first.setMarginEnd(dp(10));row.addView(left,first);
-        row.addView(right,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
-        gap(root,10);root.addView(row,-1,ViewGroup.LayoutParams.WRAP_CONTENT);
-    }
-    private LinearLayout compact(int icon,TextView label,Runnable click){
-        LinearLayout v=layout(true);tap(v,0xff193433,16,click);
-        v.setMinimumHeight(dp(52));v.setPadding(dp(14),dp(8),dp(12),dp(8));
-        v.addView(new DashboardIcon(this,icon,mint),dp(21),dp(21));gap(v,10);
-        stretch(v,label);return v;
+        row.setMinimumHeight(dp(82));
+        row.setPadding(dp(16),dp(14),dp(16),dp(14));
+        tap(row,card,20,click);row.setContentDescription(name);
+        FrameLayout icon=new FrameLayout(this);icon.setBackground(bg(tint,15));
+        icon.addView(new DashboardIcon(this,symbol,color),new FrameLayout.LayoutParams(dp(27),dp(27),Gravity.CENTER));
+        row.addView(icon,dp(48),dp(48));gap(row,14);
+        stretch(row,label(name,18,white,true));gap(row,6);
+        row.addView(new DashboardIcon(this,6,dim),dp(17),dp(17));
+        gap(root,12);root.addView(row,ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
     }
     public void onCreate(Bundle saved){
         super.onCreate(saved);p=PocketMode.prefs(this);
@@ -94,7 +81,7 @@ public final class HomeActivity extends Activity {
         LinearLayout root=layout(false);
         root.setOnApplyWindowInsetsListener((v,i)->{
             android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-            v.setPadding(dp(18)+a.left,a.top+dp(10),dp(18)+a.right,a.bottom+dp(18));return i;
+            v.setPadding(dp(18)+a.left,a.top+dp(18),dp(18)+a.right,a.bottom+dp(18));return i;
         });
         scroll.addView(root);setContentView(scroll);
         LinearLayout top=layout(true);
@@ -103,32 +90,25 @@ public final class HomeActivity extends Activity {
         connected=label("",16,mint,true);stretch(top,connected);
         battery=label("",16,white,true);top.addView(battery);
         root.addView(top,-1,-2);
-        status=layout(false);status.setPadding(dp(10),dp(10),dp(8),dp(4));
-        lamp=label("",14,dim,true);detail=label("",14,dim,false);status.addView(lamp);gap(status,2);status.addView(detail);
+        gap(root,4);
+        shortcut(root,0,"실시간 대화 통역",mint,0xff1c3d3c,()->openConversation(0));
+        shortcut(root,1,"마주보고 통역",0xffd1b0ff,0xff342e48,()->openConversation(1));
+        shortcut(root,3,"사진 설명",0xffa9c4ff,0xff233852,this::photo);
+        status=layout(false);status.setPadding(dp(10),dp(16),dp(8),dp(4));
+        lamp=label("",14,dim,true);detail=label("",15,dim,false);status.addView(lamp);gap(status,4);status.addView(detail);
         root.addView(status,-1,-2);
-        pair(root,tile(0,"대화 통역",mint,()->openConversation(0)),
-            tile(1,"마주보기",0xffd1b0ff,()->openConversation(1)));
-        pair(root,tile(2,"텍스트 번역",0xffffc993,()->openConversation(2)),
-            tile(3,"사진 설명",0xffa9c4ff,this::photo));
-        local=label("",15,mint,true);
-        pair(root,compact(8,local,this::chooseLanguage),compact(7,label("설정",15,mint,true),this::settings));
     }
     private void help(){
         new AlertDialog.Builder(this).setTitle("안경 사용법").setMessage(
             "앱을 열면 등록한 안경에 자동으로 연결해요. 연결 후에는 화면을 잠가도 안경 버튼을 사용할 수 있어요. 연결을 끊거나 안경을 바꾸려면 상단 연결 상태를 누르세요. 휴대폰의 블루투스에서 안경 미디어 오디오도 켜 주세요.\n\n뒷버튼 · 연속 통역\n한 번 누르면 시작해요. 다시 누르면 통역이 끝나고 대화가 모두 사라져요. 한국어를 현지어로 번역한 문장은 재생을 눌러야 휴대폰에서 읽어 줘요.\n\n앞버튼 · 사진 설명\n한 번 누르면 사진 미리보기를 받아 설명해요. 자동으로 다시 찍지 않아요.")
             .setPositiveButton("닫기",null).show();
     }
-    private void chooseLanguage(){
-        new AlertDialog.Builder(this).setTitle("한국어를 번역할 언어")
-            .setSingleChoiceItems(TextReply.names,TextReply.selected(this),(d,i)->{
-                p.edit().putInt("localLanguage",i).apply();d.dismiss();
-            }).show();
-    }
     private void photo(){
-        LinearLayout box=layout(false);box.setPadding(dp(24),dp(10),dp(24),dp(8));
-        line(box,"안경 앞버튼을 한 번 누르세요. 미리보기가 도착하면 안경으로 설명을 들려줘요. 자동 재촬영은 하지 않아요.",15,white);
-        photoDetail=line(box,"",15,mint);render();
-        AlertDialog d=new AlertDialog.Builder(this).setTitle("사진 설명").setView(box).setPositiveButton("닫기",null).create();
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout box=layout(false);box.setPadding(dp(24),dp(14),dp(24),dp(8));
+        scroll.addView(box);
+        photoDetail=line(box,"",19,white);render();
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("사진 설명").setView(scroll).setPositiveButton("닫기",null).create();
         d.setOnDismissListener(x->photoDetail=null);d.show();
     }
     private void settings(){
@@ -139,7 +119,7 @@ public final class HomeActivity extends Activity {
         action(box,"오프라인 언어팩 준비",this::packs);
         pack=line(box,"",14,dim);
         line(box,"온라인 통역 중에는 무음 구간을 포함한 주변 소리와 번역할 문장이 Gemini로 전송돼요. 앞버튼으로 찍은 사진 미리보기도 전송돼요. API 비용이 발생할 수 있어요.",14,dim);
-        line(box,"버전 1.0.12",13,dim);
+        line(box,"버전 1.0.13",13,dim);
         report=line(box,GlassesBackgroundService.liveText,14,dim);render();
         AlertDialog d=new AlertDialog.Builder(this).setTitle("설정").setView(scroll).setPositiveButton("닫기",null).create();
         d.setOnDismissListener(x->{key=null;pack=report=null;});d.show();
@@ -169,15 +149,21 @@ public final class HomeActivity extends Activity {
         connected.setText(linked?"●  연결됨":enabled?"●  연결 대기":"●  연결 안 됨");
         connected.setTextColor(linked?mint:enabled?0xffffd452:dim);
         battery.setText("배터리  "+(valid?level+"%":"—"));
-        local.setText(TextReply.names[TextReply.selected(this)]+"  ▾");
         String label=enabled?p.getString("light","대기"):"대기";
         status.setVisibility("대기".equals(label)?View.GONE:View.VISIBLE);
         lamp.setText("●  "+label);
         lamp.setTextColor(switch(label){case "작업 중"->0xffffd452;case "완료"->0xff66ed96;case "확인 필요"->0xffff9985;default->dim;});
         String desc=!enabled?"상단 연결 상태를 눌러 연결하세요":p.getString("state","연결 중");
         boolean photos=linked&&p.getBoolean("photos",false);
-        detail.setText(desc+(linked&&!photos&&!desc.contains("채널")?"\n미리보기 채널 미연결":""));
-        if(photoDetail!=null)photoDetail.setText((photos?"미리보기 채널 연결됨":"미리보기 채널 미연결")+"\n"+desc);
+        String explanation=GlassesBackgroundService.photoText;
+        if("사진 설명 완료".equals(desc)&&!explanation.isEmpty())detail.setText(explanation);
+        else detail.setText(desc);
+        if(photoDetail!=null){
+            String info=!linked?"안경 연결을 기다리고 있어요.":!photos?"사진 수신 연결을 확인해 주세요.":"안경 앞버튼을 한 번 누르세요.";
+            if(!explanation.isEmpty())info=explanation;
+            else if(linked&&("확인 필요".equals(label)||desc.startsWith("미리보기")))info=desc;
+            photoDetail.setText(info);
+        }
         if(key!=null)key.setText(p.getBoolean("hasKey",false)?"Gemini 키 변경 또는 삭제":"Gemini 키 등록");
         if(pack!=null)pack.setText(p.getString("packs","인터넷이 끊기면 준비한 언어팩으로 통역해요."));
     }
@@ -188,10 +174,12 @@ public final class HomeActivity extends Activity {
         catch(RuntimeException e){p.edit().putBoolean("enabled",false).apply();message("블루투스 권한을 확인하세요");}
     }
     private void connectionOptions(){
-        if(!p.getBoolean("enabled",false)){connect(false);return;}
+        boolean enabled=p.getBoolean("enabled",false);
+        String[] actions=enabled?new String[]{"설정","연결할 안경 선택","연결 종료"}:new String[]{"설정","안경 연결"};
         new AlertDialog.Builder(this).setTitle("안경 연결")
-            .setItems(new String[]{"연결할 안경 선택","연결 종료"},(d,i)->{
-                if(i==0){connect(true);return;}
+            .setItems(actions,(d,i)->{
+                if(i==0){settings();return;}
+                if(i==1){connect(enabled);return;}
                 p.edit().putBoolean("enabled",false).putBoolean("connected",false).apply();
                 stopService(new Intent(this,GlassesBackgroundService.class));
             }).setNegativeButton("닫기",null).show();
