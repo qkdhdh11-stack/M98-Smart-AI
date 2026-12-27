@@ -61,10 +61,24 @@ public final class GlassesBackgroundService extends Service {
             .setVisibility(Notification.VISIBILITY_PRIVATE).setOngoing(true)
             .addAction(new Notification.Action.Builder(null,"연결 종료",off).build()).build();
     }
+    static String lampLabel(String state){
+        return "완료".equals(state)?"작업 완료":state;
+    }
+    static String lampText(String state){
+        return "●  "+lampLabel(state);
+    }
+    static int lampColor(String state){
+        return switch(lampLabel(state)){
+            case "작업 중" -> 0xffffd452;
+            case "작업 완료" -> 0xff66ed96;
+            case "확인 필요" -> 0xffff9985;
+            default -> 0xffadbdc6;
+        };
+    }
     private void display(){
         if(!active)return;
         boolean busy=photoBusy||buttons.on;
-        String label=!fault.isEmpty()?"확인 필요":busy?"작업 중":last.isEmpty()?"대기":"완료";
+        String label=!fault.isEmpty()?"확인 필요":busy?"작업 중":last.isEmpty()?"대기":"작업 완료";
         String desc=!fault.isEmpty()?fault:photoBusy?stage:
             buttons.on?mode:!last.isEmpty()?last:ready?(hadOutput?"안경 버튼 대기 중":"안경 미디어 오디오 대기"):"안경 연결 중";
         if(photoBusy&&buttons.on)desc+=" · 통역 켜짐";

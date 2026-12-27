@@ -279,15 +279,12 @@ final class Conversation extends Dialog {
     private final Runnable tick=new Runnable(){
         public void run(){
             if(!isShowing())return;
-            boolean active=!GlassesBackgroundService.liveText.isEmpty();
-            String light=prefs.getString("light","대기");
-            boolean fault="확인 필요".equals(light);
-            boolean busy="작업 중".equals(light);
+            String light=prefs.getBoolean("enabled",false)?prefs.getString("light","대기"):"대기";
             boolean linked=prefs.getBoolean("connected",false)&&prefs.getBoolean("enabled",false);
             String status=linked?prefs.getString("state","대기"):"‹  내 안경에서 연결하세요";
-            state.setText("●  "+(busy||fault?light+" · ":"")+status);
+            state.setText(GlassesBackgroundService.lampText(light)+"  ·  "+status);
             state.setOnClickListener(v->dismiss());
-            state.setTextColor(fault?0xffff9688:busy||active?0xffffd65c:"완료".equals(light)?0xff66ed96:dim);
+            state.setTextColor(GlassesBackgroundService.lampColor(light));
             syncRows();
 
         }

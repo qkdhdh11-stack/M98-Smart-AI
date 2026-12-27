@@ -126,7 +126,7 @@ public final class HomeActivity extends Activity {
         action(box,"오프라인 언어팩 준비",this::packs);
         pack=line(box,"",14,dim);
         line(box,"온라인 통역 중에는 무음 구간을 포함한 주변 소리와 번역할 문장이 Gemini로 전송돼요. 앞버튼으로 찍은 사진 미리보기도 전송돼요. API 비용이 발생할 수 있어요.",14,dim);
-        line(box,"버전 1.0.14",13,dim);
+        line(box,"버전 1.0.15",13,dim);
         report=line(box,GlassesBackgroundService.liveText,14,dim);render();
         AlertDialog d=new AlertDialog.Builder(this).setTitle("설정").setView(scroll).setPositiveButton("닫기",null).create();
         d.setOnDismissListener(x->{key=null;pack=report=null;});d.show();timer.removeCallbacks(update);timer.post(update);
@@ -158,8 +158,8 @@ public final class HomeActivity extends Activity {
         battery.setText("배터리  "+(valid?level+"%":"—"));
         String label=enabled?p.getString("light","대기"):"대기";
         status.setVisibility("대기".equals(label)?View.GONE:View.VISIBLE);
-        lamp.setText("●  "+label);
-        lamp.setTextColor(switch(label){case "작업 중"->0xffffd452;case "완료"->0xff66ed96;case "확인 필요"->0xffff9985;default->dim;});
+        lamp.setText(GlassesBackgroundService.lampText(label));
+        lamp.setTextColor(GlassesBackgroundService.lampColor(label));
         String desc=!enabled?"상단 연결 상태를 눌러 연결하세요":p.getString("state","연결 중");
         boolean photos=linked&&p.getBoolean("photos",false);
         String explanation=GlassesBackgroundService.photoText;
