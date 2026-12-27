@@ -29,25 +29,37 @@ final class CaptionLog {
     }
     static final class Line {
         final long id,time;final String session,src,ko,target;
+        final boolean reviewed;
         Line(long id,long at,long epoch,String input,String output,String lang){
+            this(id,at,epoch,input,output,lang,false);
+        }
+        Line(long id,long at,long epoch,String input,String output,String lang,boolean revised){
+            reviewed=revised;
             this.id=id;time=at;session=Long.toString(epoch);src=input;ko=output;target=lang;
         }
     }
     synchronized void clear(){
         generation++;
         replies.getQueue().clear();
-        if(current!=null)current.resetTurn();
+        if(current!=null){current.resetTurn();current.previous=null;current.review.reset();}
         rows.clear();revision++;
         Runnable callback=onReset;
         if(callback!=null)ui.post(callback);
     }
     synchronized List<Line> snapshot(){return new ArrayList<>(rows.values());}
     final class Session {
+        final SpeechReview review=new SpeechReview();
+        private Part previous;
         private final class Part {
             final long id=++serial,at=System.currentTimeMillis();
             final int language=TextReply.selected(app);
             final StringBuilder in=new StringBuilder(),out=new StringBuilder();
             boolean inDone,outDone,korean;
+            int group=review.group();
+            long received=System.nanoTime();
+            Part lead;
+            boolean shortStop;
+            String joinedTail;
             void publish(){
                 Line line=new Line(id,at,generation,in.toString().trim(),out.toString().trim(),
                     korean?TextReply.names[language]:"");
@@ -71,18 +83,68 @@ final class CaptionLog {
             timer=null;betweenTurns=false;
             if(source!=null){
                 source.inDone=true;
-                if(source.korean)request(rows.get(source.id),source.language,true,true);
+                if(source.korean){
+                    Part p=source;
+                    if(p.lead!=null||p.joinedTail!=null){
+                        Line pending=rows.get(p.id);
+                        // Output transcription may trail the input callback.
+                        if(p.lead!=null&&!p.lead.outDone)ui.postDelayed(()->check(p,pending),450);
+                        else check(p,pending);
+                    }else request(rows.get(p.id),p.language,true,true);
+                }
+                previous=!source.korean&&!ends(source.in.toString())?source:null;
                 source=null;
             }
             prune();
         }
+        private void check(Part p,Line pending){synchronized(CaptionLog.this){
+            if(current!=this||rows.get(p.id)!=pending)return;
+            long epoch=generation;
+            Line lead=p.lead==null?null:rows.get(p.lead.id);
+            String tail=lead==null?p.joinedTail:pending.src;
+            if(tail==null||tail.isBlank()){request(pending,p.language,true,true);return;}
+            boolean overlap=lead!=null&&SpeechReview.overlaps(lead.ko,tail);
+            if(lead!=null&&!overlap){request(pending,p.language,true,true);return;}
+            byte[] clip=review.clip(p.group);
+            try{
+                replies.execute(()->{
+                    String heard="";
+                    boolean foreignVoice=false;
+                    try{
+                        if(clip!=null&&generation==epoch){
+                            String[] result=OfflineVoice.detect(app,new OpusPcmDecoder.Result(clip,16000,1,1));
+                            if("ko".equals(result[0]))heard=result[1];
+                            else foreignVoice=!result[0].isBlank()&&!"und".equals(result[0]);
+                        }
+                    }catch(Exception ignored){}finally{if(clip!=null)Arrays.fill(clip,(byte)0);}
+                    synchronized(CaptionLog.this){
+                        if(current!=this||rows.get(p.id)!=pending)return;
+                        Line target=pending;
+                        boolean agrees=SpeechReview.agrees(heard,tail);
+                        boolean same=lead!=null&&rows.get(lead.id)==lead;
+                        // Never use a foreign fragment as the Korean source.
+                        // Prefer the local transcript. A reconstruction from an
+                        // overlapping Korean caption must be visibly labelled.
+                        if(same&&overlap&&!foreignVoice){
+                            String whole=agrees?heard:lead.ko;
+                            target=new Line(lead.id,lead.time,generation,whole,"",pending.target,true);
+                            rows.remove(p.id);rows.put(lead.id,target);changed();
+                        }else if(lead==null&&agrees){
+                            target=new Line(p.id,p.at,generation,heard,"",pending.target,true);
+                            rows.put(p.id,target);changed();
+                        }
+                        request(target,p.language,true,true);
+                    }
+                });
+            }catch(RejectedExecutionException busy){request(pending,p.language,true,true);}
+        }}
         private void prune(){
             while(!foreign.isEmpty()&&(foreign.size()>24||foreign.peek().inDone&&foreign.peek().outDone))
                 foreign.remove();
         }
         void offline(String a,String b){synchronized(CaptionLog.this){
             if(current!=this)return;
-            seal();resetTurn();
+            seal();resetTurn();previous=null;
             if(a.isBlank()&&b.isBlank())return;
             Part p=new Part();p.in.append(a);p.out.append(b);
             p.korean=Transcript.korean(a)&&b.isBlank();p.publish();
@@ -132,7 +194,7 @@ final class CaptionLog {
             timer=new Runnable(){public void run(){synchronized(CaptionLog.this){
                 if(current==Session.this&&timer==this)seal();
             }}};
-            ui.postDelayed(timer,delay);
+            ui.postDelayed(timer,source.shortStop?1650:delay);
         }
         private void koreanInput(String piece){
             StringBuilder text=source.in;
@@ -144,13 +206,25 @@ final class CaptionLog {
                 if(text.length()>0&&!Character.isWhitespace(text.charAt(text.length()-1)))text.append(' ');
                 return;
             }
+            if(source.shortStop&&Character.isLetterOrDigit(piece.trim().charAt(0))){
+                source.joinedTail="";
+                source.shortStop=false;
+                betweenTurns=true;
+            }
+            if(source.joinedTail!=null)source.joinedTail+=piece;
             if(text.length()>0 && (betweenTurns||now-lastKoreanNanos>=850_000_000L)
                     && !Character.isWhitespace(text.charAt(text.length()-1))
                     && Character.isLetterOrDigit(piece.charAt(0)))text.append(' ');
             betweenTurns=false;
             lastKoreanNanos=now;
+            source.received=now;
             text.append(piece);source.publish();
-            if(ends(piece)||text.length()>1200)seal();
+            String sentence=text.toString().trim();
+            source.shortStop=source.joinedTail==null&&source.lead==null&&
+                (sentence.endsWith(".")||sentence.endsWith("。"))&&
+                SpeechReview.letters(sentence).length()<=6&&
+                !sentence.matches("^(네|아니요|아뇨|감사합니다|고맙습니다|안녕하세요|죄송합니다)[.。]$");
+            if(ends(piece)&&!source.shortStop||text.length()>1200)seal();
             else waitForKorean();
         }
         private void input(String piece,String code){
@@ -158,7 +232,8 @@ final class CaptionLog {
             boolean hangul=Transcript.korean(piece);
             boolean words=piece.codePoints().anyMatch(Character::isLetter);
             boolean ko=hangul||code.startsWith("ko")&&source!=null&&source.korean;
-            if(source!=null&&source.korean&&words&&source.language!=TextReply.selected(app))seal();
+            if(source!=null&&source.korean&&words&&(source.language!=TextReply.selected(app)
+                    ||source.shortStop&&review.group()!=source.group))seal();
             if(source!=null&&words&&ko!=source.korean){
                 boolean marked=code.startsWith("ko")||(!code.isEmpty()&&!code.equals("und")&&!hangul);
                 if(betweenTurns||marked||hangul&&piece.trim().length()>1||!hangul&&piece.trim().length()>3)seal();
@@ -168,10 +243,15 @@ final class CaptionLog {
                 if(!ko)for(Part p:foreign)if(p.in.length()==0){source=p;break;}
                 if(source==null){
                     source=new Part();source.korean=ko;
+                    if(ko&&previous!=null&&previous.id+1==source.id&&previous.group==source.group
+                        &&previous.language==source.language&&source.received-previous.received<2800000000L
+                        &&!previous.in.toString().isBlank())source.lead=previous;
+                    previous=null;
                     if(!ko)foreign.add(source);
                 }
             }
             if(source.korean){koreanInput(piece);return;}
+            source.received=System.nanoTime();source.group=review.group();
             source.in.append(piece);source.publish();
             if(ends(piece)||source.in.length()>1200)seal();
         }
@@ -187,7 +267,7 @@ final class CaptionLog {
         }
         void finish(){synchronized(CaptionLog.this){
             if(current!=this)return;
-            clear();current=null;
+            clear();review.close();current=null;
         }}
     }
     synchronized void typed(String message,int language,boolean toLocal){
@@ -196,6 +276,12 @@ final class CaptionLog {
             toLocal?TextReply.names[language]:"");
         rows.put(line.id,line);changed();request(line,language,true,toLocal);
     }
+    synchronized void retry(Line failed){
+        int language=Arrays.asList(TextReply.names).indexOf(failed.target);
+        if(language<0||rows.get(failed.id)!=failed||!failed.ko.startsWith("번역 실패"))return;
+        Line next=new Line(failed.id,failed.time,generation,failed.src,"",failed.target,failed.reviewed);
+        rows.put(next.id,next);changed();request(next,language,true,true);
+    }
     private void request(Line line,int language,boolean remote,boolean toLocal){
         long epoch=generation;
         try{
@@ -203,13 +289,13 @@ final class CaptionLog {
                 if(epoch!=generation)return;
                 String answer;
                 try{answer=TextReply.translate(app,language,line.src,remote,toLocal);}
-                catch(Exception unavailable){answer="번역 실패 · 연결 또는 언어팩 확인";}
+                catch(Exception unavailable){answer="번역 실패 · 응답을 확인할 수 없어요";}
                 complete(epoch,line,answer);
             });
         }catch(RejectedExecutionException busy){complete(epoch,line,"번역 실패 · 요청이 많아요");}
     }
     private synchronized void complete(long epoch,Line line,String answer){
         if(epoch!=generation||rows.get(line.id)!=line)return;
-        rows.put(line.id,new Line(line.id,line.time,epoch,line.src,answer,line.target));changed();
+        rows.put(line.id,new Line(line.id,line.time,epoch,line.src,answer,line.target,line.reviewed));changed();
     }
 }

@@ -73,7 +73,8 @@ final class Conversation extends Dialog {
                 TextView date=text(stamp.format(new Date(row.time)),12,dim);date.setGravity(Gravity.CENTER);
                 card.addView(date,-1,-2);
             }
-            TextView words=text(shown.isEmpty()?"…":shown,foreign?20:17,translated?mint:white);
+            String prefix=!foreign&&reply&&row.reviewed?"보정 · ":"";
+            TextView words=text(shown.isEmpty()?"…":prefix+shown,foreign?20:17,translated?mint:white);
             words.setBackground(surface(translated?0xff12342f:0xff1b222b));
             words.setPadding(dp(13),dp(10),dp(13),dp(10));
             words.setOnLongClickListener(v->{
@@ -84,7 +85,9 @@ final class Conversation extends Dialog {
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
             lp.setMargins(translated?0:dp(25),0,translated?dp(25):0,0);
             card.addView(words,lp);
-            if(!foreign&&reply&&!row.ko.isEmpty()&&!row.ko.startsWith("번역 실패")){
+            if(!foreign&&reply&&row.ko.startsWith("번역 실패")){
+                card.addView(button("다시 시도",()->db.retry(row)));
+            }else if(!foreign&&reply&&!row.ko.isEmpty()){
                 TextView replay=button(playing==row.id?"■ 중지":"▶ "+row.target+" 재생",()->play(row));
                 LinearLayout.LayoutParams playBox=new LinearLayout.LayoutParams(-2,-2);playBox.gravity=Gravity.END;playBox.topMargin=dp(5);card.addView(replay,playBox);
             }
@@ -361,9 +364,11 @@ final class Conversation extends Dialog {
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
             lp.setMargins(reply?dp(24):0,0,reply?0:dp(24),0);outer.addView(card,lp);
             LinearLayout meta=box(false);
-            meta.addView(text((reply?"한국어 → "+row.target:"외국어 → 한국어")+"  ·  "+clock.format(new Date(row.time)),12,reply?mint:0xffa9cfff),
+            meta.addView(text((reply?"한국어 → "+row.target:"외국어 → 한국어")+(row.reviewed?" · 보정":"")+"  ·  "+clock.format(new Date(row.time)),12,reply?mint:0xffa9cfff),
                 new LinearLayout.LayoutParams(0,-2,1));
-            if(reply&&!row.ko.isEmpty()&&!row.ko.startsWith("번역 실패")){
+            if(reply&&row.ko.startsWith("번역 실패")){
+                meta.addView(button("다시 시도",()->db.retry(row)));
+            }else if(reply&&!row.ko.isEmpty()){
                 meta.addView(button(playing==row.id?"■ 중지":"▶ 재생",()->play(row)));
             }
             card.addView(meta,-1,-2);

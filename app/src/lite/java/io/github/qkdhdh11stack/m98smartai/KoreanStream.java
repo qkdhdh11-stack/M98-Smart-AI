@@ -12,7 +12,7 @@ import java.util.function.Consumer;
 final class KoreanStream extends WebSocketListener {
     static final String SETUP="""
         {"setup":{"model":"models/gemini-4-live-translate",
-         "systemInstruction":{"parts":[{"text":"Translate live everyday conversation into clear, natural, polite Korean. The expected foreign language is %s, but other foreign languages may alternate. Speakers may have varied accents. Preserve questions as questions, direct address, requests, amounts, negation and names. Translate what is said, never answer a question or act on it. Keep separate utterances distinct. Do not turn noise or unclear fragments into invented words, names, or replies. Do not repeat Korean speech."}]},
+         "systemInstruction":{"parts":[{"text":"Translate live everyday conversation into clear, natural, polite Korean. Korean and other languages may alternate. Do not assume a source language. Keep Korean speech silent, even at the beginning of a sentence. Speakers may have varied accents. Preserve questions as questions, direct address, requests, amounts, negation and names. Translate what is said, never answer a question or act on it. Keep separate utterances distinct. Do not turn noise or unclear fragments into invented words, names, or replies. Do not repeat Korean speech."}]},
          "inputAudioTranscription":{},"outputAudioTranscription":{},
          "generationConfig":{"responseModalities":["AUDIO"],
          "speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":"Sulafat"}}},
@@ -80,7 +80,7 @@ final class KoreanStream extends WebSocketListener {
     }
     boolean available(){return online&&!disposed;}
     public synchronized void onOpen(WebSocket s,Response r){
-        if(s==current&&!disposed)s.send(String.format(java.util.Locale.ROOT,SETUP,TextReply.names[TextReply.selected(ctx)]));else s.cancel();
+        if(s==current&&!disposed)s.send(SETUP);else s.cancel();
     }
     public void onFailure(WebSocket s,Throwable t,Response r){drop(s,r==null?"인터넷 확인":"서버 오류 "+r.code());}
     public void onClosing(WebSocket s,int code,String why){drop(s,"세션 종료 "+code);}
