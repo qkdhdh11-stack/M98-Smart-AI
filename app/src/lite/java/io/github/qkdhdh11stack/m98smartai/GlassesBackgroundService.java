@@ -1,0 +1,268 @@
+package io.github.qkdhdh11stack.m98smartai;
+
+import android.app.*;
+import android.bluetooth.*;
+import android.content.*;
+import android.media.*;
+import android.os.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+public final class GlassesBackgroundService extends Service {
+    static final String PREFS="lite",KEY_MAC="address",STOP="lite.off";
+    private static UUID uuid(String part){return UUID.fromString("0000"+part+"-0000-1000-8000-00805f9b34fb");}
+    static final UUID SERVICE=uuid("aa12"),WRITE=uuid("aa13"),AUDIO=uuid("aa14"),PHOTO=uuid("aa15"),CCC=uuid("2902");
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final Controls buttons=new Controls();
+    private final M98PhotoFrames frames=new M98PhotoFrames();
+    private final ArrayDeque<BluetoothGattDescriptor> subs=new ArrayDeque<>();
+    private final ExecutorService camera=Executors.newSingleThreadExecutor();
+    private final ArrayDeque<String> pending=new ArrayDeque<>();
+    private BluetoothGatt link;
+    private BluetoothGattCharacteristic writer;
+    private boolean active,ready,discovering,audio,photos,photoBusy,readingPhoto,hadOutput;
+    private String mac="",mode="",last="",fault="";
+    private int retries,epoch,micRetries;
+    private long received;
+    private Interpreter ear;
+    private SpeechOutput voice;
+    private PowerManager.WakeLock awake;
+    private SharedPreferences settings;
+    private long now(){return SystemClock.elapsedRealtime();}
+    private Notification note(String text){
+        PendingIntent open=PendingIntent.getActivity(this,1,new Intent(this,HomeActivity.class),PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent off=PendingIntent.getService(this,2,new Intent(this,getClass()).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this,"lite").setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("M98 Lite").setContentText(text).setContentIntent(open).setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setOngoing(true)
+            .addAction(new Notification.Action.Builder(null,"연결 종료",off).build()).build();
+    }
+    private void display(){
+        if(!active)return;
+        boolean busy=photoBusy||buttons.on;
+        String label=!fault.isEmpty()?"확인 필요":busy?"작업 중":last.isEmpty()?"대기":"완료";
+        String desc=!fault.isEmpty()?fault:photoBusy?(buttons.waiting?"미리보기 수신 중":"사진 설명 중"):
+            buttons.on?mode:!last.isEmpty()?last:ready?(hadOutput?"버튼을 눌러 시작하세요":"안경 미디어 오디오 대기"):"안경 연결 중";
+        if(photoBusy&&buttons.on)desc+=" · 통역 켜짐";
+        settings.edit().putString("light",label).putString("state",desc).putBoolean("connected",ready)
+            .putBoolean("photos",photos).apply();
+        if(busy){if(!awake.isHeld())awake.acquire(60000);}
+        else if(awake.isHeld())awake.release();
+        try{getSystemService(NotificationManager.class).notify(87,note(label+" · "+desc));}catch(RuntimeException ignored){}
+    }
+    public void onCreate(){
+        super.onCreate();settings=PocketMode.prefs(this);
+        awake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"M98Lite:work");
+        awake.setReferenceCounted(false);
+        getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("lite","안경 상태",NotificationManager.IMPORTANCE_LOW));
+        voice=new SpeechOutput(this,msg->main.post(()->spoken(msg)));
+        getSystemService(AudioManager.class).registerAudioDeviceCallback(devices,main);
+    }
+    public int onStartCommand(Intent intent,int flags,int id){
+        if((intent!=null && STOP.equals(intent.getAction()))||!settings.getBoolean("enabled",false)){
+            settings.edit().putBoolean("enabled",false).apply();stopSelf();return START_NOT_STICKY;
+        }
+        String address=settings.getString(KEY_MAC,"");
+        if(!BluetoothAdapter.checkBluetoothAddress(address)){stopSelf();return START_NOT_STICKY;}
+        if(active && address.equals(mac))return START_STICKY;
+        if(active)disconnect();
+        active=true;mac=address;
+        startForeground(87,note("연결 중"));connect();return START_STICKY;
+    }
+    private void connect(){
+        if(!active||link!=null)return;
+        display();
+        try{
+            BluetoothAdapter a=getSystemService(BluetoothManager.class).getAdapter();
+            if(a!=null&&a.isEnabled())link=a.getRemoteDevice(mac).connectGatt(this,true,callback,BluetoothDevice.TRANSPORT_LE);
+        }catch(RuntimeException ignored){}
+        if(link==null)retry();
+    }
+    private void retry(){
+        disconnect();display();int e=epoch;
+        main.postDelayed(()->{if(e==epoch)connect();},Math.min(12000,GlassesReconnect.retryMs(++retries)));
+    }
+    private void disconnect(){
+        halt();epoch++;ready=audio=photos=discovering=hadOutput=false;
+        subs.clear();writer=null;last=fault="";
+        BluetoothGatt old=link;link=null;
+        if(old!=null)try{old.close();}catch(RuntimeException ignored){}
+    }
+    private final BluetoothGattCallback callback=new BluetoothGattCallback(){
+        public void onConnectionStateChange(BluetoothGatt g,int status,int state){
+            main.post(()->{
+                if(g!=link)return;
+                if(status!=0||state==BluetoothProfile.STATE_DISCONNECTED){retry();return;}
+                if(state!=BluetoothProfile.STATE_CONNECTED)return;
+                try{if(!g.requestMtu(517))discover(g);}catch(RuntimeException e){retry();return;}
+                main.postDelayed(()->discover(g),1600);
+                main.postDelayed(()->{if(g==link&&!ready)retry();},12000);
+            });
+        }
+        public void onMtuChanged(BluetoothGatt g,int size,int status){main.post(()->discover(g));}
+        public void onServicesDiscovered(BluetoothGatt g,int status){main.post(()->{
+            if(g!=link)return;
+            BluetoothGattService svc=g.getService(SERVICE);
+            if(status!=0||svc==null||(writer=svc.getCharacteristic(WRITE))==null){retry();return;}
+            for(BluetoothGattCharacteristic c:new BluetoothGattCharacteristic[]{svc.getCharacteristic(AUDIO),svc.getCharacteristic(PHOTO),DevicePower.characteristic(g)}){
+                if(c==null||c.getDescriptor(CCC)==null)continue;
+                try{if(g.setCharacteristicNotification(c,true))subs.add(c.getDescriptor(CCC));}catch(RuntimeException ignored){}
+            }
+            subscribe();
+        });}
+        public void onDescriptorWrite(BluetoothGatt g,BluetoothGattDescriptor d,int result){
+            main.post(()->{
+                if(g!=link)return;
+                if(AUDIO.equals(d.getCharacteristic().getUuid()))audio=result==0;
+                if(PHOTO.equals(d.getCharacteristic().getUuid()))photos=result==0;
+                subscribe();
+            });
+        }
+        public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] b){deliver(g,c,b);}
+        public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] b,int status){if(status==0)deliver(g,c,b);}
+    };
+    private void discover(BluetoothGatt g){
+        if(g!=link||discovering)return;
+        discovering=true;try{if(!g.discoverServices())retry();}catch(RuntimeException e){retry();}
+    }
+    private void subscribe(){
+        while(!subs.isEmpty()){
+            BluetoothGattDescriptor d=subs.remove();
+            try{if(link.writeDescriptor(d,BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)==0)return;}catch(RuntimeException ignored){}
+        }
+        if(!audio){retry();return;}
+        ready=true;retries=0;hadOutput=output();DevicePower.readAfterSubscriptions(link);display();
+    }
+    private boolean output(){try{return TranslationPlayer.output(this,true)!=null;}catch(RuntimeException e){return false;}}
+    private final AudioDeviceCallback devices=new AudioDeviceCallback(){
+        public void onAudioDevicesAdded(AudioDeviceInfo[] d){route();}
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] d){route();}
+    };
+    private void route(){
+        if(!ready)return;
+        boolean available=output();
+        if(hadOutput&&!available){halt();fault="안경 오디오 연결 끊김";}
+        if(!hadOutput&&available)fault="";
+        hadOutput=available;display();
+    }
+    private void deliver(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] b){
+        if(b==null||b.length>1024)return;
+        UUID type=c.getUuid();byte[] data=b.clone();
+        main.post(()->{
+            if(g!=link||!active)return;
+            if(DevicePower.LEVEL.equals(type)){DevicePower.record(this,g,PowerReadings.standard(data));return;}
+            if(PHOTO.equals(type)){
+                if(buttons.waiting){
+                    byte[] jpeg=frames.receive(data);
+                    if(jpeg!=null && buttons.takePreview(buttons.photo))analyze(buttons.photo,jpeg);
+                }
+                return;
+            }
+            if(!AUDIO.equals(type)||data.length<5)return;
+            if(data[4]==0x53){DevicePower.record(this,g,PowerReadings.m98(data));return;}
+            if(!ready)return;
+            if(data[4]==0x46){
+                if(ear!=null && OpusFrameBuffer.isAudioPacket(data)){received=now();micRetries=0;ear.offer(data);}
+                return;
+            }
+            GlassesControls.Event e=GlassesControls.parse(data);
+            if(e==GlassesControls.Event.REAR_KEY)rear();
+            if(e==GlassesControls.Event.SHUTTER_KEY)front();
+            if(e==GlassesControls.Event.MIC_END && buttons.on){
+                int token=buttons.session;long prior=received;
+                main.postDelayed(()->{if(buttons.accept(token)&&prior==received)mic(true);},230);
+            }
+        });
+    }
+    private void mic(boolean on){
+        if(link==null||writer==null)return;
+        int cmd=on?0x57:0x56;
+        byte[] b={(byte)0xab,0x55,0,3,(byte)cmd,0,(byte)cmd};
+        try{
+            if(link.writeCharacteristic(writer,b,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)!=0&&!on){
+                int e=epoch;main.postDelayed(()->{if(epoch==e&&!buttons.on&&link!=null)try{
+                    link.writeCharacteristic(writer,b,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+                }catch(RuntimeException ignored){}},170);
+            }
+        }catch(RuntimeException ignored){}
+    }
+    private void rear(){
+        if(!buttons.on&&!output()){fault="안경 미디어 오디오를 연결하세요";display();return;}
+        if(!buttons.rear(now()))return;
+        fault=last="";
+        if(!buttons.on){end();last="연속 통역 종료";display();return;}
+        mode="외국어 감지 중";int id=buttons.session;
+        ear=new Interpreter(getApplicationContext(),msg->main.post(()->{
+            if(buttons.accept(id)){mode=msg;display();}
+        }),text->main.post(()->{if(buttons.accept(id))speak(text,false);}));
+        received=now();micRetries=0;mic(true);display();monitor(id);
+    }
+    private void monitor(int id){
+        if(!buttons.accept(id))return;
+        awake.acquire(60000);
+        if(now()-received>1900){
+            if(++micRetries>4){buttons.on=false;end();fault="마이크 응답 없음 · 다시 눌러 주세요";display();return;}
+            received=now();mic(true);
+        }
+        main.postDelayed(()->monitor(id),800);
+    }
+    private void end(){
+        if(ear!=null){mic(false);ear.stop();ear=null;}
+        pending.clear();if(!readingPhoto)voice.stop();
+    }
+    private void halt(){
+        buttons.reset();readingPhoto=photoBusy=false;end();frames.reset();
+        if(awake.isHeld())awake.release();
+    }
+    private void front(){
+        if(!photos||!output()){fault=!photos?"미리보기 채널 미연결":"안경 오디오 미연결";display();return;}
+        if(!buttons.front(now()))return;
+        if(readingPhoto){voice.stop();readingPhoto=false;if(ear!=null)ear.pause(false);}
+        frames.reset();photoBusy=true;last=fault="";display();
+        int id=buttons.photo;
+        main.postDelayed(()->{if(buttons.takePreview(id))failed("미리보기 수신 실패");},7500);
+        main.postDelayed(()->{if(buttons.photo==id && photoBusy)failed("사진 설명 시간 초과");},27000);
+    }
+    private void failed(String reason){
+        buttons.photo++;buttons.waiting=false;photoBusy=false;fault=reason;
+        if(readingPhoto){voice.stop();readingPhoto=false;if(ear!=null)ear.pause(false);}
+        display();
+    }
+    private void analyze(int id,byte[] jpeg){
+        display();camera.execute(()->{
+            if(buttons.photo!=id)return;
+            try{
+                String line=PhotoReader.read(this,jpeg);
+                main.post(()->{if(id==buttons.photo)speak(line,true);});
+            }catch(Exception e){main.post(()->{if(id==buttons.photo)failed("미리보기 분석 실패 · 키와 인터넷 확인");});}
+        });
+    }
+    private void speak(String line,boolean photo){
+        if(!output()||!voice.isReady()){
+            if(photo)failed("안경 연결과 한국어 음성팩 확인");
+            else{fault="한국어 음성 출력 확인";display();}return;
+        }
+        if(photo){voice.stop();readingPhoto=true;if(ear!=null)ear.pause(true);}
+        else if(voice.hasUtterance()){
+            if(pending.size()==2)pending.removeFirst();pending.addLast(line);return;
+        }
+        voice.interpret(line,Locale.KOREAN,true,true);
+    }
+    private void spoken(String msg){
+        if(!active)return;
+        boolean done=msg.contains("완료");
+        if(!done && !msg.contains("실패")&&!msg.contains("오류")&&!msg.contains("음성팩"))return;
+        if(readingPhoto){
+            readingPhoto=photoBusy=false;if(ear!=null)ear.pause(false);
+            if(done)last="사진 설명 완료";else fault="한국어 음성 출력 확인";display();
+        }else if(!done&&buttons.on){fault="한국어 음성팩과 안경 출력 확인";display();}
+        if(buttons.on&&!pending.isEmpty())speak(pending.removeFirst(),false);
+    }
+    public void onDestroy(){
+        active=false;disconnect();main.removeCallbacksAndMessages(null);camera.shutdownNow();
+        getSystemService(AudioManager.class).unregisterAudioDeviceCallback(devices);voice.close();
+        settings.edit().putBoolean("connected",false).putString("light","대기").putString("state","연결 꺼짐").apply();
+        super.onDestroy();
+    }
+    public IBinder onBind(Intent i){return null;}
+}

@@ -4,7 +4,6 @@ name: Build M98 Lite
 on:
   push:
     branches: [m98-lite-v1]
-    paths: ['app/**', 'wear/**', 'shared/**']
   workflow_dispatch:
 
 permissions:
@@ -59,7 +58,7 @@ jobs:
             echo "⚠️ 서명 상태: 임시 키. 기존 앱 위 업데이트 설치 불가 가능성이 큽니다. 저장소 Secret M98_DEBUG_KEYSTORE_B64 설정이 필요합니다." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Build debug APK
-        run: gradle --no-daemon :app:assembleDebug :wear:assembleDebug
+        run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK signatures match fixed keystore
         if: steps.signing.outputs.configured == 'true'
         shell: bash
@@ -67,7 +66,7 @@ jobs:
           set -euo pipefail
           EXPECTED=$(keytool -exportcert -keystore "$M98_SIGNING_KEYSTORE" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
           TOOL="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          for APK in app/build/outputs/apk/debug/app-debug.apk wear/build/outputs/apk/debug/wear-debug.apk; do
+          for APK in app/build/outputs/apk/debug/app-debug.apk; do
             "$TOOL" verify "$APK"
             ACTUAL=$("$TOOL" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
             echo "$APK: $ACTUAL"
@@ -81,9 +80,10 @@ jobs:
         if: steps.signing.outputs.configured == 'true' && success()
         uses: actions/upload-artifact@v4
         with:
-          name: M98-Lite-signed-${{ github.run_number }}
+          name: M98-Lite-${{ github.run_number }}
           path: |
             app/build/outputs/apk/debug/app-debug.apk
-            wear/build/outputs/apk/debug/wear-debug.apk
+
           if-no-files-found: error
           retention-days: 7
+

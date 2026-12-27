@@ -1,0 +1,127 @@
+package io.github.qkdhdh11stack.m98smartai;
+
+import android.content.Context;
+import android.media.*;
+import android.os.SystemClock;
+import android.util.Base64;
+import okhttp3.*;
+import org.json.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+
+final class KoreanStream extends WebSocketListener {
+    static final String SETUP="""
+        {"setup":{"model":"models/gemini-4-live-translate",
+         "generationConfig":{"responseModalities":["AUDIO"],
+         "translationConfig":{"targetLanguageCode":"ko","echoTargetLanguage":false}}}}
+        """;
+    static final OkHttpClient client=new OkHttpClient.Builder().followRedirects(false)
+        .connectTimeout(5,TimeUnit.SECONDS).pingInterval(15,TimeUnit.SECONDS).build();
+    private final Consumer<String> notice;
+    private final Context ctx;
+    private volatile WebSocket current;
+    private volatile boolean online,disposed;
+    private long retry,deadline,awaiting;
+    private final BlockingQueue<byte[]> queue=new ArrayBlockingQueue<>(20);
+    private final Thread output;
+    private volatile long quietUntil;
+    private long now(){return SystemClock.elapsedRealtime();}
+    KoreanStream(Context c,Consumer<String> notice){
+        ctx=c;this.notice=notice;
+        output=new Thread(this::render,"m98-speaker");output.start();
+    }
+    synchronized void poll(){
+        if(disposed || now()<retry)return;
+        if(current!=null){
+            if((!online && now()>deadline)||(awaiting>0 && now()-awaiting>8500))drop(current,"응답 지연");
+            return;
+        }
+        try{
+            String key=new SecureKeyStore(ctx).read();
+            if(key.isEmpty()){notice.accept("오프라인 통역 · 키 미등록");retry=now()+20000;return;}
+            Request request=new Request.Builder()
+                .url("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
+                .header("x-goog-api-key",key).build();
+            deadline=now()+5500;
+            current=client.newWebSocket(request,this);
+        }catch(Exception e){retry=now()+15000;notice.accept("오프라인 통역 · 키 확인 필요");}
+    }
+    synchronized void drop(WebSocket s,String why){
+        if(current!=s||disposed)return;
+        online=false;current=null;awaiting=0;queue.clear();s.cancel();
+        notice.accept("오프라인 통역 · "+why);retry=now()+12000;
+    }
+    boolean available(){return online&&!disposed;}
+    public synchronized void onOpen(WebSocket s,Response r){
+        if(s==current&&!disposed)s.send(SETUP);else s.cancel();
+    }
+    public void onFailure(WebSocket s,Throwable t,Response r){drop(s,r==null?"인터넷 확인":"서버 오류 "+r.code());}
+    public void onClosing(WebSocket s,int code,String why){drop(s,"세션 종료 "+code);}
+    public void onMessage(WebSocket s,okio.ByteString b){onMessage(s,b.utf8());}
+    public synchronized void onMessage(WebSocket s,String raw){
+        if(disposed||current!=s)return;
+        try{
+            JSONObject msg=new JSONObject(raw);
+            if(msg.has("setupComplete")){online=true;notice.accept("Gemini Live · 한국어 통역 중");return;}
+            if(msg.has("error")||msg.has("goAway")){drop(s,"세션 재연결");return;}
+            JSONObject sc=msg.optJSONObject("serverContent");
+            if(sc==null)return;
+            awaiting=0;
+            JSONObject turn=sc.optJSONObject("modelTurn");
+            if(turn==null||now()<quietUntil)return;
+            JSONArray parts=turn.getJSONArray("parts");
+            for(int i=0;i<parts.length();i++){
+                JSONObject data=parts.getJSONObject(i).optJSONObject("inlineData");
+                if(data==null||!data.optString("mimeType").startsWith("audio/pcm"))continue;
+                byte[] pcm=Base64.decode(data.getString("data"),Base64.DEFAULT);
+                if(!queue.offer(pcm)){queue.poll();queue.offer(pcm);}
+            }
+        }catch(Exception bad){drop(s,"응답 확인 필요");}
+    }
+    synchronized boolean feed(byte[] pcm,boolean speech){
+        if(!available())return false;
+        if(speech && awaiting==0)awaiting=now();
+        String data=Base64.encodeToString(pcm,Base64.NO_WRAP);
+        if(current.queueSize()>90000 || !current.send("{\"realtimeInput\":{\"audio\":{\"data\":\""+data+"\",\"mimeType\":\"audio/pcm;rate=16000\"}}}")){
+            drop(current,"전송 지연");return false;
+        }
+        return true;
+    }
+    void pauseForPhoto(boolean pause){quietUntil=pause?now()+15000:0;if(pause)queue.clear();}
+    private void render(){
+        while(!disposed){
+            AudioTrack track=null;
+            try{
+                byte[] data=queue.take();
+                AudioDeviceInfo device=TranslationPlayer.output(ctx,true);
+                if(device==null)throw new IllegalStateException();
+                int min=AudioTrack.getMinBufferSize(24000,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);
+                track=new AudioTrack.Builder()
+                    .setAudioFormat(new AudioFormat.Builder().setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(24000).build())
+                    .setAudioAttributes(new AudioAttributes.Builder().setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .setUsage(AudioAttributes.USAGE_MEDIA).build()).setBufferSizeInBytes(Math.max(min,9600)).build();
+                if(!track.setPreferredDevice(device))throw new IllegalStateException();
+                track.play();
+                while(data!=null && available() && now()>=quietUntil){
+                    int at=0;
+                    while(at<data.length && available() && now()>=quietUntil){
+                        AudioDeviceInfo route=track.getRoutedDevice();
+                        if(route!=null && route.getId()!=device.getId())throw new IllegalStateException();
+                        int n=track.write(data,at,Math.min(1920,data.length-at),AudioTrack.WRITE_BLOCKING);
+                        if(n<=0)throw new IllegalStateException();
+                        at+=n;
+                    }
+                    data=queue.poll(2,TimeUnit.SECONDS);
+                }
+            }catch(InterruptedException stopped){return;}
+            catch(Exception error){queue.clear();notice.accept("안경 미디어 오디오를 확인하세요");}
+            finally{if(track!=null)track.release();}
+        }
+    }
+    synchronized void cancel(){
+        disposed=true;online=false;
+        if(current!=null)current.cancel();
+        current=null;queue.clear();output.interrupt();
+    }
+}
