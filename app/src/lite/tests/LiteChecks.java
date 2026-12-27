@@ -1,0 +1,47 @@
+package io.github.qkdhdh11stack.m98smartai;
+
+import java.util.*;
+public class LiteChecks {
+    static int count;
+    static void check(boolean ok){if(!ok)throw new AssertionError(count+1);count++;}
+    static byte[] button(int b){return new byte[]{(byte)172,85,0,3,(byte)248,(byte)b,(byte)(248+b)};}
+    static byte[] wrap(int code,byte[] payload){
+        int n=8+payload.length;
+        byte[] p=new byte[n];p[0]=82;p[1]=88;p[3]=(byte)(n-6);p[4]=(byte)code;
+        System.arraycopy(payload,0,p,5,payload.length);
+        for(int i=4;i<n-3;i++)p[n-3]+=p[i];
+        p[n-2]=88;p[n-1]=82;return p;
+    }
+    public static void main(String[] args){
+        Controls c=new Controls();
+        check(GlassesControls.parse(button(0))==GlassesControls.Event.SHUTTER_KEY);
+        check(GlassesControls.parse(button(1))==GlassesControls.Event.REAR_KEY);
+        byte[] bad=button(1);bad[6]=0;
+        check(GlassesControls.parse(bad)==GlassesControls.Event.NONE);
+        check(c.rear(10)&&c.on);int t=c.session;
+        check(!c.rear(11)&&c.accept(t));
+        check(c.front(12)&&c.accept(t));
+        check(!c.front(90));int id=c.photo;
+        check(c.takePreview(id)&&!c.takePreview(id));
+        check(c.rear(480)&&!c.on&&!c.accept(t));
+        check(c.rear(1000)&&!c.accept(t));
+        check(c.front(1200)&&!c.takePreview(id));
+        c.reset();check(!c.waiting&&!c.on);
+        check(!Controls.foreign("ko","안녕하세요"));
+        check(!Controls.foreign("en","한국어입니다"));
+        check(Controls.foreign("en","Hello there"));
+        check(Controls.foreign("th","สวัสดีครับ"));
+        check(!Controls.foreign("en","<noise>"));
+        check(PowerReadings.m98(new byte[]{-84,85,0,4,83,0,65,-108})==65);
+        check(PowerReadings.standard(new byte[]{101})<0);
+        M98PhotoFrames f=new M98PhotoFrames();
+        byte[] header=wrap(151,new byte[]{0,0,0,100,0});
+        byte[] data=new byte[104];data[4]=-1;data[5]=-40;data[102]=-1;data[103]=-39;
+        byte[] end=wrap(153,new byte[1]);
+        check(f.receive(header)==null);check(f.receive(wrap(152,data))==null);
+        check(f.receive(end).length==100);
+        f.receive(header);data[3]=25;f.receive(wrap(152,data));check(f.receive(end)==null);
+        check(!VoiceEndpointDetector.containsSpeech(new byte[16000],16000,1,500));
+        System.out.println("Passed "+count+" checks");
+    }
+}
