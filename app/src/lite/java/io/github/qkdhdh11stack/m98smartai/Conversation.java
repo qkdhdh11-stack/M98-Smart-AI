@@ -22,6 +22,73 @@ final class Conversation extends Dialog {
     private ListView list;
     private TextView state,language,empty;
     private SpeechOutput phone;
+    private LinearLayout face,historyActions,directionBar;
+    private TextView selectedLang,opposite,subtitle;
+    private boolean typingKorean=false;
+    private FrameLayout history;
+    private TextView upper,lower,modeKey,erase,listen;
+    private ScrollView upperScroll,lowerScroll;
+    private boolean logMode;
+    private CaptionLog.Line current;
+    private void redraw(){
+        adapter.notifyDataSetChanged();
+        current=rows.isEmpty()?null:rows.get(rows.size()-1);
+        CaptionLog.Line last=current;
+        if(last!=null && !last.target.isEmpty() && !last.target.equals(TextReply.names[TextReply.selected(owner)])){
+            last=null;current=null;
+        }
+        boolean reply=last!=null && !last.target.isEmpty();
+        String foreign=last==null?"…":reply?last.ko:last.src;
+        String korean=last==null?"안경 뒷버튼을 누르거나\n텍스트를 입력하세요.":reply?last.src:last.ko;
+        updateLabel(upper,upperScroll,foreign.isEmpty()?"…":foreign);
+        updateLabel(lower,lowerScroll,korean.isEmpty()?"번역 중…":korean);
+        boolean canPlay=reply&&!last.ko.isEmpty()&&!last.ko.startsWith("번역 실패");
+        listen.setEnabled(playing!=-1||canPlay);
+        listen.setAlpha(listen.isEnabled()?1f:.4f);
+        listen.setText(playing!=-1?"■  중지":"▶  재생");
+    }
+    private void updateLabel(TextView t,ScrollView scroll,String content){
+        if(content.contentEquals(t.getText()))return;
+        t.setText(content);scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
+    }
+    private void switchMode(){
+        logMode=!logMode;
+        history.setVisibility(logMode?View.VISIBLE:View.GONE);
+        historyActions.setVisibility(history.getVisibility());erase.setVisibility(history.getVisibility());
+        face.setVisibility(logMode?View.GONE:View.VISIBLE);
+        directionBar.setVisibility(history.getVisibility());
+        subtitle.setText(logMode?"대화 모드":"마주보기");
+        modeKey.setText(logMode?"마주보기":"대화 모드");
+        if(logMode){follow=true;bottom();}else redraw();
+    }
+    private void input(boolean toLocal){
+        int code=TextReply.selected(owner);
+        boolean[] forward={toLocal};
+        LinearLayout sheet=box(true);
+        sheet.setPadding(dp(18),dp(14),dp(18),dp(10));sheet.setBackground(surface(0xff232d35));
+        EditText edit=new EditText(owner);edit.setHint("텍스트 입력");edit.setTextColor(white);edit.setHintTextColor(dim);
+        edit.setMaxLines(5);edit.setMinLines(2);edit.setGravity(Gravity.TOP|Gravity.START);
+        edit.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(800)});
+        Dialog dialog=new Dialog(owner);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        TextView direction=button("",()->{});
+        Runnable label=()->direction.setText(forward[0]?"한국어     ⇄     "+TextReply.names[code]:TextReply.names[code]+"     ⇄     한국어");
+        direction.setOnClickListener(v->{forward[0]=!forward[0];label.run();});label.run();
+        sheet.addView(direction,-1,-2);sheet.addView(edit,-1,-2);
+        LinearLayout actions=box(false);actions.addView(button("전체 삭제",()->edit.setText("")));
+        actions.addView(new Space(owner),new LinearLayout.LayoutParams(0,1,1));
+        actions.addView(button("취소",dialog::dismiss));
+        TextView go=button("  번역  ",()->{
+            String value=edit.getText().toString().trim();
+            if(value.isEmpty())return;
+            db.typed(value,code,forward[0]);dialog.dismiss();
+        });
+        go.setBackground(surface(0xff164e48));actions.addView(go);
+        sheet.addView(actions,-1,-2);dialog.setContentView(sheet);
+        Window win=dialog.getWindow();win.setGravity(Gravity.BOTTOM);
+        win.setBackgroundDrawableResource(android.R.color.transparent);
+        win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        edit.requestFocus();dialog.show();win.setLayout(-1,-2);
+    }
     private long version=-1,playing=-1;
     private boolean reading,follow=true;
     Conversation(Activity a){
@@ -47,34 +114,72 @@ final class Conversation extends Dialog {
     }
     protected void onCreate(Bundle saved){
         super.onCreate(saved);
-        LinearLayout page=box(true);page.setBackgroundColor(0xff090f14);
+        LinearLayout page=box(true);page.setBackgroundColor(0xff000000);
         page.setOnApplyWindowInsetsListener((v,i)->{
             android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
             v.setPadding(dp(14)+a.left,dp(6)+a.top,dp(14)+a.right,dp(6)+a.bottom);return i;
         });
         LinearLayout head=box(false);
-        head.addView(button("‹  홈",this::dismiss));
-        TextView title=text("통역",22,white);title.setTypeface(null,1);
-        head.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        head.addView(button("기록 삭제",this::clearLog));page.addView(head,-1,-2);
-        LinearLayout bar=box(false);bar.setBackground(surface(0xff19262f));
-        language=button("",this::choose);label();
-        bar.addView(language,new LinearLayout.LayoutParams(0,-2,1));
-        bar.addView(text("⇄",22,dim));
-        TextView ko=text("한국어",16,white);ko.setGravity(Gravity.CENTER);
-        bar.addView(ko,new LinearLayout.LayoutParams(0,-2,1));page.addView(bar,-1,-2);
+        TextView settings=button("☰",this::dismiss);settings.setContentDescription("안경 연결 및 설정");
+        settings.setTextColor(white);settings.setTextSize(21);head.addView(settings,dp(46),dp(54));
+        LinearLayout titles=box(true);
+        TextView title=text("통역",21,white);title.setTypeface(null,1);title.setPadding(dp(6),0,0,0);
+        subtitle=text("대화 모드",13,dim);subtitle.setPadding(dp(6),0,0,dp(4));
+        titles.addView(title);titles.addView(subtitle);
+        head.addView(titles,new LinearLayout.LayoutParams(0,-2,1));
+        modeKey=button("마주보기",this::switchMode);head.addView(modeKey);
+        erase=button("⋮",()->new AlertDialog.Builder(owner).setItems(new String[]{"안경 연결 및 설정","전체 기록 삭제"},(d,i)->{if(i==0)dismiss();else clearLog();}).show());
+        erase.setContentDescription("설정과 기록 관리");erase.setTextSize(23);
+        head.addView(erase,dp(44),dp(48));page.addView(head,-1,-2);
+        directionBar=box(false);directionBar.setBackground(surface(0xff1b1b1e));
+        selectedLang=button("",this::choose);selectedLang.setTextColor(white);
+        opposite=button("",this::choose);opposite.setTextColor(white);
+        directionBar.addView(selectedLang,new LinearLayout.LayoutParams(0,-2,1));
+        TextView swap=button("⇆",()->{typingKorean=!typingKorean;label();});
+        swap.setContentDescription("텍스트 번역 방향 바꾸기");swap.setTextSize(21);swap.setTextColor(dim);
+        directionBar.addView(swap,dp(56),dp(48));
+        directionBar.addView(opposite,new LinearLayout.LayoutParams(0,-2,1));
+        page.addView(directionBar,-1,-2);
         state=text("",13,dim);page.addView(state,-1,-2);
-        FrameLayout body=new FrameLayout(owner);
+        face=box(true);
+        LinearLayout top=box(true);top.setRotation(180);
+        language=button("",this::choose);label();
+        LinearLayout topBar=box(false);topBar.addView(language);
+        topBar.addView(new Space(owner),new LinearLayout.LayoutParams(0,1,1));
+        topBar.addView(button("⌨",()->input(false)));top.addView(topBar,-1,-2);
+        upperScroll=new ScrollView(owner);upperScroll.setFillViewport(true);
+        upper=text("…",22,mint);upper.setGravity(Gravity.CENTER);upper.setTypeface(null,1);
+        upper.setOnClickListener(v->input(false));upperScroll.addView(upper,-1,-2);
+        top.addView(upperScroll,new LinearLayout.LayoutParams(-1,0,1));
+        face.addView(top,new LinearLayout.LayoutParams(-1,0,1));
+        View divider=new View(owner);divider.setBackgroundColor(0xff52616c);face.addView(divider,-1,dp(1));
+        LinearLayout low=box(true),lowBar=box(false);
+        lowBar.addView(button("한국어  ▾",this::choose));
+        lowBar.addView(new Space(owner),new LinearLayout.LayoutParams(0,1,1));
+        listen=button("▶  재생",()->{
+            if(playing!=-1){phone.stop();playing=-1;redraw();}
+            else if(current!=null)play(current);
+        });
+        listen.setBackground(surface(0xff143932));listen.setEnabled(false);lowBar.addView(listen);
+        low.addView(lowBar,-1,-2);
+        lowerScroll=new ScrollView(owner);lowerScroll.setFillViewport(true);
+        lower=text("",18,white);lower.setGravity(Gravity.CENTER);lower.setOnClickListener(v->input(true));
+        lowerScroll.addView(lower,-1,-2);
+        low.addView(lowerScroll,new LinearLayout.LayoutParams(-1,0,1));
+        TextView keyboard=button("⌨   텍스트 입력",()->input(true));keyboard.setBackground(surface(0xff19262f));
+        low.addView(keyboard,-1,-2);face.addView(low,new LinearLayout.LayoutParams(-1,0,1));
+        page.addView(face,new LinearLayout.LayoutParams(-1,0,1));
+        FrameLayout body=history=new FrameLayout(owner);body.setVisibility(View.GONE);
         list=new ListView(owner);list.setDivider(null);list.setAdapter(adapter);
         list.setVerticalScrollBarEnabled(true);list.setItemsCanFocus(true);
         body.addView(list,-1,-1);
         empty=text("안경 뒷버튼을 눌러 시작하세요.\n\n외국어는 안경으로 들려줘요.\n한국어는 선택한 언어로 표시돼요.\n▶ 재생을 누르면 휴대폰에서 읽어 줘요.",16,dim);
-        empty.setGravity(Gravity.CENTER);body.addView(empty,-1,-1);list.setEmptyView(empty);
+        empty.setOnClickListener(v->input(typingKorean));empty.setGravity(Gravity.CENTER);body.addView(empty,-1,-1);list.setEmptyView(empty);
         page.addView(body,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout bottom=box(false);
-        bottom.addView(text("길게 눌러 복사",13,dim),new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout bottom=historyActions=box(false);bottom.setVisibility(View.GONE);
+        bottom.addView(button("⌨   텍스트 입력",()->input(typingKorean)),new LinearLayout.LayoutParams(0,-2,1));
         bottom.addView(button("최신 대화 ↓",()->{follow=true;bottom();}));
-        page.addView(bottom,-1,-2);setContentView(page);
+        page.addView(bottom,-1,-2);setContentView(page);switchMode();
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
             public void onScrollStateChanged(AbsListView v,int mode){
                 if(mode==SCROLL_STATE_TOUCH_SCROLL)follow=false;
@@ -83,11 +188,16 @@ final class Conversation extends Dialog {
             public void onScroll(AbsListView v,int first,int count,int total){}
         });
     }
-    private void label(){language.setText(TextReply.names[TextReply.selected(owner)]+"  ▾");}
+    private void label(){
+        String target=TextReply.names[TextReply.selected(owner)]+"  ▾";
+        language.setText(target);
+        selectedLang.setText(typingKorean?"한국어  ▾":target);
+        opposite.setText(typingKorean?target:"한국어  ▾");
+    }
     private void choose(){
         new AlertDialog.Builder(owner).setTitle("한국어를 번역할 언어")
             .setSingleChoiceItems(TextReply.names,TextReply.selected(owner),(d,i)->{
-                prefs.edit().putInt("localLanguage",i).apply();label();d.dismiss();
+                prefs.edit().putInt("localLanguage",i).apply();label();d.dismiss();redraw();
             }).show();
     }
     private void bottom(){
@@ -106,8 +216,14 @@ final class Conversation extends Dialog {
         public void run(){
             if(!isShowing())return;
             boolean active=!GlassesBackgroundService.liveText.isEmpty();
-            state.setText(db.error?"기록 저장 공간 확인":active?"●  통역 중   ·   외국어 자동 감지":"●  대화 기록   ·   휴대폰에 저장됨");
-            state.setTextColor(db.error?0xffff9688:active?0xffffd65c:dim);
+            String light=prefs.getString("light","대기");
+            boolean fault="확인 필요".equals(light);
+            boolean busy="작업 중".equals(light);
+            boolean linked=prefs.getBoolean("connected",false)&&prefs.getBoolean("enabled",false);
+            String status=linked?prefs.getString("state","대기"):"☰  안경 연결 및 설정";
+            state.setText(db.error?"기록 저장 공간 확인":"●  "+(busy||fault?light+" · ":"")+status);
+            state.setOnClickListener(v->dismiss());
+            state.setTextColor(db.error||fault?0xffff9688:busy||active?0xffffd65c:"완료".equals(light)?0xff66ed96:dim);
             if(!reading && version!=db.revision){
                 reading=true;long readVersion=db.revision;
                 int from=Math.max(0,rows.size()-40);
@@ -116,7 +232,7 @@ final class Conversation extends Dialog {
                     if(!isShowing()||from>rows.size())return;
                     version=readVersion;
                     rows.subList(from,rows.size()).clear();rows.addAll(result);
-                    adapter.notifyDataSetChanged();if(follow)bottom();
+                    redraw();if(logMode&&follow)bottom();
                 });
             }
             main.postDelayed(this,350);
@@ -126,7 +242,7 @@ final class Conversation extends Dialog {
         super.onStart();
         phone=new SpeechOutput(owner,msg->main.post(()->{
             if(!isShowing()||playing<0||msg.contains("시작")||msg.contains("준비됨"))return;
-            playing=-1;adapter.notifyDataSetChanged();
+            playing=-1;redraw();
             if(!msg.contains("완료"))toast(msg);
         }));
         main.post(tick);
@@ -137,11 +253,11 @@ final class Conversation extends Dialog {
     }
     private void toast(String s){Toast.makeText(owner,s,Toast.LENGTH_SHORT).show();}
     private void play(CaptionLog.Line line){
-        if(playing==line.id){phone.stop();playing=-1;adapter.notifyDataSetChanged();return;}
+        if(playing==line.id){phone.stop();playing=-1;redraw();return;}
         if(!phone.isReady()){toast("휴대폰 음성 엔진을 확인해 주세요");return;}
         int i=Arrays.asList(TextReply.names).indexOf(line.target);if(i<0)return;
         String tag=new String[]{"en-US","th-TH","zh-CN","ja-JP","vi-VN","fil-PH","id-ID","es-ES","fr-FR","de-DE","it-IT","pt-BR"}[i];
-        phone.stop();playing=line.id;adapter.notifyDataSetChanged();
+        phone.stop();playing=line.id;redraw();
         phone.interpret(line.ko,Locale.forLanguageTag(tag),false,false);
     }
     private void clearLog(){
@@ -149,7 +265,7 @@ final class Conversation extends Dialog {
             .setMessage("삭제한 기록은 복구할 수 없어요. 통역 중이라면 이후 대화부터 다시 저장해요.")
             .setNegativeButton("취소",null).setPositiveButton("삭제",(d,i)->{
                 phone.stop();playing=-1;
-                db.clear(ok->{if(ok){rows.clear();version=-1;follow=true;adapter.notifyDataSetChanged();}else toast("삭제 실패");});
+                db.clear(ok->{if(ok){rows.clear();version=-1;follow=true;redraw();}else toast("삭제 실패");});
             }).show();
     }
     private final class Lines extends BaseAdapter {

@@ -99,6 +99,35 @@ final class CaptionLog extends SQLiteOpenHelper {
         }
         synchronized void finish(){add("","",true);closed=true;}
     }
+    private final String manualKey=UUID.randomUUID().toString();
+    private int serial;
+    void typed(String message,int language,boolean toLocal){
+        long epoch=generation,at=System.currentTimeMillis();
+        int number=++serial;
+        worker.execute(()->{
+            if(epoch!=generation)return;
+            ContentValues v=new ContentValues();
+            v.put("session",manualKey);v.put("num",number);v.put("at_ms",at);
+            v.put("src",message);v.put("ko","");v.put("target",toLocal?TextReply.names[language]:"");
+            try{
+                long id=getWritableDatabase().insertOrThrow("lines",null,v);
+                revision++;
+                replies.execute(()->{
+                    if(epoch!=generation)return;
+                    String answer;
+                    try{answer=TextReply.translate(app,language,message,true,toLocal);}
+                    catch(Exception unavailable){answer="번역 실패 · 연결 또는 언어팩 확인";}
+                    ContentValues update=new ContentValues();update.put("ko",answer);
+                    worker.execute(()->{
+                        if(epoch!=generation)return;
+                        try{getWritableDatabase().update("lines",update,"id=?",new String[]{Long.toString(id)});}
+                        catch(RuntimeException e){error=true;}
+                        revision++;
+                    });
+                });
+            }catch(RuntimeException failed){error=true;revision++;}
+        });
+    }
     void read(long from,Consumer<List<Line>> callback){
         worker.execute(()->{
             ArrayList<Line> rows=new ArrayList<>();

@@ -55,7 +55,7 @@ public final class HomeActivity extends Activity {
             v.setPadding(dp(20)+a.left,a.top+dp(24),dp(20)+a.right,a.bottom+dp(36));return i;
         });
         scroll.addView(root);setContentView(scroll);
-        line(root,"M98 Lite  1.0.5",28,white);
+        line(root,"M98 Lite  1.0.6",28,white);
         device=line(root,"",15,dim);
         LinearLayout state=group(root);
         lamp=line(state,"",23,mint);detail=line(state,"",15,white);
@@ -76,6 +76,7 @@ public final class HomeActivity extends Activity {
         line(root,"\n처음에는 191 앱과 EyeVue의 연결을 끄고, 휴대폰에서 안경의 미디어 오디오를 켜 주세요. 연결 후 화면을 잠그세요.",14,dim);
         line(root,"오프라인 통역은 기기 내 Whisper와 Google 번역을 사용해요.",13,dim);
         if(p.getBoolean("enabled",false)&&allowed())start();
+        root.post(()->{if(!isFinishing()&&!isDestroyed())openConversation();});
     }
     protected void onResume(){super.onResume();timer.post(update);p.registerOnSharedPreferenceChangeListener(change);render();}
     protected void onPause(){p.unregisterOnSharedPreferenceChangeListener(change);timer.removeCallbacks(update);report.setText("");super.onPause();}
