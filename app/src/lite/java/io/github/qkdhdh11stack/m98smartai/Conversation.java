@@ -86,7 +86,7 @@ final class Conversation extends Dialog {
             card.addView(words,lp);
             if(!foreign&&reply&&!row.ko.isEmpty()&&!row.ko.startsWith("번역 실패")){
                 TextView replay=button(playing==row.id?"■ 중지":"▶ "+row.target+" 재생",()->play(row));
-                replay.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);card.addView(replay,-1,-2);
+                LinearLayout.LayoutParams playBox=new LinearLayout.LayoutParams(-2,-2);playBox.gravity=Gravity.END;playBox.topMargin=dp(5);card.addView(replay,playBox);
             }
             return card;
         }
@@ -119,6 +119,10 @@ final class Conversation extends Dialog {
         modeKey.setText(logMode?"마주보기":"대화 모드");
         if(logMode){follow=true;bottom();}else{upper.auto=lower.auto=true;redraw();}
     }
+    void enter(int mode){
+        if(mode==1&&logMode)switchMode();
+        if(mode==2)main.post(()->{if(isShowing())input(true);});
+    }
     private void input(boolean toLocal){
         int code=TextReply.selected(owner);
         boolean[] forward={toLocal};
@@ -134,7 +138,7 @@ final class Conversation extends Dialog {
         sheet.addView(direction,-1,-2);sheet.addView(edit,-1,-2);
         LinearLayout actions=box(false);actions.addView(button("전체 삭제",()->edit.setText("")));
         actions.addView(new Space(owner),new LinearLayout.LayoutParams(0,1,1));
-        actions.addView(button("취소",dialog::dismiss));
+        actions.addView(button("취소",dialog::dismiss));space(actions);
         TextView go=button("  번역  ",()->{
             String value=edit.getText().toString().trim();
             if(value.isEmpty())return;
@@ -157,6 +161,7 @@ final class Conversation extends Dialog {
     private GradientDrawable surface(int color){
         GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(18));return g;
     }
+    private void space(LinearLayout row){row.addView(new Space(owner),dp(7),dp(7));}
     private LinearLayout box(boolean vertical){
         LinearLayout l=new LinearLayout(owner);
         l.setOrientation(vertical?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
@@ -168,51 +173,54 @@ final class Conversation extends Dialog {
     }
     private TextView button(String s,Runnable action){
         TextView b=text(s,15,mint);b.setGravity(Gravity.CENTER);b.setMinHeight(dp(46));
+        b.setMinWidth(dp(46));
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x446ee9cb),surface(0xff192932),null));
         b.setClickable(true);b.setFocusable(true);b.setOnClickListener(v->action.run());return b;
     }
     protected void onCreate(Bundle saved){
         super.onCreate(saved);
-        LinearLayout page=box(true);page.setBackgroundColor(0xff000000);
+        LinearLayout page=box(true);page.setBackgroundColor(0xff0b151c);
         page.setOnApplyWindowInsetsListener((v,i)->{
             android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
             v.setPadding(dp(14)+a.left,dp(6)+a.top,dp(14)+a.right,dp(6)+a.bottom);return i;
         });
         LinearLayout head=box(false);
-        TextView settings=button("☰",this::dismiss);settings.setContentDescription("안경 연결 및 설정");
-        settings.setTextColor(white);settings.setTextSize(21);head.addView(settings,dp(46),dp(54));
+        TextView settings=button("‹",this::dismiss);settings.setContentDescription("내 안경 홈으로");
+        settings.setTextColor(white);settings.setTextSize(27);head.addView(settings,dp(48),dp(48));
         LinearLayout titles=box(true);
         TextView title=text("통역",21,white);title.setTypeface(null,1);title.setPadding(dp(6),0,0,0);
         subtitle=text("대화 모드",13,dim);subtitle.setPadding(dp(6),0,0,dp(4));
         titles.addView(title);titles.addView(subtitle);
         head.addView(titles,new LinearLayout.LayoutParams(0,-2,1));
-        modeKey=button("마주보기",this::switchMode);head.addView(modeKey);
+        modeKey=button("마주보기",this::switchMode);head.addView(modeKey);space(head);
         erase=button("⋮",()->new AlertDialog.Builder(owner).setItems(new String[]{"안경 연결 및 설정","전체 기록 삭제"},(d,i)->{if(i==0)dismiss();else clearLog();}).show());
         erase.setContentDescription("설정과 기록 관리");erase.setTextSize(23);
-        head.addView(erase,dp(44),dp(48));page.addView(head,-1,-2);
-        directionBar=box(false);directionBar.setBackground(surface(0xff1b1b1e));
+        head.addView(erase,dp(48),dp(48));page.addView(head,-1,-2);
+        directionBar=box(false);directionBar.setPadding(0,dp(8),0,0);
         selectedLang=button("",this::choose);selectedLang.setTextColor(white);
         opposite=button("",this::choose);opposite.setTextColor(white);
         directionBar.addView(selectedLang,new LinearLayout.LayoutParams(0,-2,1));
         TextView swap=button("⇆",()->{typingKorean=!typingKorean;label();});
         swap.setContentDescription("텍스트 번역 방향 바꾸기");swap.setTextSize(21);swap.setTextColor(dim);
-        directionBar.addView(swap,dp(56),dp(48));
+        space(directionBar);directionBar.addView(swap,dp(48),dp(46));space(directionBar);
         directionBar.addView(opposite,new LinearLayout.LayoutParams(0,-2,1));
         page.addView(directionBar,-1,-2);
         state=text("",13,dim);page.addView(state,-1,-2);
         face=box(true);
         LinearLayout top=box(true);top.setRotation(180);
         language=button("",this::choose);label();
-        LinearLayout topBar=box(false);topBar.addView(language);
+        LinearLayout topBar=box(false);topBar.setPadding(0,dp(6),0,dp(6));topBar.addView(language);
         topBar.addView(new Space(owner),new LinearLayout.LayoutParams(0,1,1));
         topBar.addView(button("↓",()->{upper.auto=true;upper.refresh();}));
-        topBar.addView(button("⌨",()->input(false)));top.addView(topBar,-1,-2);
+        space(topBar);topBar.addView(button("⌨",()->input(false)));top.addView(topBar,-1,-2);
         upper=new Side(true);
         top.addView(upper.panel,new LinearLayout.LayoutParams(-1,0,1));
         face.addView(top,new LinearLayout.LayoutParams(-1,0,1));
         View divider=new View(owner);divider.setBackgroundColor(0xff52616c);face.addView(divider,-1,dp(1));
         LinearLayout low=box(true),lowBar=box(false);
-        lowBar.addView(button("한국어  ▾",this::choose));
-        lowBar.addView(button("↓",()->{lower.auto=true;lower.refresh();}));
+        lowBar.setPadding(0,dp(6),0,dp(6));lowBar.addView(button("한국어  ▾",this::choose));
+        space(lowBar);lowBar.addView(button("↓",()->{lower.auto=true;lower.refresh();}));
         lowBar.addView(new Space(owner),new LinearLayout.LayoutParams(0,1,1));
         listen=button("▶  재생",()->{
             if(playing!=-1){phone.stop();playing=-1;redraw();}
@@ -234,7 +242,7 @@ final class Conversation extends Dialog {
         page.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout bottom=historyActions=box(false);bottom.setVisibility(View.GONE);
         bottom.addView(button("⌨   텍스트 입력",()->input(typingKorean)),new LinearLayout.LayoutParams(0,-2,1));
-        bottom.addView(button("최신 대화 ↓",()->{follow=true;bottom();}));
+        space(bottom);bottom.addView(button("최신 대화 ↓",()->{follow=true;bottom();}));
         page.addView(bottom,-1,-2);setContentView(page);switchMode();
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
             public void onScrollStateChanged(AbsListView v,int mode){
@@ -276,7 +284,7 @@ final class Conversation extends Dialog {
             boolean fault="확인 필요".equals(light);
             boolean busy="작업 중".equals(light);
             boolean linked=prefs.getBoolean("connected",false)&&prefs.getBoolean("enabled",false);
-            String status=linked?prefs.getString("state","대기"):"☰  안경 연결 및 설정";
+            String status=linked?prefs.getString("state","대기"):"‹  내 안경에서 연결하세요";
             state.setText("●  "+(busy||fault?light+" · ":"")+status);
             state.setOnClickListener(v->dismiss());
             state.setTextColor(fault?0xffff9688:busy||active?0xffffd65c:"완료".equals(light)?0xff66ed96:dim);

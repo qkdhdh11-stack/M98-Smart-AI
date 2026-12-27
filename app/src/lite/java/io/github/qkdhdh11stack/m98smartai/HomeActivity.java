@@ -19,22 +19,16 @@ public final class HomeActivity extends Activity {
         public void run(){
             String v=GlassesBackgroundService.liveText;
             if(v.isEmpty())opened=false;
-            else if(!opened && !isFinishing() && hasWindowFocus())openConversation();
-            report.setVisibility(v.isEmpty()?View.GONE:View.VISIBLE);
-            report.setText(v);timer.postDelayed(this,650);
+            else if(!opened && !isFinishing() && hasWindowFocus())openConversation(0);
+            if(report!=null){report.setVisibility(v.isEmpty()?View.GONE:View.VISIBLE);report.setText(v);}timer.postDelayed(this,650);
         }
     };
-    private Button connect,key;
+    private Button key;
     private final int mint=0xff71e8c2,white=0xfff5fcff,dim=0xffb3c5cd;
     private final SharedPreferences.OnSharedPreferenceChangeListener change=(s,k)->render();
     private int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
     private GradientDrawable bg(int color,int radius){
         GradientDrawable g=new GradientDrawable();g.setCornerRadius(dp(radius));g.setColor(color);return g;
-    }
-    private LinearLayout group(LinearLayout parent){
-        LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);
-        l.setPadding(dp(18),dp(16),dp(18),dp(16));l.setBackground(bg(0xff172932,20));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(14);parent.addView(l,lp);return l;
     }
     private TextView line(LinearLayout parent,String s,int size,int color){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);
@@ -46,54 +40,150 @@ public final class HomeActivity extends Activity {
         b.setBackground(bg(0xff204540,14));b.setOnClickListener(v->go.run());
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(50));lp.topMargin=dp(10);box.addView(b,lp);return b;
     }
+    private TextView connected,battery,local,linkHint,photoDetail;
+    private Switch connection;
+    private DashboardIcon meter;
+    private final int card=0xff192832;
+    private LinearLayout layout(boolean row){
+        LinearLayout v=new LinearLayout(this);
+        v.setOrientation(row?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        if(row)v.setGravity(Gravity.CENTER_VERTICAL);
+        return v;
+    }
+    private TextView label(String s,int size,int color,boolean bold){
+        TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(color);
+        if(bold)v.setTypeface(null,1);
+        return v;
+    }
+    private void gap(LinearLayout row,int n){row.addView(new Space(this),dp(n),dp(n));}
+    private void stretch(LinearLayout row,View v){row.addView(v,new LinearLayout.LayoutParams(0,-2,1));}
+    private void tap(View v,int color,int r,Runnable click){
+        v.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x33aaeedd),bg(color,r),null));
+        v.setFocusable(true);v.setOnClickListener(x->click.run());
+    }
+    private LinearLayout tile(int symbol,String name,int color,Runnable click){
+        LinearLayout v=layout(false);tap(v,card,19,click);v.setContentDescription(name);
+        v.setPadding(dp(16),dp(13),dp(14),dp(12));
+        LinearLayout icons=layout(true);
+        icons.addView(new DashboardIcon(this,symbol,color),dp(28),dp(28));
+        stretch(icons,new Space(this));icons.addView(new DashboardIcon(this,6,dim),dp(16),dp(16));
+        v.addView(icons,-1,-2);gap(v,7);v.addView(label(name,17,white,true));
+        return v;
+    }
+    private void pair(LinearLayout root,View left,View right){
+        LinearLayout row=layout(true);
+        row.addView(left,new LinearLayout.LayoutParams(0,-1,1));gap(row,10);
+        row.addView(right,new LinearLayout.LayoutParams(0,-1,1));gap(root,10);root.addView(row,-1,-2);
+    }
+    private LinearLayout compact(int icon,TextView label,Runnable click){
+        LinearLayout v=layout(true);tap(v,0xff193433,16,click);
+        v.setMinimumHeight(dp(52));v.setPadding(dp(14),dp(8),dp(12),dp(8));
+        v.addView(new DashboardIcon(this,icon,mint),dp(21),dp(21));gap(v,10);
+        stretch(v,label);return v;
+    }
     public void onCreate(Bundle saved){
         super.onCreate(saved);p=PocketMode.prefs(this);
-        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff0c171f);
-        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xff0b151c);
+        LinearLayout root=layout(false);
         root.setOnApplyWindowInsetsListener((v,i)->{
             android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-            v.setPadding(dp(20)+a.left,a.top+dp(24),dp(20)+a.right,a.bottom+dp(36));return i;
+            v.setPadding(dp(18)+a.left,a.top+dp(10),dp(18)+a.right,a.bottom+dp(18));return i;
         });
         scroll.addView(root);setContentView(scroll);
-        line(root,"M98 Lite  1.0.8",28,white);
-        device=line(root,"",15,dim);
-        LinearLayout state=group(root);
-        lamp=line(state,"",23,mint);detail=line(state,"",15,white);
-        action(state,"통역 대화 열기",this::openConversation);
-        report=line(state,"",14,dim);report.setVisibility(View.GONE);
-        connect=action(state,"안경 연결",this::toggle);
-        LinearLayout guide=group(root);
-        line(guide,"앞버튼   사진 설명",18,white);
-        line(guide,"앞버튼으로 찍은 사진의 미리보기를 받아 설명해요. 자동 재촬영은 하지 않아요.",14,dim);
-        line(guide,"\n뒷버튼   연속 통역",18,white);
-        line(guide,"외국어를 한국어로 들려줘요. 한국어는 선택한 언어로 표시하고 ▶ 재생을 눌러야 휴대폰으로 읽어 줘요. 다시 뒷버튼을 누르면 통역이 끝나요.",14,dim);
-        LinearLayout settings=group(root);
-        line(settings,"통역 준비",18,white);
-        line(settings,"온라인 통역을 켜면 주변 소리가 무음 구간까지 계속 Gemini로 전송돼요. 앞버튼을 누르면 사진 미리보기를 보내요. 한국어 문장도 번역을 위해 전송하며 API 비용이 발생할 수 있어요. 뒷버튼으로 통역을 종료하면 두 화면의 대화가 모두 사라져요.",14,dim);
-        key=action(settings,"Gemini 키 등록",this::editKey);
-        pack=line(settings,"",14,dim);
-        action(settings,"오프라인 언어팩 준비",this::packs);
-        line(root,"\n처음에는 191 앱과 EyeVue의 연결을 끄고, 휴대폰에서 안경의 미디어 오디오를 켜 주세요. 연결 후 화면을 잠그세요.",14,dim);
-        line(root,"오프라인 통역은 기기 내 Whisper와 Google 번역을 사용해요.",13,dim);
+        LinearLayout header=layout(true);stretch(header,label("내 안경",25,white,true));
+        TextView help=label("?",20,white,true);help.setGravity(Gravity.CENTER);
+        help.setContentDescription("안경 사용법");tap(help,card,24,this::help);
+        header.addView(help,dp(48),dp(48));root.addView(header,-1,-2);gap(root,10);
+        LinearLayout hero=layout(false);
+        GradientDrawable tint=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff244947,0xff192c39});
+        tint.setCornerRadius(dp(22));hero.setBackground(tint);hero.setPadding(dp(17),dp(13),dp(17),dp(14));
+        LinearLayout top=layout(true);connected=label("",14,mint,true);stretch(top,connected);
+        device=label("",14,dim,true);top.addView(device);hero.addView(top,-1,-2);
+        ImageView art=new ImageView(this);art.setImageResource(R.drawable.mint_glasses);
+        art.setScaleType(ImageView.ScaleType.FIT_CENTER);art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        hero.addView(art,-1,dp(108));
+        LinearLayout charge=layout(true);stretch(charge,label("안경 배터리",14,dim,true));
+        battery=label("",18,white,true);charge.addView(battery);gap(charge,6);
+        meter=new DashboardIcon(this,5,mint);charge.addView(meter,dp(25),dp(25));
+        hero.addView(charge,-1,-2);root.addView(hero,-1,-2);gap(root,12);
+        LinearLayout pocket=layout(true);tap(pocket,card,18,this::toggle);
+        pocket.setPadding(dp(14),dp(11),dp(13),dp(11));
+        DashboardIcon icon=new DashboardIcon(this,4,mint);icon.setBackground(bg(0xff1c3938,11));
+        icon.setPadding(dp(6),dp(6),dp(6),dp(6));pocket.addView(icon,dp(36),dp(36));gap(pocket,12);
+        LinearLayout copy=layout(false);copy.addView(label("주머니 모드",17,white,true));
+        linkHint=label("",13,mint,false);copy.addView(linkHint);stretch(pocket,copy);
+        connection=new Switch(this);connection.setClickable(false);connection.setFocusable(false);
+        connection.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        pocket.addView(connection);root.addView(pocket,-1,-2);
+        LinearLayout status=layout(false);status.setPadding(dp(10),dp(10),dp(8),dp(4));
+        lamp=label("",14,dim,true);detail=label("",14,dim,false);status.addView(lamp);gap(status,2);status.addView(detail);
+        root.addView(status,-1,-2);
+        pair(root,tile(0,"대화 통역",mint,()->openConversation(0)),
+            tile(1,"마주보기",0xffd1b0ff,()->openConversation(1)));
+        pair(root,tile(2,"텍스트 번역",0xffffc993,()->openConversation(2)),
+            tile(3,"사진 설명",0xffa9c4ff,this::photo));
+        local=label("",15,mint,true);
+        pair(root,compact(8,local,this::chooseLanguage),compact(7,label("설정",15,mint,true),this::settings));
+        gap(root,16);
+        TextView foot=label("M98 Lite  1.0.9",12,0xff8ba5ae,false);foot.setGravity(Gravity.CENTER);root.addView(foot,-1,-2);
         if(p.getBoolean("enabled",false)&&allowed())start();
-        root.post(()->{if(!isFinishing()&&!isDestroyed())openConversation();});
+    }
+    private void help(){
+        new AlertDialog.Builder(this).setTitle("안경 사용법").setMessage(
+            "주머니 모드를 켜고 안경을 연결하세요. 휴대폰의 블루투스에서 안경 미디어 오디오도 켜 주세요.\n\n뒷버튼 · 연속 통역\n한 번 누르면 시작해요. 다시 누르면 통역이 끝나고 대화가 모두 사라져요. 한국어를 현지어로 번역한 문장은 재생을 눌러야 휴대폰에서 읽어 줘요.\n\n앞버튼 · 사진 설명\n한 번 누르면 사진 미리보기를 받아 설명해요. 자동으로 다시 찍지 않아요.")
+            .setPositiveButton("닫기",null).show();
+    }
+    private void chooseLanguage(){
+        new AlertDialog.Builder(this).setTitle("한국어를 번역할 언어")
+            .setSingleChoiceItems(TextReply.names,TextReply.selected(this),(d,i)->{
+                p.edit().putInt("localLanguage",i).apply();d.dismiss();
+            }).show();
+    }
+    private void photo(){
+        LinearLayout box=layout(false);box.setPadding(dp(24),dp(10),dp(24),dp(8));
+        line(box,"안경 앞버튼을 한 번 누르세요. 미리보기가 도착하면 안경으로 설명을 들려줘요. 자동 재촬영은 하지 않아요.",15,white);
+        photoDetail=line(box,"",15,mint);render();
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("사진 설명").setView(box).setPositiveButton("닫기",null).create();
+        d.setOnDismissListener(x->photoDetail=null);d.show();
+    }
+    private void settings(){
+        ScrollView scroll=new ScrollView(this);LinearLayout box=layout(false);
+        box.setPadding(dp(18),dp(10),dp(18),dp(12));scroll.addView(box);
+        key=action(box,"Gemini 키",this::editKey);
+        action(box,"오프라인 언어팩 준비",this::packs);
+        pack=line(box,"",14,dim);
+        line(box,"온라인 통역 중에는 무음 구간을 포함한 주변 소리와 번역할 문장이 Gemini로 전송돼요. 앞버튼으로 찍은 사진 미리보기도 전송돼요. API 비용이 발생할 수 있어요.",14,dim);
+        report=line(box,GlassesBackgroundService.liveText,14,dim);render();
+        AlertDialog d=new AlertDialog.Builder(this).setTitle("설정").setView(scroll).setPositiveButton("닫기",null).create();
+        d.setOnDismissListener(x->{key=null;pack=report=null;});d.show();
     }
     protected void onResume(){super.onResume();timer.post(update);p.registerOnSharedPreferenceChangeListener(change);render();}
-    protected void onPause(){p.unregisterOnSharedPreferenceChangeListener(change);timer.removeCallbacks(update);report.setText("");super.onPause();}
+    protected void onPause(){p.unregisterOnSharedPreferenceChangeListener(change);timer.removeCallbacks(update);if(report!=null)report.setText("");super.onPause();}
     private void render(){
         boolean enabled=p.getBoolean("enabled",false),linked=enabled&&p.getBoolean("connected",false);
         String addr=p.getString("address","");
         int level=p.getInt(DevicePower.PERCENT,-1);
         boolean valid=linked && addr.equals(p.getString(DevicePower.OWNER,"")) && PowerReadings.valid(level)
             && System.currentTimeMillis()-p.getLong(DevicePower.TIME,0)<900000;
-        device.setText((linked?p.getString("name","M98")+" 연결됨":enabled?"연결 대기":"연결 꺼짐")+"   ·   배터리 "+(valid?level+"%":"—"));
+        connected.setText(linked?"●  연결됨":enabled?"●  연결 대기":"●  연결 꺼짐");
+        connected.setTextColor(linked?mint:enabled?0xffffd452:dim);
+        device.setText(p.getString("name","M98"));
+        battery.setText(valid?level+"%":"—");meter.charge(valid?level:-1);
+        connection.setChecked(enabled);
+        connection.setThumbTintList(android.content.res.ColorStateList.valueOf(enabled?mint:dim));
+        connection.setTrackTintList(android.content.res.ColorStateList.valueOf(enabled?0xff285758:0xff40505a));
+        linkHint.setText(!enabled?"눌러서 안경 연결":!linked?"안경 연결 중":GlassesBackgroundService.liveText.isEmpty()?"안경 버튼 대기 중":"연속 통역 중");
+        local.setText(TextReply.names[TextReply.selected(this)]+"  ▾");
         String label=enabled?p.getString("light","대기"):"대기";
         lamp.setText("●  "+label);
         lamp.setTextColor(switch(label){case "작업 중"->0xffffd452;case "완료"->0xff66ed96;case "확인 필요"->0xffff9985;default->dim;});
-        detail.setText(!enabled?"안경을 먼저 연결하세요":p.getString("state","연결 중")+(linked&&!p.getBoolean("photos",false)?"\n미리보기 채널 미연결":""));
-        connect.setText(enabled?"안경 연결 종료":"안경 연결");
-        key.setText(p.getBoolean("hasKey",false)?"Gemini 키 변경 또는 삭제":"Gemini 키 등록");
-        pack.setText(p.getString("packs","인터넷이 끊기면 준비한 언어팩으로 통역해요."));
+        String desc=!enabled?"주머니 모드를 켜서 안경을 연결하세요":p.getString("state","연결 중");
+        boolean photos=linked&&p.getBoolean("photos",false);
+        detail.setText(desc+(linked&&!photos&&!desc.contains("채널")?"\n미리보기 채널 미연결":""));
+        if(photoDetail!=null)photoDetail.setText((photos?"미리보기 채널 연결됨":"미리보기 채널 미연결")+"\n"+desc);
+        if(key!=null)key.setText(p.getBoolean("hasKey",false)?"Gemini 키 변경 또는 삭제":"Gemini 키 등록");
+        if(pack!=null)pack.setText(p.getString("packs","인터넷이 끊기면 준비한 언어팩으로 통역해요."));
     }
     private void message(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
     private boolean allowed(){return checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)==0;}
@@ -128,10 +218,10 @@ public final class HomeActivity extends Activity {
         super.onRequestPermissionsResult(id,names,grants);
         if(id==12){if(allowed())toggle();else message("근처 기기 권한이 필요해요");}
     }
-    private void openConversation(){
+    private void openConversation(int mode){
         opened=true;
         if(conversation!=null && conversation.isShowing())return;
-        conversation=new Conversation(this);conversation.show();
+        conversation=new Conversation(this);conversation.show();conversation.enter(mode);
     }
     @Override protected void onDestroy(){
         if(conversation!=null)conversation.dismiss();
