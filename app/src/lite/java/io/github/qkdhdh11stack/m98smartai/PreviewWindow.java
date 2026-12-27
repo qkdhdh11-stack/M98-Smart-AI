@@ -1,36 +1,95 @@
 package io.github.qkdhdh11stack.m98smartai;
 
-/** One physical press permits at most one additional capture. Main thread only. */
+import java.util.Arrays;
+import java.util.BitSet;
+
+/** AA15 receive-only reassembly. Accept only fully covered, validated images. */
 final class PreviewWindow {
-    static final long WAIT_MS=1100;
-    final M98PhotoFrames frames=new M98PhotoFrames();
-    int id=-1,packets;
-    long started;
-    boolean attempted,queued,ack,done,waiting;
-    void open(int token,long time){
-        id=token;started=time;packets=0;
-        attempted=queued=ack=done=false;waiting=true;frames.reset();
+    private final byte[] envelope=new byte[517];
+    private final BitSet filled=new BitSet();
+    private byte[] image;
+    private int used,expected,bytes,errors;
+    private boolean end;
+    private long early=-1;
+    int packets;
+    boolean ack,done,waiting;
+    void open(long now){
+        boolean retain=early>=0 && now>=early && now-early<=350 && !end;
+        if(!retain)close();
+        early=-1;waiting=true;
     }
-    boolean claim(int token,long time){
-        if(token!=id||!waiting||attempted||packets!=0||time-started<WAIT_MS||time-started>2000)return false;
-        attempted=true;return true;
+    void close(){
+        image=null;filled.clear();used=expected=bytes=packets=errors=0;
+        ack=done=end=waiting=false;early=-1;
     }
-    byte[] packet(byte[] p){
-        if(!waiting||p==null||p.length==0)return null;
+    // AA14 and AA15 are independent callbacks. Keep an early start briefly in RAM.
+    void beforeKey(byte[] data,long now){
+        if(waiting||data==null)return;
+        if(early<0||now-early>350){
+            close();
+            if(data.length<5||data[0]!=82||data[1]!=88||(data[4]&255)!=151)return;
+            early=now;
+        }
+        consume(data);
+        if(end)close();
+    }
+    void expire(long now){if(!waiting&&early>=0&&now-early>=350)close();}
+    byte[] packet(byte[] data){
+        if(!waiting||data==null)return null;
+        consume(data);
+        return end?complete():null;
+    }
+    private void consume(byte[] data){
         packets++;
-        byte[] result=frames.receive(p);
-        if(result!=null)waiting=false;
-        return result;
+        for(byte b:data){
+            if(used==0 && b!=82)continue;
+            if(used==1 && b!=88){used=b==82?1:0;continue;}
+            envelope[used++]=b;
+            if(used==4){
+                expected=6+((envelope[2]&255)<<8)+(envelope[3]&255);
+                if(expected<9||expected>517){used=0;errors++;continue;}
+            }
+            if(used>=9 && used==expected){
+                parse();used=0;
+            }
+        }
     }
-    void close(){waiting=false;frames.reset();}
+    private void parse(){
+        int n=used,sum=0,kind=envelope[4]&255;
+        for(int i=4;i<n-3;i++)sum+=envelope[i]&255;
+        if(envelope[n-2]!=88||envelope[n-1]!=82||(byte)sum!=envelope[n-3]){
+            errors++;return;
+        }
+        if(kind==153 && n==9){if(image!=null)end=true;return;}
+        if(n<13){errors++;return;}
+        int offset=((envelope[5]&255)<<24)|((envelope[6]&255)<<16)|((envelope[7]&255)<<8)|(envelope[8]&255);
+        if(kind==151){
+            image=null;filled.clear();bytes=0;end=false;
+            if(n!=13||offset<100||offset>2097152){errors++;return;}
+            image=new byte[offset];return;
+        }
+        int count=n-12;
+        if(kind!=152||image==null||offset<0||offset>image.length-count){errors++;return;}
+        for(int j=0;j<count;j++){
+            int at=offset+j;
+            if(filled.get(at)){
+                if(image[at]!=envelope[9+j]){image=null;errors++;return;}
+            }else{image[at]=envelope[9+j];filled.set(at);bytes++;}
+        }
+    }
+    boolean covered(){return image!=null && bytes==image.length;}
+    byte[] complete(){
+        if(!waiting||!covered()||!OriginalPhoto.complete(image))return null;
+        int length=bytes;while(image[length-1]==0)length--;
+        byte[] result=length==bytes?image:Arrays.copyOf(image,length);
+        waiting=false;image=null;filled.clear();return result;
+    }
     String summary(){
-        String action=!attempted?"앞버튼":queued?"추가 촬영 요청":"추가 촬영 전송 실패";
-        return action+" · 조각 "+packets+"개\n셔터 응답 "+(ack?"있음":"없음")+" · 촬영 완료 신호 "+(done?"있음":"없음");
+        return "수신 "+packets+"개 · "+bytes+(image==null?"":"/"+image.length)+" B · 오류 "+errors+
+            "\n셔터 응답 "+(ack?"있음":"없음")+" · 촬영 완료 신호 "+(done?"있음":"없음");
     }
     String failure(){
-        String s=packets==0?"미리보기 데이터 없음":frames.status();
-        if("촬영 대기".equals(s))s="사진 시작 신호 없음";
-        if("사진 수신 중".equals(s))s="사진 일부만 수신";
-        return s+"\n"+summary();
+        return (packets==0?"미리보기 데이터 없음":image==null?"사진 시작 또는 형식 오류":
+            covered()?"사진 파일 손상":"사진 일부만 수신")+"\n"+summary();
     }
 }

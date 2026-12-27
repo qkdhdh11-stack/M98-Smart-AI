@@ -58,17 +58,34 @@ public class LiteChecks {
         for(int k=0;k<600;k++)flow.send(quiet,b->{forwarded[0]+=b.length;return true;});
         check(forwarded[0]==60*32000);
         PreviewWindow v=new PreviewWindow();
-        v.open(1,100);
-        check(!v.claim(1,1199));check(v.claim(1,1200));
-        check(!v.claim(1,1201));check(v.failure().contains("데이터 없음"));
-        v.open(2,2000);check(!v.claim(1,3100));v.packet(header);
-        check(!v.claim(2,3100));check(v.failure().contains("일부만"));
-        data[3]=0;v.packet(wrap(152,data));check(v.packet(end).length==100);
-        check(!v.claim(2,3150));check(v.packet(end)==null);
-        v.open(3,4000);v.close();check(!v.claim(3,5100));
-        v.open(4,6000);check(!v.claim(4,9500));
-        v.open(5,10000);v.packet(new byte[]{82,88});check(!v.claim(5,11100));
+        v.open(100);check(v.failure().contains("데이터 없음"));
+        data[3]=0;byte[] full=wrap(152,data);
+        v.packet(header);check(v.failure().contains("일부만"));
+        v.packet(full);check(v.packet(end).length==100);check(v.packet(end)==null);
+        for(int cut=1;cut<full.length;cut++){
+            v.open(120);v.packet(header);v.packet(Arrays.copyOf(full,cut));
+            v.packet(Arrays.copyOfRange(full,cut,full.length));
+            check(v.packet(end).length==100);
+        }
+        byte[] one=wrap(152,Arrays.copyOf(data,54));
+        byte[] twoBytes=new byte[54];twoBytes[3]=50;twoBytes[52]=-1;twoBytes[53]=-39;
+        byte[] two=wrap(152,twoBytes);
+        v.open(140);v.packet(header);v.packet(two);v.packet(two);check(v.packet(end)==null);
+        check(v.packet(one).length==100);
+        v.open(150);v.packet(header);v.packet(one);check(v.complete()==null);
+        v.packet(two);check(v.complete().length==100);
+        v.beforeKey(header,300);v.open(400);v.packet(full);check(v.packet(end).length==100);
+        v.beforeKey(header,500);v.open(900);v.packet(full);check(v.packet(end)==null);
+        v.open(1100);v.packet(header);full[18]++;v.packet(full);check(v.packet(end)==null);full[18]--;
+        v.open(1200);v.packet(header);v.packet(one);byte[] other=Arrays.copyOf(data,54);other[20]=3;
+        v.packet(wrap(152,other));v.packet(two);check(v.packet(end)==null);
+        byte[] joined=new byte[header.length+full.length+end.length];
+        System.arraycopy(header,0,joined,0,header.length);
+        System.arraycopy(full,0,joined,header.length,full.length);
+        System.arraycopy(end,0,joined,header.length+full.length,end.length);
+        v.open(1300);check(v.packet(joined).length==100);
         System.out.println("Passed "+count+" checks");
     }
 }
+
 

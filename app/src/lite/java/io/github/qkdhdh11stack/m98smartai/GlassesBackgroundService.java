@@ -23,7 +23,7 @@ public final class GlassesBackgroundService extends Service {
     private BluetoothGattCharacteristic writer;
     private boolean active,ready,discovering,audio,photos,photoBusy,readingPhoto,hadOutput;
     private String mac="",mode="",last="",fault="";
-    private int retries,epoch,micRetries;
+    private int retries,epoch,micRetries,photoRetries;
     private long received;
     private Interpreter ear;
     static volatile String liveText="";
@@ -96,7 +96,7 @@ public final class GlassesBackgroundService extends Service {
         main.postDelayed(()->{if(e==epoch)connect();},Math.min(12000,GlassesReconnect.retryMs(++retries)));
     }
     private void disconnect(){
-        halt();epoch++;ready=audio=photos=discovering=hadOutput=false;
+        halt();photoRetries=0;epoch++;ready=audio=photos=discovering=hadOutput=false;
         subs.clear();writer=null;last=fault="";
         BluetoothGatt old=link;link=null;
         if(old!=null)try{old.close();}catch(RuntimeException ignored){}
@@ -144,6 +144,19 @@ public final class GlassesBackgroundService extends Service {
             try{if(link.writeDescriptor(d,BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)==0)return;}catch(RuntimeException ignored){}
         }
         if(!audio){retry();return;}
+        if(!photos && photoRetries<2){
+            BluetoothGatt current=link;photoRetries++;
+            main.postDelayed(()->{
+                if(link!=current||ready||!active)return;
+                try{
+                    BluetoothGattCharacteristic c=current.getService(SERVICE).getCharacteristic(PHOTO);
+                    if(c!=null && c.getDescriptor(CCC)!=null && current.setCharacteristicNotification(c,true))
+                        subs.add(c.getDescriptor(CCC));
+                }catch(RuntimeException ignored){}
+                subscribe();
+            },180L*photoRetries);
+            return;
+        }
         ready=true;retries=0;hadOutput=output();DevicePower.readAfterSubscriptions(link);display();
     }
     private boolean output(){try{return TranslationPlayer.output(this,true)!=null;}catch(RuntimeException e){return false;}}
@@ -169,6 +182,17 @@ public final class GlassesBackgroundService extends Service {
                     byte[] jpeg=preview.packet(data);
                     if(preview.packets==1||preview.packets%12==0)display();
                     if(jpeg!=null && buttons.takePreview(buttons.photo))analyze(buttons.photo,jpeg);
+                    else if(preview.covered()){
+                        int id=buttons.photo;
+                        main.postDelayed(()->{
+                            if(!buttons.waiting||buttons.photo!=id)return;
+                            byte[] full=preview.complete();
+                            if(full!=null && buttons.takePreview(id))analyze(id,full);
+                        },140);
+                    }
+                }else if(!photoBusy && ready){
+                    preview.beforeKey(data,now());
+                    if(preview.packets==1)main.postDelayed(()->preview.expire(now()),380);
                 }
                 return;
             }
@@ -234,21 +258,10 @@ public final class GlassesBackgroundService extends Service {
         if(!photos||!output()){fault=!photos?"미리보기 채널 미연결":"안경 오디오 미연결";display();return;}
         if(!buttons.front(now()))return;
         if(readingPhoto){voice.stop();readingPhoto=false;if(ear!=null)ear.pause(false);}
-        preview.open(buttons.photo,now());stage="미리보기 수신 중";photoBusy=true;last=fault="";display();
+        preview.open(now());stage="미리보기 수신 중";photoBusy=true;last=fault="";display();
         int id=buttons.photo;
-        main.postDelayed(()->requestPreview(id),PreviewWindow.WAIT_MS);
         main.postDelayed(()->{if(buttons.takePreview(id))failed(preview.failure());},9300);
         main.postDelayed(()->{if(buttons.photo==id && photoBusy)failed("사진 설명 시간 초과");},27000);
-    }
-    private void requestPreview(int id){
-        if(!active||!ready||!photos||link==null||writer==null||!buttons.waiting||
-            id!=buttons.photo||!preview.claim(id,now()))return;
-        byte[] command={(byte)0xab,0x55,0,3,0x22,0x31,0x53};
-        try{
-            preview.queued=link.writeCharacteristic(writer,command,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)==BluetoothStatusCodes.SUCCESS;
-        }catch(RuntimeException unavailable){preview.queued=false;}
-        stage=preview.queued?"추가 촬영 요청 · 수신 중":"추가 요청 전송 실패 · 수신 대기";
-        display();
     }
     private void failed(String reason){
         preview.close();
