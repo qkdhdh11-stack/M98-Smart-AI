@@ -31,6 +31,27 @@ public final class GlassesBackgroundService extends Service {
     private int photoRefresh=-1;
     private long received;
     private Interpreter ear;
+    private static java.lang.ref.WeakReference<GlassesBackgroundService> running=new java.lang.ref.WeakReference<>(null);
+    private MicCheck check;
+    private String checkState="";
+    static GlassesBackgroundService currentService(){return running.get();}
+    // Called only from the in-process settings dialog on the main thread.
+    MicCheck startCheck(java.util.function.Consumer<String> progress,java.util.function.Consumer<String> done){
+        if(!active||!ready||link==null||writer==null||!output()){done.accept("안경과 미디어 오디오를 연결하세요.");return null;}
+        if(buttons.on||ear!=null){done.accept("안경 뒷버튼으로 통역을 먼저 꺼 주세요.");return null;}
+        if(check!=null||photoBusy){done.accept("진행 중인 작업이 끝난 뒤 다시 시도하세요.");return null;}
+        main.removeCallbacks(standby);fault=last="";stopAttempts=0;
+        check=new MicCheck(getApplicationContext(),()->{
+            stopAttempts=2;checkMicAfter=now()+500;mic(false);
+        },message->{
+            checkState=message;progress.accept(message);display();
+        },message->{
+            check=null;checkState="";done.accept(message);
+            if(active&&message.startsWith("재생 완료"))completed("마이크 테스트 완료");
+            else display();
+        });
+        check.begin();mic(true);return check;
+    }
     static volatile String liveText="";
     private long lastRestart,checkMicAfter;
     private int stopAttempts;
@@ -79,9 +100,9 @@ public final class GlassesBackgroundService extends Service {
     }
     private void display(){
         if(!active)return;
-        boolean busy=photoBusy||buttons.on;
+        boolean busy=photoBusy||buttons.on||check!=null;
         String label=!fault.isEmpty()?"확인 필요":busy?"작업 중":last.isEmpty()?"대기":"작업 완료";
-        String desc=!fault.isEmpty()?fault:photoBusy?stage:
+        String desc=!fault.isEmpty()?fault:check!=null?checkState:photoBusy?stage:
             buttons.on?mode:!last.isEmpty()?last:ready?(hadOutput?"안경 버튼 대기 중":"안경 미디어 오디오 대기"):"안경 연결 중";
         if(photoBusy&&buttons.on)desc+=" · 통역 켜짐";
         if(photoBusy&&buttons.waiting)desc+=" · "+preview.packets+"개";
@@ -93,6 +114,7 @@ public final class GlassesBackgroundService extends Service {
     }
     public void onCreate(){
         super.onCreate();settings=PocketMode.prefs(this);
+        running=new java.lang.ref.WeakReference<>(this);
         awake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"M98Lite:work");
         awake.setReferenceCounted(false);
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel("lite","안경 상태",NotificationManager.IMPORTANCE_LOW));
@@ -273,6 +295,7 @@ public final class GlassesBackgroundService extends Service {
             if(data[4]==0x53){DevicePower.record(this,g,PowerReadings.m98(data));return;}
             if(!ready)return;
             if(data[4]==0x46){
+                if(check!=null&&stopAttempts==0){check.offer(data);return;}
                 if(OpusFrameBuffer.isAudioPacket(data)){
                     if(ear!=null){received=now();micRetries=0;ear.offer(data);}
                     else if(!buttons.on&&stopAttempts>0&&now()>=checkMicAfter){
@@ -283,6 +306,10 @@ public final class GlassesBackgroundService extends Service {
                 return;
             }
             GlassesControls.Event e=GlassesControls.parse(data);
+            if(check!=null&&(e==GlassesControls.Event.REAR_KEY||e==GlassesControls.Event.SHUTTER_KEY)){
+                check.end("안경 버튼으로 테스트를 중지했어요.");
+                if(e==GlassesControls.Event.REAR_KEY){buttons.rearAt=now();return;}
+            }
             if(e==GlassesControls.Event.REAR_KEY)rear();
             if(e==GlassesControls.Event.CAPTURE_ACK && buttons.waiting)preview.ack=true;
             if(e==GlassesControls.Event.CAPTURE_DONE && buttons.waiting)preview.done=true;
@@ -299,7 +326,7 @@ public final class GlassesBackgroundService extends Service {
         byte[] b={(byte)0xab,0x55,0,3,(byte)cmd,0,(byte)cmd};
         try{
             if(link.writeCharacteristic(writer,b,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)!=0&&!on){
-                int e=epoch;main.postDelayed(()->{if(epoch==e&&!buttons.on&&link!=null)try{
+                int e=epoch;main.postDelayed(()->{if(epoch==e&&!buttons.on&&(check==null||stopAttempts>0)&&link!=null)try{
                     link.writeCharacteristic(writer,b,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
                 }catch(RuntimeException ignored){}},170);
             }
@@ -336,6 +363,7 @@ public final class GlassesBackgroundService extends Service {
         pending.clear();if(!readingPhoto)voice.stop();
     }
     private void halt(){
+        if(check!=null)check.end("연결이 끊겨 테스트를 중지했어요.");
         photoText="";buttons.reset();readingPhoto=photoBusy=false;end();stopAttempts=0;preview.close();
         if(awake.isHeld())awake.release();
     }
@@ -393,6 +421,7 @@ public final class GlassesBackgroundService extends Service {
         if(buttons.on&&!pending.isEmpty())speak(pending.removeFirst(),false);
     }
     public void onDestroy(){
+        if(currentService()==this)running.clear();
         active=false;disconnect();main.removeCallbacksAndMessages(null);camera.shutdownNow();
         getSystemService(AudioManager.class).unregisterAudioDeviceCallback(devices);voice.close();
         settings.edit().putBoolean("connected",false).putString("light","대기").putString("state","연결 꺼짐").apply();

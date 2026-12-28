@@ -122,14 +122,45 @@ public final class HomeActivity extends Activity {
         ScrollView scroll=new ScrollView(this);LinearLayout box=layout(false);
         box.setPadding(dp(18),dp(10),dp(18),dp(12));scroll.addView(box);
         action(box,"안경 사용법",this::help);
+        action(box,"안경 마이크 테스트",this::micTest);
         key=action(box,"Gemini 키",this::editKey);
         action(box,"오프라인 언어팩 준비",this::packs);
         pack=line(box,"",14,dim);
         line(box,"온라인 통역 중에는 무음 구간을 포함한 주변 소리와 번역할 문장이 Gemini로 전송돼요. 앞버튼으로 찍은 사진 미리보기도 전송돼요. API 비용이 발생할 수 있어요.",14,dim);
-        line(box,"버전 1.0.18",13,dim);
+        line(box,"버전 1.0.19",13,dim);
         report=line(box,GlassesBackgroundService.liveText,14,dim);render();
         AlertDialog d=new AlertDialog.Builder(this).setTitle("설정").setView(scroll).setPositiveButton("닫기",null).create();
         d.setOnDismissListener(x->{key=null;pack=report=null;});d.show();timer.removeCallbacks(update);timer.post(update);
+    }
+    private AlertDialog micDialog;
+    private MicCheck testing;
+    private void micTest(){
+        if(micDialog!=null)return;
+        LinearLayout box=layout(false);
+        box.setPadding(dp(22),dp(12),dp(22),dp(8));
+        TextView state=line(box,"시작을 누르고 ‘지금 말하세요’가 뜨면 평소처럼 말해 주세요.",18,white);
+        gap(box,10);
+        line(box,"안경 마이크로 5초간 받아 안경으로 한 번 들려줘요. 음량만 균일하게 조절해요. 파일로 저장하거나 서버로 보내지 않아요.",14,dim);
+        gap(box,10);
+        Button start=action(box,"5초 테스트 시작",()->{});
+        start.setOnClickListener(v->{
+            if(testing!=null){testing.end("테스트를 중지했어요.");return;}
+            GlassesBackgroundService service=GlassesBackgroundService.currentService();
+            if(service==null){state.setText("먼저 안경을 연결하세요.");return;}
+            start.setText("테스트 중지");
+            testing=service.startCheck(state::setText,message->{
+                testing=null;state.setText(message);start.setText("5초 테스트 시작");
+            });
+        });
+        ScrollView scroll=new ScrollView(this);scroll.addView(box);
+        micDialog=new AlertDialog.Builder(this).setTitle("안경 마이크 테스트")
+            .setView(scroll).setPositiveButton("닫기",null).create();
+        micDialog.setOnDismissListener(d->{
+            if(testing!=null)testing.end("테스트를 중지했어요.");
+            micDialog=null;
+        });
+        micDialog.show();
+        micDialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     @Override protected void onStart(){
         super.onStart();
@@ -146,7 +177,10 @@ public final class HomeActivity extends Activity {
             if(allowed()||!p.getBoolean("asked",false))connect(false);
         }
     }
-    protected void onPause(){p.unregisterOnSharedPreferenceChangeListener(change);timer.removeCallbacks(update);if(report!=null)report.setText("");super.onPause();}
+    protected void onPause(){
+        if(testing!=null)testing.end("테스트를 중지했어요.");
+        p.unregisterOnSharedPreferenceChangeListener(change);timer.removeCallbacks(update);if(report!=null)report.setText("");super.onPause();
+    }
     private void render(){
         boolean enabled=p.getBoolean("enabled",false),linked=enabled&&p.getBoolean("connected",false);
         String addr=p.getString("address","");
@@ -241,6 +275,7 @@ public final class HomeActivity extends Activity {
         conversation=new Conversation(this);conversation.show();conversation.enter(mode);
     }
     @Override protected void onDestroy(){
+        if(micDialog!=null)micDialog.dismiss();
         if(chooser!=null)chooser.dismiss();
         if(conversation!=null)conversation.dismiss();
         super.onDestroy();
