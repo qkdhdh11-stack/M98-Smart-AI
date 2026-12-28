@@ -127,7 +127,7 @@ public final class HomeActivity extends Activity {
         action(box,"오프라인 언어팩 준비",this::packs);
         pack=line(box,"",14,dim);
         line(box,"온라인 통역 중에는 무음 구간을 포함한 주변 소리와 번역할 문장이 Gemini로 전송돼요. 앞버튼으로 찍은 사진 미리보기도 전송돼요. API 비용이 발생할 수 있어요.",14,dim);
-        line(box,"버전 1.0.19",13,dim);
+        line(box,"버전 1.0.20",13,dim);
         report=line(box,GlassesBackgroundService.liveText,14,dim);render();
         AlertDialog d=new AlertDialog.Builder(this).setTitle("설정").setView(scroll).setPositiveButton("닫기",null).create();
         d.setOnDismissListener(x->{key=null;pack=report=null;});d.show();timer.removeCallbacks(update);timer.post(update);
@@ -138,9 +138,9 @@ public final class HomeActivity extends Activity {
         if(micDialog!=null)return;
         LinearLayout box=layout(false);
         box.setPadding(dp(22),dp(12),dp(22),dp(8));
-        TextView state=line(box,"시작을 누르고 ‘지금 말하세요’가 뜨면 평소처럼 말해 주세요.",18,white);
+        TextView state=line(box,"처음 1초는 조용히 있다가 ‘지금 말하세요’가 뜨면 말해 주세요.",18,white);
         gap(box,10);
-        line(box,"안경 마이크로 5초간 받아 안경으로 한 번 들려줘요. 음량만 균일하게 조절해요. 파일로 저장하거나 서버로 보내지 않아요.",14,dim);
+        line(box,"한 번 녹음한 소리를 안경에서 비교해요.\n① 원음 → 2초 무음 → ② 잡음 감소\n테스트 음성은 저장하거나 서버로 보내지 않아요.",14,dim);
         gap(box,10);
         Button start=action(box,"5초 테스트 시작",()->{});
         start.setOnClickListener(v->{

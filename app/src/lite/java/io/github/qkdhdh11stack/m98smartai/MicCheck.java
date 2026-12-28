@@ -35,7 +35,8 @@ final class MicCheck {
             ui.removeCallbacksAndMessages(null);
             ui.postDelayed(this::playOnce,5000);
         }
-        if((count-1)%50==0)progress.accept("지금 말하세요  ·  "+(5-(count-1)/50)+"초");
+        if(count==1)progress.accept("처음 1초는 조용히 있어 주세요.");
+        else if((count-1)%50==0)progress.accept("지금 말하세요  ·  "+(5-(count-1)/50)+"초");
         if(count>=250)playOnce();
     }
     private void stop(){
@@ -48,12 +49,13 @@ final class MicCheck {
     private void playOnce(){
         if(closed||!recording)return;
         ui.removeCallbacksAndMessages(null);stop();
-        if(frames.size()<25){end("음성이 너무 짧아요 · 안경 수신 "+frames.size()+"개");return;}
+        if(frames.size()<100){end("음성이 너무 짧아요 · 안경 수신 "+frames.size()+"개");return;}
         progress.accept("마이크 꺼짐 · 재생 준비 중…");
         List<byte[]> clip=new ArrayList<>(frames);frames.clear();
-        ui.postDelayed(()->end("테스트 시간 초과 · 안경 연결을 확인하세요"),14000);
+        ui.postDelayed(()->end("테스트 시간 초과 · 안경 연결을 확인하세요"),24000);
         worker=new Thread(()->{
             OpusPcmDecoder.Result raw=null,play=null;
+            byte[] filtered=null;
             String result="안경 음성 해독 실패";
             try{
                 if(closed)return;
@@ -68,13 +70,16 @@ final class MicCheck {
                 else{
                     // One constant gain for the whole clip keeps onset and pauses intact.
                     play=OpusPcmDecoder.withPlaybackGain(raw,Math.min(32f,12000f/peak));
+                    result="잡음 감소 처리 실패";
+                    filtered=HissFilter.reduce(play.pcm,play.sampleRate,play.channelCount);
                     result="안경 출력 확인 필요\n"+info;
-                    listen(play);
-                    result="재생 완료 · 첫 단어가 들렸나요?\n"+info;
+                    listen(play,filtered);
+                    result="재생 완료 · 잡음과 첫 단어를 비교해 주세요.\n"+info;
                 }
             }catch(Exception ignored){}
             finally{
                 erase(clip);
+                if(filtered!=null)Arrays.fill(filtered,(byte)0);
                 if(raw!=null)Arrays.fill(raw.pcm,(byte)0);
                 if(play!=null)Arrays.fill(play.pcm,(byte)0);
                 String message=result;
@@ -82,7 +87,7 @@ final class MicCheck {
             }
         },"m98-local-check");worker.start();
     }
-    private void listen(OpusPcmDecoder.Result clip)throws Exception{
+    private void listen(OpusPcmDecoder.Result clip,byte[] filtered)throws Exception{
         int hz=clip.sampleRate,ch=clip.channelCount;
         if(closed||hz<8000||hz>48000||(ch!=1&&ch!=2))throw new IllegalStateException();
         AudioDeviceInfo output=TranslationPlayer.output(app,true);
@@ -114,13 +119,21 @@ final class MicCheck {
             if(closed||written<hz*ch)throw new IllegalStateException();
             requireRoute(t,output);
             t.setVolume(.7f);
-            ui.post(()->{if(!closed)progress.accept("안경으로 듣는 중 · 첫 단어를 확인하세요");});
-            for(int off=0;off<clip.pcm.length;){
-                requireRoute(t,output);
-                int n=t.write(clip.pcm,off,Math.min(silence.length,clip.pcm.length-off),AudioTrack.WRITE_NON_BLOCKING);
-                if(n<0)throw new IllegalStateException();
-                if(n==0)Thread.sleep(8);
-                off+=n;written+=n;
+            // Keep one route and one volume through both clips and the digital zero reference.
+            byte[][] parts={clip.pcm,new byte[hz*ch*4],filtered};
+            String[] labels={"① 원음","2초 무음 · 쉬익 소리가 들리나요?","② 잡음 감소"};
+            for(int i=0;i<parts.length;i++){
+                final String label=labels[i];
+                int queued=Math.max(0,written/(2*ch)-t.getPlaybackHeadPosition());
+                ui.postDelayed(()->{if(!closed)progress.accept(label);},queued*1000/hz);
+                byte[] part=parts[i];
+                for(int off=0;off<part.length;){
+                    requireRoute(t,output);
+                    int n=t.write(part,off,Math.min(silence.length,part.length-off),AudioTrack.WRITE_NON_BLOCKING);
+                    if(n<0)throw new IllegalStateException();
+                    if(n==0)Thread.sleep(8);
+                    off+=n;written+=n;
+                }
             }
             while(t.getPlaybackHeadPosition()<written/(2*ch)){requireRoute(t,output);Thread.sleep(15);}
             Thread.sleep(200);
