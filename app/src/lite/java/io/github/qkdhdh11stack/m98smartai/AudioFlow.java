@@ -6,6 +6,7 @@ import java.util.function.Predicate;
 /** Keep speech order during startup. Only drop expired audio on prolonged outages. */
 final class AudioFlow {
     private final ArrayDeque<byte[]> preRoll=new ArrayDeque<>();
+    private final HissFilter.Live hiss=new HissFilter.Live();
     private float gain=1,voiceEnvelope;
     private float previous,filtered;
     // Continuous 75 Hz high-pass. Keep every sample and avoid pumping ambient
@@ -89,7 +90,13 @@ final class AudioFlow {
         int recent=0;for(int v:peaks)recent=Math.max(recent,v);recentPeak=recent;
         boolean voiced=speech(block,max);
         boolean start=!voiced&&onset(block,max);
-        float limit=23500f/Math.max(1,max);
+        // Estimate the level and onset on unattenuated PCM. Do not let automatic
+        // gain compensate for the noise we removed. Preserve the peak limiter.
+        hiss.process(block,voiced||start);
+        int ceiling=max;
+        for(int i=0;i<block.length;i+=2)
+            ceiling=Math.max(ceiling,Math.abs((int)(short)((block[i]&255)|(block[i+1]<<8))));
+        float limit=23500f/Math.max(1,ceiling);
         // Keep the last vowel from pulling room noise up during the next pause.
         voiceEnvelope=Math.max(max,voiceEnvelope*.68f);
         float target=voiced?Math.min(24f,Math.max(2f,8000f/voiceEnvelope)):

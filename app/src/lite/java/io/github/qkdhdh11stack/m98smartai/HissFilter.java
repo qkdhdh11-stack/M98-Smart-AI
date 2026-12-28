@@ -3,7 +3,7 @@ package io.github.qkdhdh11stack.m98smartai;
 import java.util.Arrays;
 import java.util.concurrent.CancellationException;
 
-/** Offline comparison only. Learn stationary power from the requested quiet lead-in. */
+/** Stationary noise suppression for the local A/B check and live interpreter. */
 final class HissFilter {
     private HissFilter() {}
 
@@ -79,6 +79,109 @@ final class HissFilter {
         }
         fft(re,im,false);
         for(int k=0;k<power.length;k++)power[k]=re[k]*re[k]+im[k]*im[k];
+    }
+
+    /** Per-interpreter, 16 kHz mono. Never wait for calibration or buffer a second block. */
+    static final class Live {
+        private static final int SIZE=1600,HOP=160,N=512,BINS=N/2+1;
+        private final double[] x=new double[SIZE],y=new double[SIZE],window=new double[2*HOP];
+        private final double[] re=new double[N],im=new double[N],power=new double[BINS];
+        private final double[] noise=new double[BINS],sum=new double[BINS],gain=new double[BINS];
+        private double energy,noiseEnergy;
+        private int stable;
+        private boolean ready;
+
+        Live(){
+            for(int i=0;i<window.length;i++)window[i]=Math.sin(Math.PI*(i+.5)/window.length);
+            Arrays.fill(gain,1);
+        }
+
+        void process(byte[] pcm,boolean speech){
+            if(pcm.length!=2*SIZE)return;
+            double low=Double.MAX_VALUE,high=0,total=0;
+            for(int start=0;start<SIZE;start+=HOP){
+                double e=0;
+                for(int i=start;i<start+HOP;i++){
+                    x[i]=(short)((pcm[2*i]&255)|(pcm[2*i+1]<<8));
+                    e+=x[i]*x[i];
+                }
+                low=Math.min(low,e);high=Math.max(high,e);total+=e;
+            }
+            // A sudden drop in background level makes the old profile unsafe
+            // for faint speech. Relearn it without holding back any audio.
+            if(ready&&total<noiseEnergy*.20){
+                ready=false;stable=0;
+                Arrays.fill(gain,1);
+            }
+            // Require three stable blocks, excluding onsets, voiced sound and digital silence.
+            boolean candidate=!speech&&low>=HOP&&high<low*3.5&&total<SIZE*700.0*700;
+            if(!candidate||total>energy*2||total<energy*.5)stable=0;
+            energy=total;
+            if(!candidate&&!ready)return;
+            Arrays.fill(sum,0);
+            Arrays.fill(y,0);
+            for(int start=-HOP;start<SIZE;start+=HOP){
+                if(!ready&&(start<0||start+2*HOP>SIZE))continue;
+                // Reflect only the block edges. No samples from the next packet are needed.
+                for(int i=0;i<window.length;i++){
+                    int j=start+i;
+                    re[i]=window[i]*x[j<0?-1-j:j>=SIZE?2*SIZE-1-j:j];
+                }
+                Arrays.fill(re,window.length,N,0);
+                Arrays.fill(im,0);
+                fft(re,im,false);
+                for(int k=0;k<BINS;k++){
+                    power[k]=re[k]*re[k]+im[k]*im[k];
+                    if(candidate&&start>=0&&start+window.length<=SIZE)sum[k]+=power[k];
+                }
+                if(!ready)continue;
+                attenuate(speech);
+                fft(re,im,true);
+                for(int i=Math.max(0,-start);i<window.length&&start+i<SIZE;i++)
+                    y[start+i]+=re[i]*window[i]/N;
+            }
+            if(ready){
+                for(int i=0;i<SIZE;i++){
+                    int v=(int)Math.max(-32768,Math.min(32767,Math.round(y[i])));
+                    pcm[2*i]=(byte)v;pcm[2*i+1]=(byte)(v>>8);
+                }
+            }
+            if(candidate)learn();
+        }
+
+        private void learn(){
+            // Reject narrow pitched sounds, including a sustained vowel.
+            double peak=0,all=0;
+            for(double p:sum){all+=p;peak=Math.max(peak,p);}
+            if(peak>=.1*all){stable=0;return;}
+            stable=Math.min(3,stable+1);
+            if(stable<3)return;
+            for(int k=0;k<BINS;k++){
+                double observed=sum[k]/(SIZE/HOP-1);
+                if(!ready)noise[k]=observed;
+                else noise[k]+=(observed-noise[k])*(observed<noise[k]?.35:.075);
+            }
+            noiseEnergy=ready?noiseEnergy+(energy-noiseEnergy)*(energy<noiseEnergy?.35:.075):energy;
+            ready=true;
+        }
+
+        private void attenuate(boolean speech){
+            double depth=speech?.40:.74;
+            for(int k=0;k<BINS;k++){
+                double signal=0,floor=0;
+                for(int j=Math.max(0,k-2);j<=Math.min(BINS-1,k+2);j++){
+                    signal+=power[j];floor+=noise[j];
+                }
+                // Leave more of low-SNR consonants intact than in the manual A/B check.
+                double target=1-depth*Math.min(1,1.18*floor/Math.max(signal,1e-10));
+                gain[k]+=(target-gain[k])*(target>gain[k]?.96:.45);
+            }
+            for(int i=0;i<N;i++){
+                int k=Math.min(i,N-i);
+                double g=(gain[Math.max(0,k-1)]+2*gain[k]+gain[Math.min(BINS-1,k+1)])*.25;
+                re[i]*=g;im[i]*=g;
+            }
+        }
     }
 
     private static void fft(double[] re,double[] im,boolean inverse){
