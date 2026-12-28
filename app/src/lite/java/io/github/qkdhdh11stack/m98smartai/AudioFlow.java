@@ -67,6 +67,49 @@ final class AudioFlow {
         }
         return max>=160L*4*4&&max>min*4&&total>max*1.35&&total>25L*peak*peak;
     }
+    // Compare the current block with the quieter part of recent input *before*
+    // gain and noise reduction. Require energy in several 10 ms slices so a
+    // single click cannot turn on the boost. No audio is queued for this test.
+    private final double[] levels=new double[20],ordered=new double[20];
+    private int filled,index,lull=10,age=10;
+    boolean speechEnergy;
+    private float firstGain(byte[] raw,int max,boolean voiced,boolean start){
+        speechEnergy=false;
+        if(raw.length!=3200)return 1;
+        double total=0,top=0,second=0,third=0;
+        for(int i=0;i<3200;i+=320){
+            long sum=0;
+            for(int j=i;j<i+320;j+=2){
+                int x=(short)((raw[j]&255)|(raw[j+1]<<8));
+                sum+=x*x;
+            }
+            double v=sum/160.0;
+            total+=v;
+            if(v>top){third=second;second=top;top=v;}
+            else if(v>second){third=second;second=v;}
+            else third=Math.max(third,v);
+        }
+        double mean=total/10;
+        System.arraycopy(levels,0,ordered,0,filled);
+        java.util.Arrays.sort(ordered,0,filled);
+        double floor=filled<3?mean:Math.max(1,ordered[filled/5]);
+        levels[index]=mean;index=(index+1)%levels.length;
+        filled=Math.min(filled+1,levels.length);
+        boolean rising=filled>=4&&third>=9&&total*160>25.0*max*max
+                &&(third>floor*2.15||second>floor*3.4&&third>floor*1.45);
+        boolean distinct=mean>floor*1.45||second>floor*2;
+        speechEnergy=max>=12&&(rising||start||voiced&&(filled<=3||distinct)||max>2200&&distinct);
+        if(speechEnergy){
+            if(lull>=5)age=0;
+            lull=0;
+        }else lull=Math.min(10,lull+1);
+        age=Math.min(age+1,10);
+        if(!speechEnergy||age>7||max>2200||!distinct&&filled>3)return 1;
+        // Give weak leading consonants the same headroom as a confirmed vowel.
+        // Cap predicted amplified background as well as the actual signal peak.
+        double noiseLimit=filled<=3?24:Math.min(36,390/Math.sqrt(floor));
+        return (float)Math.max(1,Math.min(noiseLimit,7600.0/max));
+    }
     void hold(byte[] block){
         if(preRoll.size()==20)preRoll.removeFirst();
         preRoll.addLast(block);
@@ -92,7 +135,8 @@ final class AudioFlow {
         boolean start=!voiced&&onset(block,max);
         // Estimate the level and onset on unattenuated PCM. Do not let automatic
         // gain compensate for the noise we removed. Preserve the peak limiter.
-        hiss.process(block,voiced||start);
+        float first=firstGain(block,max,voiced,start);
+        hiss.process(block,voiced||start||speechEnergy);
         int ceiling=max;
         for(int i=0;i<block.length;i+=2)
             ceiling=Math.max(ceiling,Math.abs((int)(short)((block[i]&255)|(block[i+1]<<8))));
@@ -102,8 +146,10 @@ final class AudioFlow {
         float target=voiced?Math.min(24f,Math.max(2f,8000f/voiceEnvelope)):
             start?Math.min(12f,Math.max(2f,5000f/voiceEnvelope)):(max<90?1f:Math.min(3f,1f+max/450f));
         float before=Math.min(gain,Math.max(1f,limit));
-        target=Math.max(1f,Math.min(target,limit));
-        gain=max<12?1f:before+(target<before?(voiced?.42f:.78f):voiced||start?.85f:.32f)*(target-before);
+        target=Math.max(1f,Math.min(Math.max(first,target),limit));
+        float attack=first>1?.95f:(voiced||start?.85f:.32f);
+        float release=voiced&&speechEnergy?.42f:.78f;
+        gain=max<12?1f:before+(target<before?release:attack)*(target-before);
         applied=gain;
         int out=0;
         for(int i=0;i<block.length;i+=2){

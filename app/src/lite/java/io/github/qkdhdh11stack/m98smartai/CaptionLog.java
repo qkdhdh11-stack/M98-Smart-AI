@@ -18,6 +18,8 @@ final class CaptionLog {
     private final LinkedHashMap<Long,Line> rows=new LinkedHashMap<>();
     private final ThreadPoolExecutor replies=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,
         new ArrayBlockingQueue<>(64));
+    private final ThreadPoolExecutor prefixWorker=new ThreadPoolExecutor(0,1,15,TimeUnit.SECONDS,
+        new SynchronousQueue<>());
     private Session current;
     private long serial;
     volatile long generation,revision;
@@ -50,6 +52,7 @@ final class CaptionLog {
     final class Session {
         final SpeechReview review=new SpeechReview();
         private Part previous;
+        private int sealedGroup=-1;
         private final class Part {
             final long id=++serial,at=System.currentTimeMillis();
             final int language=TextReply.selected(app);
@@ -90,12 +93,55 @@ final class CaptionLog {
                         // Output transcription may trail the input callback.
                         if(p.lead!=null&&!p.lead.outDone)ui.postDelayed(()->check(p,pending),450);
                         else check(p,pending);
-                    }else request(rows.get(p.id),p.language,true,true);
+                    }else reviewStart(p,rows.get(p.id));
                 }
+                sealedGroup=source.group;
                 previous=!source.korean&&!ends(source.in.toString())?source:null;
                 source=null;
             }
             prune();
+        }
+        // Recheck a short Korean caption against a single, distinctly longer
+        // speech burst. Never wait on the decoder from the live audio thread.
+        private void reviewStart(Part p,Line pending){
+            byte[] clip=p.group==sealedGroup?null:review.prefixClip(p.group,pending.src);
+            if(clip==null){request(pending,p.language,true,true);return;}
+            final long epoch=generation;
+            class Result implements Runnable {
+                boolean used;
+                public void run(){finish("");}
+                void finish(String text){
+                    synchronized(CaptionLog.this){
+                        if(used)return;
+                        used=true;
+                        ui.removeCallbacks(this);
+                        if(current!=Session.this||generation!=epoch||rows.get(p.id)!=pending)return;
+                        Line target=pending;
+                        if(SpeechReview.hasPrefix(text,pending.src)){
+                            target=new Line(p.id,p.at,generation,text.trim(),"",pending.target,true);
+                            rows.put(p.id,target);changed();
+                        }
+                        request(target,p.language,true,true);
+                    }
+                }
+            }
+            Result result=new Result();
+            ui.postDelayed(result,950);
+            try{
+                prefixWorker.execute(()->{
+                    String heard="";
+                    try{
+                        if(epoch==generation){
+                            String[] r=OfflineVoice.detect(app,new OpusPcmDecoder.Result(clip,16000,1,1));
+                            if("ko".equals(r[0]))heard=r[1];
+                        }
+                    }catch(Exception ignored){}finally{Arrays.fill(clip,(byte)0);}
+                    result.finish(heard);
+                });
+            }catch(RejectedExecutionException busy){
+                Arrays.fill(clip,(byte)0);
+                result.run();
+            }
         }
         private void check(Part p,Line pending){synchronized(CaptionLog.this){
             if(current!=this||rows.get(p.id)!=pending)return;

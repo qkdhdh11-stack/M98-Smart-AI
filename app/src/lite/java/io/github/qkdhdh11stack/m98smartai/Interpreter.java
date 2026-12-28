@@ -60,7 +60,7 @@ final class Interpreter {
     private void audio(byte[] block){
         if(stopped)return;
         flow.level(block);decoded++;peak=flow.peak;
-        log.review.add(block);
+        log.review.add(block,flow.speechEnergy);
         // Stream every block, even quiet syllables. Local speech detection is offline-only.
         if(cloud.available()){
             if(flow.send(block,cloud::feed)){
