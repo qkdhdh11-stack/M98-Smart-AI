@@ -166,14 +166,18 @@ final class HissFilter {
         }
 
         private void attenuate(boolean speech){
-            double depth=speech?.40:.74;
+            // Reduce low-contrast hiss even while speaking. Retain bins
+            // that stand out above the learned spectrum, including consonants.
+            double depth=speech?.65:.82;
             for(int k=0;k<BINS;k++){
                 double signal=0,floor=0;
                 for(int j=Math.max(0,k-2);j<=Math.min(BINS-1,k+2);j++){
                     signal+=power[j];floor+=noise[j];
                 }
                 // Leave more of low-SNR consonants intact than in the manual A/B check.
-                double target=1-depth*Math.min(1,1.18*floor/Math.max(signal,1e-10));
+                double ratio=signal/Math.max(floor,1e-10);
+                double target=1-depth*Math.min(1,1.16/Math.max(ratio,1e-10));
+                if(speech&&ratio>2)target=Math.max(target,1-.7/ratio);
                 gain[k]+=(target-gain[k])*(target>gain[k]?.96:.45);
             }
             for(int i=0;i<N;i++){

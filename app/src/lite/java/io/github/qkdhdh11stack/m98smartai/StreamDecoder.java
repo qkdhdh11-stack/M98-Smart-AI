@@ -7,12 +7,11 @@ import java.util.function.Consumer;
 /** A single Opus codec for the whole stream. Produce 100 ms of PCM16 at a time. */
 final class StreamDecoder implements AutoCloseable {
     private MediaCodec codec;
-    private int channels=1,rate=48000,offset;
+    private int channels=1,rate=48000;
     private long time;
-    private byte[] block=new byte[3200];
+    private final SpeechPcm pcm;
     private final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
-    private final Consumer<byte[]> next;
-    StreamDecoder(Consumer<byte[]> next){this.next=next;}
+    StreamDecoder(Consumer<byte[]> next){pcm=new SpeechPcm(next);}
     void push(byte[] frame)throws Exception{
         if(codec==null){
             MediaFormat fmt=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_OPUS,48000,1);
@@ -27,12 +26,14 @@ final class StreamDecoder implements AutoCloseable {
         ByteBuffer buf=codec.getInputBuffer(slot);buf.clear();buf.put(frame);
         codec.queueInputBuffer(slot,0,frame.length,time,0);time+=20000;drain();
     }
-    private void drain(){
+    void drain(){
+        if(codec==null)return;
         while(true){
             int n=codec.dequeueOutputBuffer(info,0);
             if(n==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED){
                 MediaFormat f=codec.getOutputFormat();rate=f.getInteger(MediaFormat.KEY_SAMPLE_RATE);
                 channels=f.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                if(f.containsKey(MediaFormat.KEY_PCM_ENCODING)&&f.getInteger(MediaFormat.KEY_PCM_ENCODING)!=AudioFormat.ENCODING_PCM_16BIT)throw new IllegalStateException();
                 if(rate%16000!=0||rate<16000||channels<1||channels>2)throw new IllegalStateException();
                 continue;
             }
@@ -40,16 +41,9 @@ final class StreamDecoder implements AutoCloseable {
             try{
                 ByteBuffer b=codec.getOutputBuffer(n).order(ByteOrder.LITTLE_ENDIAN);
                 b.position(info.offset);b.limit(info.offset+info.size);
-                int k=channels*(rate/16000);
-                while(b.remaining()>=2*k){
-                    int sample=0;
-                    for(int i=0;i<k;i++)sample+=b.getShort();
-                    sample/=k;
-                    block[offset++]=(byte)sample;block[offset++]=(byte)(sample>>8);
-                    if(offset==block.length){byte[] out=block;offset=0;block=new byte[3200];next.accept(out);}
-                }
+                pcm.accept(b,rate,channels);
             }finally{codec.releaseOutputBuffer(n,false);}
         }
     }
-    public void close(){if(codec!=null){codec.release();codec=null;}offset=0;time=0;}
+    public void close(){if(codec!=null){codec.release();codec=null;}pcm.clear();time=0;channels=1;rate=48000;}
 }

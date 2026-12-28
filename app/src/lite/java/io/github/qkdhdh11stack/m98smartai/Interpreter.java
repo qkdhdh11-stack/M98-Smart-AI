@@ -52,9 +52,9 @@ final class Interpreter {
         try(StreamDecoder decoder=new StreamDecoder(this::audio)){
             while(!stopped){
                 cloud.poll();
-                byte[] packet=packets.poll(500,TimeUnit.MILLISECONDS);
-                if(packet==null)continue;
-                try{decoder.push(packet);}catch(Exception error){errors++;decoder.close();status.accept("안경 음성 복구 중");}
+                byte[] packet=packets.poll(120,TimeUnit.MILLISECONDS);
+                // A final buffered decoder output can arrive after a BLE burst.
+                try{if(packet==null)decoder.drain();else decoder.push(packet);}catch(Exception error){errors++;decoder.close();status.accept("안경 음성 복구 중");}
             }
         }catch(InterruptedException ignored){}
     }
