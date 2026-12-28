@@ -41,6 +41,8 @@ Java_io_github_qkdhdh11stack_m98smartai_OfflineVoice_decode(JNIEnv *env,jclass,j
     const char* code=env->GetStringUTFChars(lang,nullptr);
     if(!code)return nullptr;
     std::string language(code);env->ReleaseStringUTFChars(lang,code);
+    const bool review = language=="review-ko";
+    if(review)language="ko";
     const bool automatic = language=="auto";
     if(!automatic && whisper_lang_id(language.c_str())<0)return nullptr;
     try {
@@ -54,8 +56,8 @@ Java_io_github_qkdhdh11stack_m98smartai_OfflineVoice_decode(JNIEnv *env,jclass,j
         p.no_timestamps=true;p.single_segment=true;
         p.print_progress=p.print_realtime=p.print_timestamps=p.print_special=false;
         p.suppress_nst=true;p.temperature=0;p.temperature_inc=0;p.greedy.best_of=1;
-        p.max_tokens=180;
-        auto until=Clock::now()+std::chrono::seconds(22);
+        p.max_tokens=review?64:180;
+        auto until=Clock::now()+std::chrono::milliseconds(review?1480:22000);
         p.abort_callback=&expired;p.abort_callback_user_data=&until;
         if(whisper_full(ctx,p,samples.data(),count)!=0||expired(&until))return nullptr;
         std::string result;
@@ -65,6 +67,24 @@ Java_io_github_qkdhdh11stack_m98smartai_OfflineVoice_decode(JNIEnv *env,jclass,j
             const char* detected=whisper_lang_str(id);
             if(!detected)return nullptr;
             result=std::string(detected)+"\n";
+        }
+        if(review){
+            // Only use plain text tokens for the leading confidence screen.
+            // The caller separately requires agreement on a long Korean suffix.
+            if(whisper_full_n_segments(ctx)!=1 ||
+                whisper_full_get_segment_no_speech_prob(ctx,0)>.55f)
+                return env->NewByteArray(0);
+            float sum=0,lowest=1;
+            int taken=0;
+            for(int i=0;i<whisper_full_n_tokens(ctx,0)&&taken<6;i++){
+                if(whisper_full_get_token_id(ctx,0,i)>=whisper_token_eot(ctx))continue;
+                const float pToken=whisper_full_get_token_p(ctx,0,i);
+                sum+=pToken;
+                if(pToken<lowest)lowest=pToken;
+                taken++;
+            }
+            if(taken<2||!(sum>=.49f*taken))return env->NewByteArray(0);
+            result=(taken>=3&&lowest>=.18f&&sum>=.73f*taken)?"strong\n":"fair\n";
         }
         for(int i=0;i<whisper_full_n_segments(ctx);i++){
             if(whisper_full_get_segment_no_speech_prob(ctx,i)>.88f)continue;

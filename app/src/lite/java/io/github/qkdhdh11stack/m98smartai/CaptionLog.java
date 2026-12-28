@@ -43,7 +43,7 @@ final class CaptionLog {
     synchronized void clear(){
         generation++;
         replies.getQueue().clear();
-        if(current!=null){current.resetTurn();current.previous=null;current.review.reset();}
+        if(current!=null){current.resetTurn();current.previous=null;current.verdicts.clear();current.review.reset();}
         rows.clear();revision++;
         Runnable callback=onReset;
         if(callback!=null)ui.post(callback);
@@ -101,46 +101,65 @@ final class CaptionLog {
             }
             prune();
         }
-        // Recheck a short Korean caption against a single, distinctly longer
-        // speech burst. Never wait on the decoder from the live audio thread.
+        // Keep only a short verdict for each of the last three Korean checks.
+        private final TreeMap<Long,String> verdicts=new TreeMap<>();
+        private void verdict(long id,String value){
+            verdicts.put(id,value);
+            while(verdicts.size()>3)verdicts.pollFirstEntry();
+        }
+        String reviewSummary(){
+            synchronized(CaptionLog.this){
+                return verdicts.isEmpty()?"":"\n앞말 확인 · "+String.join(" / ",verdicts.values());
+            }
+        }
         private void reviewStart(Part p,Line pending){
             byte[] clip=p.group==sealedGroup?null:review.prefixClip(p.group,pending.src);
-            if(clip==null){request(pending,p.language,true,true);return;}
+            if(clip==null){
+                verdict(p.id,p.group==sealedGroup?"같은 구간":"대상 외");
+                request(pending,p.language,true,true);return;
+            }
+            verdict(p.id,"확인 중");
             final long epoch=generation;
             class Result implements Runnable {
                 boolean used;
-                public void run(){finish("");}
-                void finish(String text){
+                public void run(){finish("","시간 초과");}
+                void finish(String text,String score){
                     synchronized(CaptionLog.this){
                         if(used)return;
                         used=true;
                         ui.removeCallbacks(this);
                         if(current!=Session.this||generation!=epoch||rows.get(p.id)!=pending)return;
                         Line target=pending;
-                        if(SpeechReview.hasPrefix(text,pending.src)){
-                            target=new Line(p.id,p.at,generation,text.trim(),"",pending.target,true);
-                            rows.put(p.id,target);changed();
+                        String why=score;
+                        if("strong".equals(score)||"fair".equals(score)){
+                            if(SpeechReview.hasPrefix(text,pending.src,"strong".equals(score))){
+                                target=new Line(p.id,p.at,generation,text.trim(),"",pending.target,true);
+                                rows.put(p.id,target);changed();why="보정";
+                            }else why=SpeechReview.letters(text).equals(SpeechReview.letters(pending.src))
+                                    ?"일치":"불일치";
                         }
+                        verdict(p.id,why);
                         request(target,p.language,true,true);
                     }
                 }
             }
             Result result=new Result();
-            ui.postDelayed(result,950);
+            ui.postDelayed(result,1550);
             try{
                 prefixWorker.execute(()->{
-                    String heard="";
+                    String heard="",score="판단 보류";
                     try{
                         if(epoch==generation){
-                            String[] r=OfflineVoice.detect(app,new OpusPcmDecoder.Result(clip,16000,1,1));
-                            if("ko".equals(r[0]))heard=r[1];
+                            String[] r=OfflineVoice.review(app,clip);
+                            if(!r[1].isBlank()){heard=r[1];score=r[0];}
                         }
-                    }catch(Exception ignored){}finally{Arrays.fill(clip,(byte)0);}
-                    result.finish(heard);
+                    }catch(Exception|LinkageError error){score="확인 실패";}
+                    finally{Arrays.fill(clip,(byte)0);}
+                    result.finish(heard,score);
                 });
             }catch(RejectedExecutionException busy){
                 Arrays.fill(clip,(byte)0);
-                result.run();
+                result.finish("","확인 중복");
             }
         }
         private void check(Part p,Line pending){synchronized(CaptionLog.this){
