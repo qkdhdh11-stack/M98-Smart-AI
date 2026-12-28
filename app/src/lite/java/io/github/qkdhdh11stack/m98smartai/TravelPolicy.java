@@ -11,9 +11,7 @@ final class TravelPolicy {
             out[i]=(short)((b[2*i]&255)|(b[2*i+1]<<8))/32768f;
             max=Math.max(max,Math.abs(out[i]));
         }
-        if(max<.002)return null;
-        float gain=Math.min(5f,.8f/max);
-        for(int i=0;i<out.length;i++)out[i]*=gain;
+        if(max==0)return null;
         return out;
     }
 }

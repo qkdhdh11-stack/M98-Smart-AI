@@ -4,7 +4,6 @@ import android.content.Context;
 import android.media.*;
 import android.os.*;
 import java.util.*;
-import java.nio.*;
 import java.util.function.*;
 
 /** Standalone, in-memory check. No interpreter, network, disk, or handset mic. */
@@ -36,8 +35,7 @@ final class MicCheck {
             ui.removeCallbacksAndMessages(null);
             ui.postDelayed(this::playOnce,5000);
         }
-        if(count==1)progress.accept("처음 1초는 조용히 있어 주세요.");
-        else if((count-1)%50==0)progress.accept("지금 말하세요  ·  "+(5-(count-1)/50)+"초");
+        if((count-1)%50==0)progress.accept("지금 말하세요  ·  "+(5-(count-1)/50)+"초");
         if(count>=250)playOnce();
     }
     private void stop(){
@@ -56,7 +54,6 @@ final class MicCheck {
         ui.postDelayed(()->end("테스트 시간 초과 · 안경 연결을 확인하세요"),24000);
         worker=new Thread(()->{
             OpusPcmDecoder.Result raw=null;
-            byte[] original=null,filtered=null;
             String result="안경 음성 해독 실패";
             try{
                 if(closed)return;
@@ -69,80 +66,24 @@ final class MicCheck {
                     clip.size()/50f,peak*100f/32768,bad);
                 if(peak==0)result="무음만 들어왔어요\n"+info;
                 else{
-                    result="비교 음성 처리 실패";
-                    int samples=(int)((long)raw.pcm.length*16000/(2L*raw.sampleRate*raw.channelCount));
-                    if(samples<16000||samples>96000)throw new IllegalStateException();
-                    original=new byte[2*samples];filtered=new byte[original.length];
-                    info+="\n"+compare(raw,original,filtered);
                     result="안경 출력 확인 필요\n"+info;
-                    listen(original,filtered);
-                    result="재생 완료 · ① 원음   ② 통역 입력\n"+info;
+                    listen(raw);
+                    result="재생 완료 · 안경 원음\n"+info;
                 }
             }catch(Exception ignored){}
             finally{
                 erase(clip);
-                if(filtered!=null)Arrays.fill(filtered,(byte)0);
                 if(raw!=null)Arrays.fill(raw.pcm,(byte)0);
-                if(original!=null)Arrays.fill(original,(byte)0);
                 String message=result;
                 if(!closed)ui.post(()->end(message));
             }
         },"m98-local-check");worker.start();
     }
-    // The exact same samples and live processing path, without opening
-    // an online session. Measure first, then level the two playback copies.
-    private String compare(OpusPcmDecoder.Result raw,byte[] original,byte[] filtered){
-        AudioFlow flow=new AudioFlow();
-        int[] offset={0};
-        SpeechPcm pcm=new SpeechPcm(block->{
-            if(closed)throw new java.util.concurrent.CancellationException();
-            int n=Math.min(block.length,original.length-offset[0]);
-            System.arraycopy(block,0,original,offset[0],n);
-            flow.level(block);
-            System.arraycopy(block,0,filtered,offset[0],n);
-            offset[0]+=n;
-            Arrays.fill(block,(byte)0);
-        });
-        try{
-            pcm.accept(ByteBuffer.wrap(raw.pcm).order(ByteOrder.LITTLE_ENDIAN),raw.sampleRate,raw.channelCount);
-            pcm.finish();
-            if(offset[0]!=original.length)throw new IllegalStateException();
-        }finally{pcm.clear();}
-        String stats="배경 대비 소리 크기 "+contrast(original)+" → "+contrast(filtered);
-        playbackLevel(original);playbackLevel(filtered);
-        return stats;
-    }
-    // Compare a typical quiet slice before the prompt to the louder slices
-    // after it. This measures contrast only, not speech recognition accuracy.
-    private static String contrast(byte[] data){
-        int count=data.length/3200;
-        if(count<15)return "측정 불가";
-        double[] power=new double[count];
-        for(int i=0;i<count;i++){
-            long sum=0;
-            for(int j=i*3200;j<(i+1)*3200;j+=2){
-                int x=(short)((data[j]&255)|(data[j+1]<<8));
-                sum+=x*x;
-            }
-            power[i]=sum/1600.0;
-        }
-        Arrays.sort(power,2,9);Arrays.sort(power,10,count);
-        double bg=power[5],signal=power[10+(count-10)*4/5];
-        if(bg<1||signal<1)return "측정 불가";
-        return Math.round(10*Math.log10(signal/bg))+" dB";
-    }
-    private static void playbackLevel(byte[] data){
-        int peak=0;
-        for(int j=0;j<data.length;j+=2)
-            peak=Math.max(peak,Math.abs((int)(short)((data[j]&255)|(data[j+1]<<8))));
-        float scale=Math.min(32f,12000f/Math.max(1,peak));
-        for(int j=0;j<data.length;j+=2){
-            int x=Math.round(scale*(short)((data[j]&255)|(data[j+1]<<8)));
-            data[j]=(byte)x;data[j+1]=(byte)(x>>8);
-        }
-    }
-    private void listen(byte[] original,byte[] filtered)throws Exception{
-        int hz=16000,ch=1;
+    // Play the decoded clip once at the device's media volume. Never
+    // normalize its peak or feed audio back into a translation session.
+    private void listen(OpusPcmDecoder.Result clip)throws Exception{
+        int hz=clip.sampleRate,ch=clip.channelCount;
+        if(hz<8000||hz>48000||ch<1||ch>2)throw new IllegalStateException();
         if(closed)return;
         AudioDeviceInfo output=TranslationPlayer.output(app,true);
         if(output==null)throw new IllegalStateException();
@@ -172,22 +113,14 @@ final class MicCheck {
             }
             if(closed||written<hz*ch)throw new IllegalStateException();
             requireRoute(t,output);
-            t.setVolume(.7f);
-            // Keep one route and one volume through both clips and the digital zero reference.
-            byte[][] parts={original,new byte[hz*ch*4],filtered};
-            String[] labels={"① 원음","2초 무음 · 쉬익 소리가 들리나요?","② 통역 입력 · 잡음 감소와 음량 조절"};
-            for(int i=0;i<parts.length;i++){
-                final String label=labels[i];
-                int queued=Math.max(0,written/(2*ch)-t.getPlaybackHeadPosition());
-                ui.postDelayed(()->{if(!closed)progress.accept(label);},queued*1000/hz);
-                byte[] part=parts[i];
-                for(int off=0;off<part.length;){
-                    requireRoute(t,output);
-                    int n=t.write(part,off,Math.min(silence.length,part.length-off),AudioTrack.WRITE_NON_BLOCKING);
-                    if(n<0)throw new IllegalStateException();
-                    if(n==0)Thread.sleep(8);
-                    off+=n;written+=n;
-                }
+            t.setVolume(1f);
+            ui.post(()->{if(!closed)progress.accept("안경 원음 재생 중");});
+            for(int off=0;off<clip.pcm.length;){
+                requireRoute(t,output);
+                int n=t.write(clip.pcm,off,Math.min(silence.length,clip.pcm.length-off),AudioTrack.WRITE_NON_BLOCKING);
+                if(n<0)throw new IllegalStateException();
+                if(n==0)Thread.sleep(8);
+                off+=n;written+=n;
             }
             while(t.getPlaybackHeadPosition()<written/(2*ch)){requireRoute(t,output);Thread.sleep(15);}
             Thread.sleep(200);

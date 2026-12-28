@@ -3,6 +3,7 @@ package io.github.qkdhdh11stack.m98smartai;
 import android.app.*;
 import android.bluetooth.*;
 import android.content.*;
+import android.content.pm.ServiceInfo;
 import android.media.*;
 import android.os.*;
 import java.util.*;
@@ -30,6 +31,9 @@ public final class GlassesBackgroundService extends Service {
     private String photoChannel="";
     private int photoRefresh=-1;
     private long received;
+    static final String PHONE="phoneInput", VISIBLE="visibleStart";
+    private boolean phoneReady,usingPhone;
+    boolean inputBusy(){return buttons.on||ear!=null||check!=null;}
     private Interpreter ear;
     private static java.lang.ref.WeakReference<GlassesBackgroundService> running=new java.lang.ref.WeakReference<>(null);
     private MicCheck check;
@@ -69,7 +73,7 @@ public final class GlassesBackgroundService extends Service {
         liveText=ear.report()+"\n마이크 재시작 "+restarts+"회\n\n"+ear.captions();
     }
     private void reopen(){
-        if(now()-lastRestart<450)return;
+        if(usingPhone||now()-lastRestart<450)return;
         lastRestart=now();restarts++;mic(true);
     }
     private SpeechOutput voice;
@@ -127,10 +131,33 @@ public final class GlassesBackgroundService extends Service {
         }
         String address=settings.getString(KEY_MAC,"");
         if(!BluetoothAdapter.checkBluetoothAddress(address)){stopSelf();return START_NOT_STICKY;}
-        if(active && address.equals(mac)){wakeLink();return START_STICKY;}
+        // Arm microphone access only from the visible activity. AudioRecord
+        // itself exists only between the two rear button events.
+        if(active&&address.equals(mac)){
+            if(!inputBusy()){prepareInput(intent);display();}
+            wakeLink();return START_STICKY;
+        }
         if(active)disconnect();
         active=true;mac=address;
-        startForeground(87,note("연결 중"));connect();return START_STICKY;
+        prepareInput(intent);connect();return START_STICKY;
+    }
+    private boolean permitted(){
+        return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==0;
+    }
+    private void prepareInput(Intent intent){
+        int type=ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+        boolean selected=settings.getBoolean(PHONE,true);
+        phoneReady=false;
+        if(selected&&permitted()&&intent!=null&&intent.getBooleanExtra(VISIBLE,false)){
+            try{
+                startForeground(87,note("안경 버튼 대기 중"),type|ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                phoneReady=true;
+            }catch(SecurityException|IllegalStateException ignored){}
+        }
+        if(!phoneReady)startForeground(87,note("안경 연결 중"),type);
+        if(fault.startsWith("휴대폰 마이크"))fault="";
+        if(selected&&!phoneReady)
+            fault=permitted()?"휴대폰 마이크 준비를 위해 앱을 다시 열어 주세요":"휴대폰 마이크 권한을 허용하거나 안경을 선택하세요";
     }
     private void connect(){
         if(!active||link!=null)return;
@@ -297,7 +324,10 @@ public final class GlassesBackgroundService extends Service {
             if(data[4]==0x46){
                 if(check!=null&&stopAttempts==0){check.offer(data);return;}
                 if(OpusFrameBuffer.isAudioPacket(data)){
-                    if(ear!=null){received=now();micRetries=0;ear.offer(data);}
+                    if(ear!=null&&!usingPhone){received=now();micRetries=0;ear.offer(data);}
+                    else if(usingPhone&&stopAttempts>0&&now()>=checkMicAfter){
+                        stopAttempts--;checkMicAfter=now()+900;mic(false);
+                    }
                     else if(!buttons.on&&stopAttempts>0&&now()>=checkMicAfter){
                         // Retry only if actual audio still arrives after the stop command.
                         stopAttempts--;checkMicAfter=now()+900;mic(false);
@@ -314,14 +344,14 @@ public final class GlassesBackgroundService extends Service {
             if(e==GlassesControls.Event.CAPTURE_ACK && buttons.waiting)preview.ack=true;
             if(e==GlassesControls.Event.CAPTURE_DONE && buttons.waiting)preview.done=true;
             if(e==GlassesControls.Event.SHUTTER_KEY && !photoBusy)front();
-            if(e==GlassesControls.Event.MIC_END && buttons.on){
+            if(e==GlassesControls.Event.MIC_END && buttons.on&&!usingPhone){
                 int token=buttons.session;long prior=received;
                 main.postDelayed(()->{if(buttons.accept(token)&&prior==received)reopen();},230);
             }
         });
     }
     private void mic(boolean on){
-        if(link==null||writer==null)return;
+        if(link==null||writer==null||(on&&usingPhone))return;
         int cmd=on?0x57:0x56;
         byte[] b={(byte)0xab,0x55,0,3,(byte)cmd,0,(byte)cmd};
         try{
@@ -338,17 +368,30 @@ public final class GlassesBackgroundService extends Service {
         fault=last="";
         main.removeCallbacks(standby);
         if(!buttons.on){end();completed("연속 통역 종료");return;}
-        stopAttempts=0;
+        boolean usePhone=settings.getBoolean(PHONE,true);
+        if(usePhone&&(!phoneReady||!permitted())){
+            buttons.on=false;
+            fault="휴대폰 마이크를 사용하려면 앱을 열고 권한을 확인하세요";display();return;
+        }
+        usingPhone=usePhone;
+        stopAttempts=usePhone?2:0;checkMicAfter=now();
         restarts=0;liveText="";mode="통역 연결 중";int id=buttons.session;
         ear=new Interpreter(getApplicationContext(),msg->main.post(()->{
             if(buttons.accept(id)){mode=msg;display();}
-        }),text->main.post(()->{if(buttons.accept(id))speak(text,false);}));
-        received=now();micRetries=0;mic(true);monitor(id);display();
+        }),text->main.post(()->{if(buttons.accept(id))speak(text,false);}),usePhone,
+        ()->main.post(()->{
+            if(!buttons.accept(id))return;
+            buttons.on=false;end();
+            fault="휴대폰 마이크를 사용할 수 없어요. 앱을 열고 마이크 권한과 사용 상태를 확인하세요.";display();
+        }));
+        received=now();micRetries=0;
+        if(!usePhone)mic(true);
+        monitor(id);display();
     }
     private void monitor(int id){
         if(!buttons.accept(id))return;
         awake.acquire(60000);stats();
-        if(now()-received>1150){
+        if(!usingPhone&&now()-received>1150){
             if(++micRetries>4){buttons.on=false;end();fault="마이크 응답 없음 · 다시 눌러 주세요";display();return;}
             received=now();reopen();
         }
@@ -357,7 +400,9 @@ public final class GlassesBackgroundService extends Service {
     private void end(){
         liveText="";
         if(ear!=null){
-            stopAttempts=2;checkMicAfter=now()+500;mic(false);ear.stop();ear=null;
+            if(!usingPhone){stopAttempts=2;checkMicAfter=now()+500;mic(false);}
+            ear.stop();ear=null;
+            usingPhone=false;
         }
         if(!photoBusy&&awake.isHeld())awake.release();
         pending.clear();if(!readingPhoto)voice.stop();

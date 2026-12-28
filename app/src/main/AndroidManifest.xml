@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
     <application android:allowBackup="false" android:label="M98 Lite" android:icon="@drawable/ic_jaehoon_glasses" android:theme="@style/MintNight" android:usesCleartextTraffic="false">
@@ -15,6 +17,6 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <service android:name=".GlassesBackgroundService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
+        <service android:name=".GlassesBackgroundService" android:exported="false" android:foregroundServiceType="connectedDevice|microphone"/>
     </application>
 </manifest>

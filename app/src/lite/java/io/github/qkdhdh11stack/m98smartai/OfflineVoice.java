@@ -54,14 +54,8 @@ final class OfflineVoice {
     // Only for an already Korean caption. The JNI review mode also returns
     // a conservative token score for the first part of the local transcript.
     static synchronized String[] review(Context c,byte[] raw)throws IOException{
-        int peak=0;
-        for(int i=0;i+1<raw.length;i+=2)
-            peak=Math.max(peak,Math.abs((int)(short)((raw[i]&255)|(raw[i+1]<<8))));
-        if(peak<12)return new String[]{"",""};
-        float[] audio=new float[Math.max(19200,raw.length/2+3200)];
-        float scale=Math.min(96f,23000f/peak)/32768f;
-        for(int i=0;i<raw.length/2;i++)
-            audio[i]=(short)((raw[2*i]&255)|(raw[2*i+1]<<8))*scale;
+        float[] audio=TravelPolicy.mono(raw,16000,1);
+        if(audio==null)return new String[]{"",""};
         try{
             prepare(c);
             byte[] data=decode(audio,"review-ko");

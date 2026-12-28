@@ -16,6 +16,8 @@ final class Interpreter {
     private final KoreanStream cloud;
     private final Consumer<String> status,read;
     private final Thread receiver;
+    private final PhoneInput phone;
+    private final Runnable inputFailed;
     private volatile boolean stopped;
     private final ArrayBlockingQueue<byte[]> packets=new ArrayBlockingQueue<>(100);
     private final ThreadPoolExecutor local=new ThreadPoolExecutor(1,1,0L,TimeUnit.MILLISECONDS,
@@ -24,31 +26,45 @@ final class Interpreter {
     private final Deque<byte[]> history=new ArrayDeque<>();
     private boolean talking;
     private final AudioFlow flow=new AudioFlow();
-    private final byte[] rawBlock=new byte[3200];
-    private volatile int decoded,lost,errors,peak,localCount;
+    private volatile int decoded,lost,errors,localCount;
     private volatile String localSource="",localResult="";
     String report(){
-        return String.format(Locale.KOREA,"안경 %.1f초  ·  송신 %.1f초  ·  수신 %.1f초\n재생 %.1f초  ·  최근 2초 최대 %.1f%% → %.1f%%  ·  오프라인 %d회\n입력 증폭 %.1f배 · 재생 대기 %.1f초 · %.2f배속\n누락 %d  ·  해독 오류 %d  ·  재연결 %d %s",
-            decoded/10f,cloud.sent/32000f,cloud.returned/48000f,cloud.written/48000f,
-            flow.recentPeak*100f/32768,flow.sentPeak*100f/32768,localCount,flow.applied,cloud.queuedMs/1000f,cloud.speed,lost+cloud.drops,errors,cloud.reconnects,cloud.reason)+log.reviewSummary();
+        return String.format(Locale.KOREA,"%s %.1f초  ·  송신 %.1f초  ·  수신 %.1f초\n재생 %.1f초  ·  최근 2초 최대 %.1f%%  ·  오프라인 %d회\n원음 · 증폭 없음 · 재생 대기 %.1f초 · %.2f배속\n누락 %d  ·  해독 오류 %d  ·  재연결 %d %s",
+            phone==null?"안경":"휴대폰",decoded/10f,cloud.sent/32000f,cloud.returned/48000f,cloud.written/48000f,
+            flow.recentPeak*100f/32768,localCount,cloud.queuedMs/1000f,cloud.speed,lost+cloud.drops,errors,cloud.reconnects,cloud.reason)+log.reviewSummary();
     }
     String captions(){
         String a=cloud.available()?cloud.source:localSource,b=cloud.available()?cloud.translation:localResult;
         return "인식 원문\n"+(a.isEmpty()?"…":a)+"\n\n한국어 통역\n"+(b.isEmpty()?"…":b);
     }
     private int tail;
-    Interpreter(Context app,Consumer<String> status,Consumer<String> read){
+    Interpreter(Context app,Consumer<String> status,Consumer<String> read,boolean usePhone,Runnable inputFailed){
+        this.inputFailed=inputFailed;
+        phone=usePhone?new PhoneInput(app):null;
         this.app=app;this.status=status;this.read=read;
         log=CaptionLog.get(app).new Session();
         cloud=new KoreanStream(app,status,log);
-        receiver=new Thread(this::receive,"m98-opus");receiver.start();
+        receiver=new Thread(this::receive,usePhone?"m98-phone":"m98-opus");receiver.start();
     }
     void pause(boolean value){cloud.pauseForPhoto(value);}
     void offer(byte[] packet){
+        if(phone!=null||stopped)return;
         byte[] frame=Arrays.copyOfRange(packet,5,45);
         if(!packets.offer(frame)){lost++;packets.poll();packets.offer(frame);}
     }
     private void receive(){
+        if(phone!=null){
+            try{
+                phone.capture(block->{
+                    if(stopped)return;
+                    cloud.poll();
+                    audio(block);
+                });
+            }catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+            catch(RuntimeException failed){/* Stop this session instead of changing sources. */}
+            finally{if(!stopped)inputFailed.run();}
+            return;
+        }
         try(StreamDecoder decoder=new StreamDecoder(this::audio)){
             while(!stopped){
                 cloud.poll();
@@ -60,12 +76,10 @@ final class Interpreter {
     }
     private void audio(byte[] block){
         if(stopped)return;
-        // Preserve the unprocessed onset separately from the live gain path.
-        System.arraycopy(block,0,rawBlock,0,block.length);
-        try{
-            flow.level(block);decoded++;peak=flow.peak;
-            log.review.add(block,flow.speechEnergy,rawBlock);
-        }finally{Arrays.fill(rawBlock,(byte)0);}
+        // Use one unmodified 16 kHz mono block for recognition and review.
+        flow.measure(block);
+        decoded++;
+        log.review.add(block,flow.speechEnergy);
         // Stream every block, even quiet syllables. Local speech detection is offline-only.
         if(cloud.available()){
             if(flow.send(block,cloud::feed)){
@@ -114,5 +128,5 @@ final class Interpreter {
             }
         }catch(Exception error){if(!stopped&&!cloud.available())status.accept("오프라인 언어팩을 확인하세요");}
     }
-    void stop(){stopped=true;log.finish();cloud.cancel();receiver.interrupt();packets.clear();local.shutdownNow();}
+    void stop(){stopped=true;if(phone!=null)phone.close();log.finish();cloud.cancel();receiver.interrupt();packets.clear();local.shutdownNow();}
 }

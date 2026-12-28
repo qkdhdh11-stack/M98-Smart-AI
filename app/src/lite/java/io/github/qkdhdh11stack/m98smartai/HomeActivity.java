@@ -49,6 +49,43 @@ public final class HomeActivity extends Activity {
     }
     private TextView connected,battery,photoDetail;
     private boolean launchPending=true,requesting;
+    private TextView phoneButton,glassesButton;
+    private Boolean shownInput;
+    private boolean phoneSelected(){return p.getBoolean(GlassesBackgroundService.PHONE,true);}
+    private boolean phoneAllowed(){return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==0;}
+    private TextView micButton(LinearLayout row,boolean phone){
+        TextView b=label(phone?"휴대폰":"안경",15,dim,true);
+        b.setMinimumHeight(dp(48));b.setGravity(Gravity.CENTER);
+        b.setFocusable(true);b.setOnClickListener(v->selectMic(phone));
+        stretch(row,b);return b;
+    }
+    private void styleMic(TextView button,boolean selected){
+        button.setSelected(selected);
+        button.setTextColor(selected?0xff0b2723:dim);
+        button.setBackground(bg(selected?mint:0x00000000,12));
+        button.setContentDescription(button.getText()+" 마이크");
+    }
+    private boolean inputBusy(){
+        GlassesBackgroundService service=GlassesBackgroundService.currentService();
+        return service!=null&&service.inputBusy();
+    }
+    private void askForMic(){
+        if(requesting)return;
+        requesting=true;
+        p.edit().putBoolean("phoneAsked",true).apply();
+        requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},14);
+    }
+    private void selectMic(boolean phone){
+        if(requesting)return;
+        if(inputBusy()){
+            if(phone!=phoneSelected())message("통역이나 테스트를 멈춘 뒤 바꿀 수 있어요.");
+            return;
+        }
+        if(phone&&!phoneAllowed()){askForMic();return;}
+        p.edit().putBoolean(GlassesBackgroundService.PHONE,phone).apply();
+        render();
+        if(allowed()&&p.getBoolean("enabled",false))start();
+    }
     private AlertDialog chooser;
     private LinearLayout status;
     private final int card=0xff192832;
@@ -97,6 +134,14 @@ public final class HomeActivity extends Activity {
         connected=label("",16,mint,true);stretch(top,connected);
         battery=label("",16,white,true);top.addView(battery);
         root.addView(top,-1,-2);
+        gap(root,12);
+        LinearLayout mics=layout(true);
+        mics.setBackground(bg(card,18));
+        mics.setPadding(dp(16),dp(4),dp(4),dp(4));
+        mics.addView(label("통역 마이크",15,white,true));gap(mics,10);
+        phoneButton=micButton(mics,true);
+        glassesButton=micButton(mics,false);
+        root.addView(mics,-1,-2);
         gap(root,4);
         shortcut(root,0,"실시간 대화 통역",mint,0xff1c3d3c,()->openConversation(0));
         shortcut(root,1,"마주보고 통역",0xffd1b0ff,0xff342e48,()->openConversation(1));
@@ -107,7 +152,7 @@ public final class HomeActivity extends Activity {
     }
     private void help(){
         new AlertDialog.Builder(this).setTitle("안경 사용법").setMessage(
-            "앱을 열면 등록한 안경에 자동으로 연결해요. 연결 후에는 화면을 잠가도 안경 버튼을 사용할 수 있어요. 연결을 끊거나 안경을 바꾸려면 상단 연결 상태를 누르세요. 휴대폰의 블루투스에서 안경 미디어 오디오도 켜 주세요.\n\n뒷버튼 · 연속 통역\n한 번 누르면 연속 통역을 시작해요. 다시 누르면 마이크가 꺼지고 대화가 지워져요. 안경은 연결된 채로 대기해요. 한국어를 현지어로 번역한 문장은 재생을 눌러야 휴대폰에서 읽어 줘요.\n\n앞버튼 · 사진 설명\n한 번 누르면 사진 미리보기를 받아 설명해요. 자동으로 다시 찍지 않아요.")
+            "앱을 열면 등록한 안경에 자동으로 연결해요. 연결 후에는 화면을 잠가도 안경 버튼을 사용할 수 있어요. 연결을 끊거나 안경을 바꾸려면 상단 연결 상태를 누르세요. 휴대폰의 블루투스에서 안경 미디어 오디오도 켜 주세요.\n\n뒷버튼 · 연속 통역\n홈에서 통역 마이크를 선택하세요. 뒷버튼을 한 번 누르면 선택한 마이크로 통역하고 한국어 통역은 안경으로 들려요. 다시 누르면 마이크가 꺼지고 대화가 지워져요. 안경은 연결된 채로 대기해요. 한국어를 현지어로 번역한 문장은 재생을 눌러야 휴대폰에서 읽어 줘요.\n\n앞버튼 · 사진 설명\n한 번 누르면 사진 미리보기를 받아 설명해요. 자동으로 다시 찍지 않아요.")
             .setPositiveButton("닫기",null).show();
     }
     private void photo(){
@@ -126,8 +171,8 @@ public final class HomeActivity extends Activity {
         key=action(box,"Gemini 키",this::editKey);
         action(box,"오프라인 언어팩 준비",this::packs);
         pack=line(box,"",14,dim);
-        line(box,"온라인 통역 중에는 무음 구간을 포함한 주변 소리와 번역할 문장이 Gemini로 전송돼요. 앞버튼으로 찍은 사진 미리보기도 전송돼요. API 비용이 발생할 수 있어요.",14,dim);
-        line(box,"버전 1.0.25",13,dim);
+        line(box,"온라인 통역 중에는 선택한 마이크가 받은 소리(무음 구간 포함)와 번역할 문장이 Gemini로 전송돼요. 앞버튼으로 찍은 사진 미리보기도 전송돼요. API 비용이 발생할 수 있어요.",14,dim);
+        line(box,"버전 1.0.26",13,dim);
         report=line(box,GlassesBackgroundService.liveText,14,dim);render();
         AlertDialog d=new AlertDialog.Builder(this).setTitle("설정").setView(scroll).setPositiveButton("닫기",null).create();
         d.setOnDismissListener(x->{key=null;pack=report=null;});d.show();timer.removeCallbacks(update);timer.post(update);
@@ -138,9 +183,9 @@ public final class HomeActivity extends Activity {
         if(micDialog!=null)return;
         LinearLayout box=layout(false);
         box.setPadding(dp(22),dp(12),dp(22),dp(8));
-        TextView state=line(box,"처음 1초는 조용히 있다가 ‘지금 말하세요’가 뜨면 말해 주세요.",18,white);
+        TextView state=line(box,"‘지금 말하세요’가 뜨면 5초 동안 말해 주세요.",18,white);
         gap(box,10);
-        line(box,"같은 녹음을 안경으로 두 번 들어요.\n① 원음 → 2초 무음 → ② 통역 입력\n두 번째 소리에는 실제 통역의 잡음 감소와 음량 조절을 적용해요. 재생할 때는 둘 다 듣기 편한 크기로 맞춰요.\n테스트 음성은 저장하거나 서버로 보내지 않아요.",14,dim);
+        line(box,"안경이 받은 소리를 증폭 없이 한 번만 재생해요.\n테스트 음성은 저장하거나 서버로 보내지 않아요.",14,dim);
         gap(box,10);
         Button start=action(box,"5초 테스트 시작",()->{});
         start.setOnClickListener(v->{
@@ -182,6 +227,10 @@ public final class HomeActivity extends Activity {
         p.unregisterOnSharedPreferenceChangeListener(change);timer.removeCallbacks(update);if(report!=null)report.setText("");super.onPause();
     }
     private void render(){
+        boolean phone=phoneSelected();
+        if(shownInput==null||shownInput!=phone){
+            styleMic(phoneButton,phone);styleMic(glassesButton,!phone);shownInput=phone;
+        }
         boolean enabled=p.getBoolean("enabled",false),linked=enabled&&p.getBoolean("connected",false);
         String addr=p.getString("address","");
         int level=p.getInt(DevicePower.PERCENT,-1);
@@ -211,7 +260,11 @@ public final class HomeActivity extends Activity {
     private void message(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
     private boolean allowed(){return checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)==0;}
     private void start(){
-        try{startForegroundService(new Intent(this,GlassesBackgroundService.class));}
+        if(phoneSelected()&&!phoneAllowed()&&!p.getBoolean("phoneAsked",false)){
+            askForMic();return;
+        }
+        try{startForegroundService(new Intent(this,GlassesBackgroundService.class)
+                .putExtra(GlassesBackgroundService.VISIBLE,true));}
         catch(RuntimeException e){p.edit().putBoolean("enabled",false).apply();message("블루투스 권한을 확인하세요");}
     }
     private void connectionOptions(){
@@ -263,6 +316,16 @@ public final class HomeActivity extends Activity {
     }
     public void onRequestPermissionsResult(int id,String[] names,int[] grants){
         super.onRequestPermissionsResult(id,names,grants);
+        if(id==14){
+            requesting=false;
+            if(phoneAllowed()){
+                if(!inputBusy())selectMic(true);
+            }else{
+                message("휴대폰 마이크를 쓰려면 마이크 권한을 허용해 주세요.");
+                if(allowed()&&p.getBoolean("enabled",false))start();
+            }
+            return;
+        }
         if(id==12||id==13){
             requesting=false;
             if(allowed())connect(id==13);
