@@ -57,9 +57,17 @@ Java_io_github_qkdhdh11stack_m98smartai_OfflineVoice_decode(JNIEnv *env,jclass,j
         p.print_progress=p.print_realtime=p.print_timestamps=p.print_special=false;
         p.suppress_nst=true;p.temperature=0;p.temperature_inc=0;p.greedy.best_of=1;
         p.max_tokens=review?64:180;
-        auto until=Clock::now()+std::chrono::milliseconds(review?1480:22000);
+        auto until=Clock::now()+std::chrono::milliseconds(review?4200:22000);
         p.abort_callback=&expired;p.abort_callback_user_data=&until;
-        if(whisper_full(ctx,p,samples.data(),count)!=0||expired(&until))return nullptr;
+        const int status=whisper_full(ctx,p,samples.data(),count);
+        if(expired(&until)){
+            if(!review)return nullptr;
+            const std::string reason="timeout\n-";
+            auto a=env->NewByteArray(static_cast<jsize>(reason.size()));
+            if(a)env->SetByteArrayRegion(a,0,reason.size(),reinterpret_cast<const jbyte*>(reason.data()));
+            return a;
+        }
+        if(status!=0)return nullptr;
         std::string result;
         if(automatic){
             const int id=whisper_full_lang_id(ctx);
@@ -84,7 +92,8 @@ Java_io_github_qkdhdh11stack_m98smartai_OfflineVoice_decode(JNIEnv *env,jclass,j
                 taken++;
             }
             if(taken<2||!(sum>=.49f*taken))return env->NewByteArray(0);
-            result=(taken>=3&&lowest>=.18f&&sum>=.73f*taken)?"strong\n":"fair\n";
+            if(taken>=5&&lowest>=.42f&&sum>=.86f*taken)result="high\n";
+            else result=(taken>=3&&lowest>=.18f&&sum>=.73f*taken)?"strong\n":"fair\n";
         }
         for(int i=0;i<whisper_full_n_segments(ctx);i++){
             if(whisper_full_get_segment_no_speech_prob(ctx,i)>.88f)continue;

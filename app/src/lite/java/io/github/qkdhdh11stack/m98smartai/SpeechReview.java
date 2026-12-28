@@ -60,6 +60,9 @@ final class SpeechReview {
         return copy(group,rawRing,rawStart);
     }
     static boolean hasPrefix(String local,String live,boolean strong){
+        return hasPrefix(local,live,strong,false);
+    }
+    static boolean hasPrefix(String local,String live,boolean strong,boolean high){
         if(local==null||!local.trim().matches("[가-힣 ]+[.!?。！？]?")
                 ||!live.matches("[가-힣 ]+[.!?。！？]?"))return false;
         String a=letters(local),b=letters(live);
@@ -74,11 +77,26 @@ final class SpeechReview {
         // or polarity. Two disagreeing decoders are not a vote for the new one.
         if(next.matches(".*(아니|못|말고|하지마|없|싫|안$).*"))return false;
         if(drop==0)return add>=2&&add<=Math.min(8,same+2);
-        if(!strong||same<7||drop>4||add>6||Math.abs(add-drop)>3
-                ||same*2<Math.max(a.length(),b.length()))return false;
+        if(!strong||Math.abs(add-drop)>3)return false;
         if((old+" "+next).matches(".*(오늘|어제|내일|모레|오전|오후|새벽|저녁|지난|다음|안|못|없|아니|싫|취소|만원|시|분|명|개|월|년).*"))return false;
-        // A replacement must end at a word boundary on both sides.
-        return boundary(local,add)&&boundary(live,drop);
+        if(same>=7&&drop<=4&&add<=6&&same*2>=Math.max(a.length(),b.length())
+                &&boundary(local,add)&&boundary(live,drop))return true;
+        // For a disagreement inside a word require stronger acoustic evidence,
+        // two identical trailing words and a matching Korean onset and rhyme.
+        return high&&same>=6&&drop<=6&&add<=8&&same*2+1>=Math.max(a.length(),b.length())
+                &&similarWord(local,live);
+    }
+    private static boolean similarWord(String local,String live){
+        String[] x=local.trim().replaceAll("[.!?。！？]$","").split(" +");
+        String[] y=live.trim().replaceAll("[.!?。！？]$","").split(" +");
+        int i=x.length-1,j=y.length-1;
+        while(i>=0&&j>=0&&x[i].equals(y[j])){i--;j--;}
+        if(i<0||j<0||x.length-i-1<2)return false;
+        String a=x[i],b=y[j];
+        int n=a.length();
+        if(n<3||b.length()!=n||a.charAt(n-1)!=b.charAt(n-1))return false;
+        // Compare Hangul initial and vowel, ignoring the final consonant.
+        return (a.charAt(0)-'가')/28==(b.charAt(0)-'가')/28;
     }
     private static boolean boundary(String text,int n){
         String t=text.trim();

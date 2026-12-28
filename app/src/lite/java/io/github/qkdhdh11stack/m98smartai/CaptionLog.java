@@ -172,8 +172,8 @@ final class CaptionLog {
                         ui.removeCallbacks(this);
                         if(generation!=epoch||!active(pending))return;
                         String why=score;
-                        if("strong".equals(score)||"fair".equals(score)){
-                            if(SpeechReview.hasPrefix(text,pending.src,"strong".equals(score))){
+                        if("high".equals(score)||"strong".equals(score)||"fair".equals(score)){
+                            if(SpeechReview.hasPrefix(text,pending.src,!"fair".equals(score),"high".equals(score))){
                                 correct(pending,null,text,p.language);return;
                             }else why=SpeechReview.letters(text).equals(SpeechReview.letters(pending.src))
                                     ?"일치":"불일치";
@@ -183,14 +183,16 @@ final class CaptionLog {
                 }
             }
             Result result=new Result();
-            ui.postDelayed(result,1550);
+            // A deadline for background work only. The initial request is already in flight.
+            ui.postDelayed(result,5000);
             try{
                 prefixWorker.execute(()->{
                     String heard="",score="판단 보류";
                     try{
                         if(epoch==generation){
                             String[] r=OfflineVoice.review(app,clip);
-                            if(!r[1].isBlank()){heard=r[1];score=r[0];}
+                            if("timeout".equals(r[0]))score="시간 초과";
+                            else if(!r[1].isBlank()){heard=r[1];score=r[0];}
                         }
                     }catch(Exception|LinkageError error){score="확인 실패";}
                     finally{Arrays.fill(clip,(byte)0);}

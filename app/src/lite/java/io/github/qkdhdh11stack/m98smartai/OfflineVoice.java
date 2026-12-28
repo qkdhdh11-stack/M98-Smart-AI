@@ -68,6 +68,7 @@ final class OfflineVoice {
             if(data==null)throw new IOException("음성 재확인 실패");
             String[] parts=new String(data,StandardCharsets.UTF_8).split("\n",2);
             if(parts.length!=2)return new String[]{"",""};
+            if("timeout".equals(parts[0]))return new String[]{"timeout",""};
             parts[1]=TravelPolicy.clean(parts[1]);
             return parts;
         }finally{java.util.Arrays.fill(audio,0);}
