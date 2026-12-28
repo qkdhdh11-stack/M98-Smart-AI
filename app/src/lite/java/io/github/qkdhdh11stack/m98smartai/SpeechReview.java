@@ -21,10 +21,10 @@ final class SpeechReview {
     synchronized void add(byte[] pcm,boolean signal){
         if(closed||pcm.length!=BLOCK)return;
         System.arraycopy(pcm,0,ring,(count%CAP)*BLOCK,BLOCK);
-        // A short lull is expected within one phrase. Use sustained silence
+        // Allow short dips below the noise floor within a phrase. Use 900 ms
         // only to prevent coalescing distinct speakers/requests.
         if(signal){
-            if(quiet>=7){
+            if(quiet>=9){
                 start=Math.max(last+1,count-5);span++;
                 first=count;active=0;
             }
